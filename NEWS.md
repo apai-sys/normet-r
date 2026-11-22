@@ -2,6 +2,48 @@
 
 ### Added
 
+* **Transport physics**: `nm_trajectory_features()` now weights endpoints by
+  boundary-layer contact (`nm_trajectory_endpoint_weights()`: heights above
+  the mixing depth are screened, and the sensitivity is `1000 / max(blh, 100 m)`),
+  can apply exponential transport decay and strictly causal downstream wet
+  scavenging, and reports straightness, the inflow and distance-weighted mean
+  bearings as sine/cosine pairs, endpoint-weighted `rain_mm`,
+  `blh_contact_frac`, physical per-region `footprint_<name>` exposure and
+  multi-scale horizon slices (`horizons_h`, columns suffixed `_<h0>_<h1>h`).
+  `nm_read_trajectory_endpoints()` returns the endpoint table the analyses
+  take, and `nm_run_back_trajectories()` runs several start heights in one
+  CONTROL pass (`heights_m`) and receptor times in parallel (`n_workers`).
+  Mirrors `normet-py` (feature/prep-model-eval-v2).
+* **Receptor modelling**: added `nm_gridded_receptor_model()` with its
+  `nm_wcwt()` / `nm_wpscf()` wrappers — the endpoint-weighted concentration
+  and potential-source fields on a lon/lat grid, with the Polissar count
+  weighting and an optional minimum-distance mask — plus
+  `nm_build_footprint_matrix()` (the `(date × region)` physical-weight
+  footprint matrix, release heights averaged) and
+  `nm_invert_source_footprints()` (a regularized non-negative source
+  inversion with a time-blocked CV penalty, moving-block bootstrap intervals
+  and optional rolling betas). `nm_cluster_trajectories()` groups
+  back-trajectories by Ward or Sirois-Bottenheim angle distance, choosing k
+  by the TSV elbow, and reports each cluster's centroid, frequency and mean
+  target. Mirrors `normet-py` (feature/prep-model-eval-v2).
+* **SCM backends**: added `nm_scm_ascm()` — the Ben-Michael, Feller &
+  Rothstein (2021) ridge-augmented SCM with simplex base weights, a single
+  SVD ridge correction, time-blocked CV and the one-standard-error rule — and
+  `nm_sdid()` — the Arkhangelsky et al. (2021) synthetic
+  difference-in-differences with unit and time weights and leave-one-donor-out
+  placebo standard errors. `nm_run_scm()` accepts both as
+  `scm_backend = "ascm"` / `"sdid"`, so the placebo and batch drivers work
+  with them. Mirrors `normet-py` (feature/prep-model-eval-v2).
+* **GUI**: the Transport Studio gains the Layer-1 physical controls
+  (BLH coupling, decay lifetime, wet scavenging, horizons, multi-heights,
+  workers, optional dateline-wrapping regions) and an Analysis page: the
+  WCWT/WPSCF receptor map, trajectory clusters and source-footprint
+  inversion, each with its own result tab, plus Chinese texts. Quality
+  columns (`n_endpoints`, `age_max_h`) are joined but not auto-ticked as
+  predictors when a trajectory table is sent to the main window. The
+  decomposition plot drops summary and band columns from its stack.
+  Mirrors `normet-py` (feature/prep-model-eval-v2).
+
 * **Trend**: added `nm_trend()` — the Mann-Kendall test (with the seasonal
   Sen 1968 variant) and the Theil-Sen slope with its Sen (1968) interval on a
   series, plus `nm_mann_kendall()` and `nm_theil_sen()` as standalone exports.

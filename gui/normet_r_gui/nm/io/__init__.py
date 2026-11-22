@@ -26,4 +26,8 @@ from .tables import (  # noqa: F401
     read_time_series,
     utc_to_clock,
 )
-from .trajectory import join_trajectory_features  # noqa: F401
+from .trajectory import (  # noqa: F401
+    TRAJ_QC_SUFFIXES,
+    is_trajectory_qc_column,
+    join_trajectory_features,
+)

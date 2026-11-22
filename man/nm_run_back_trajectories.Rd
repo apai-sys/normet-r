@@ -20,7 +20,16 @@ nm_run_back_trajectories(
   prefix = "traj_",
   timeout = 600,
   min_hours = NULL,
-  stop = NULL
+  stop = NULL,
+  heights_m = NULL,
+  n_workers = 1,
+  blh_coupled = TRUE,
+  blh_factor = 1,
+  min_blh_m = 100,
+  fallback_height_m = 1500,
+  decay_hours = NULL,
+  scavenging_coeff = NULL,
+  horizons_h = NULL
 )
 }
 \arguments{
@@ -77,6 +86,24 @@ early; either way, truncated runs are counted in a warning.}
 returns \code{TRUE} no further run starts (the one in progress, if any, has
 finished), and the features of the runs already done are returned (an empty
 data.frame if none was).}
+
+\item{heights_m}{Optional numeric vector of receptor start heights (m AGL).
+When given, it takes precedence over \code{height_m} and each run starts one
+trajectory per height; the feature table then carries one column set per
+start height, suffixed \verb{_<height>m}. Values must be positive and finite.
+Default \code{NULL} (a single trajectory at \code{height_m}).}
+
+\item{n_workers}{Integer number of receptor timestamps to run at once.
+Default 1 (sequential, with per-run progress). With more than one, each
+timestamp runs in its own \verb{.run_<i>} subdirectory via
+\code{\link[parallel]{mclapply}}; the produced tdump is moved back to
+\code{work_dir} and the subdirectory removed. On Windows \pkg{parallel}'s
+\code{mclapply} runs serially.}
+
+\item{blh_coupled, blh_factor, min_blh_m, fallback_height_m, decay_hours, scavenging_coeff, horizons_h}{Physical exposure parameters forwarded to
+\code{\link{nm_build_trajectory_features}} (and so to
+\code{\link{nm_trajectory_features}} and
+\code{\link{nm_trajectory_endpoint_weights}}).}
 }
 \value{
 The \code{\link{nm_build_trajectory_features}} table (one row per

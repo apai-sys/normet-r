@@ -515,6 +515,8 @@ nm_mlscm <- function(df,
 #' @param cutoff_date Intervention date.
 #' @param donors Optional vector of donor units.
 #' @param scm_backend Either "scm" (Classic augmented SCM), "mlscm" (ML),
+#'        "ascm" (ridge augmented SCM, Ben-Michael et al. 2021),
+#'        "sdid" (synthetic difference-in-differences, Arkhangelsky et al. 2021),
 #'        "abadie" (classic Abadie simplex SCM), "did" (difference-in-differences),
 #'        "mcnnm" (matrix completion with nuclear-norm minimisation),
 #'        "robust" (HSVT-denoised robust SCM, Amjad et al. 2018), or
@@ -644,9 +646,11 @@ nm_run_scm <- function(df,
     ))
   }
 
-  # --- Variant backends (Abadie, DiD, MC-NNM, Robust) ---
-  if (scm_backend %in% c("abadie", "did", "mcnnm", "robust")) {
+  # --- Variant backends (ASCM, SDID, Abadie, DiD, MC-NNM, Robust) ---
+  if (scm_backend %in% c("ascm", "sdid", "abadie", "did", "mcnnm", "robust")) {
     fn <- switch(scm_backend,
+      ascm = nm_scm_ascm,
+      sdid = nm_sdid,
       abadie = nm_scm_abadie,
       did = nm_did_baseline,
       mcnnm = nm_scm_mcnnm,
@@ -668,7 +672,7 @@ nm_run_scm <- function(df,
   }
 
   stop("Unsupported scm_backend: ", scm_backend,
-       ". Use 'scm', 'mlscm', 'abadie', 'did', 'mcnnm', 'robust', or 'bayesian'.")
+       ". Use 'scm', 'mlscm', 'ascm', 'sdid', 'abadie', 'did', 'mcnnm', 'robust', or 'bayesian'.")
 }
 
 

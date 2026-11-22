@@ -9,7 +9,14 @@ nm_build_trajectory_features(
   source_regions = NULL,
   prefix = "traj_",
   date_col = "date",
-  min_hours = NULL
+  min_hours = NULL,
+  blh_coupled = TRUE,
+  blh_factor = 1,
+  min_blh_m = 100,
+  fallback_height_m = 1500,
+  decay_hours = NULL,
+  scavenging_coeff = NULL,
+  horizons_h = NULL
 )
 }
 \arguments{
@@ -23,6 +30,14 @@ trajectories nulled for being truncated is logged.}
 
 \item{date_col}{Character. Name of the receptor-timestamp column in the
 output, so it joins straight onto a date-keyed panel. Default \code{"date"}.}
+
+\item{blh_coupled, blh_factor, min_blh_m, fallback_height_m, decay_hours, scavenging_coeff}{Physical exposure parameters forwarded to
+\code{\link{nm_trajectory_features}} (and so to
+\code{\link{nm_trajectory_endpoint_weights}}).}
+
+\item{horizons_h}{Optional list of backward age windows \code{c(h_start, h_end)}
+forwarded to \code{\link{nm_trajectory_features}} for multi-scale
+slices.}
 }
 \value{
 A data.frame with a \code{date_col} column (receptor timestamp) and one

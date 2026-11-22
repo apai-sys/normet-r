@@ -152,6 +152,12 @@ TEXTS: dict[str, str] = {
     "Configuration": "配置",
     # -- SCM Studio --------------------------------------------------------------------------
     "Augmented SCM (ridge) — the recommended default.": "增强合成控制（岭回归）——推荐的默认方法。",
+    "Ridge ASCM (Ben-Michael 2021) — leak-free time-blocked CV.": (
+        "岭回归增强合成控制（Ben-Michael 2021）——无泄漏的时间分块交叉验证。"
+    ),
+    "Synthetic DiD (Arkhangelsky 2021) — unit + time weights.": (
+        "合成双重差分（Arkhangelsky 2021）——单元权重 + 时间权重。"
+    ),
     "Classic Abadie SCM (simplex weights).": "经典 Abadie 合成控制（单纯形权重）。",
     "Difference-in-differences baseline.": "双重差分基准。",
     "ML-augmented SCM (LightGBM/H2O) — experimental, slower.": (
@@ -229,6 +235,103 @@ TEXTS: dict[str, str] = {
     "trajectories'. The data was left as it was.": (
         "数据中没有任何一行取到轨迹：请检查站点和日期是否与轨迹一致。数据保持不变。"
     ),
+    # -- Transport Studio: Layer-1 physics, the Analysis page and its results ------------------
+    "BLH-coupled footprint": "边界层耦合足迹",
+    "Gate exposure by boundary-layer height (or 1500 m fallback when BLH is absent) and "
+    "scale sensitivity as 1000 / max(BLH, 100 m).": (
+        "按边界层高度筛选暴露（BLH 缺失时以 1500 米替代），并将敏感度按 "
+        "1000 / max(BLH, 100 米) 缩放。"
+    ),
+    "Decay lifetime": "衰减寿命",
+    "Optional first-order chemical/deposition decay lifetime (e-folding hours).": (
+        "可选的一阶化学/沉降衰减寿命（e 折时间，小时）。"
+    ),
+    "Wet scavenging": "湿清除",
+    "Causal wet-scavenging coefficient applied to downstream rainfall strictly between "
+    "each upstream point and the receptor.": (
+        "施加于各上游点与受体之间下游降水的因果湿清除系数。"
+    ),
+    "Multi-scale horizons (0–12 / 12–36 / 36–72 h)": "多尺度时段（0–12 / 12–36 / 36–72 小时）",
+    "Also emit separate near/regional/long-range horizon slices.": (
+        "同时输出近程/区域/远程时段的单独切片。"
+    ),
+    "Allow dateline wrap (lon_min > lon_max)": "允许跨越日界线（lon_min > lon_max）",
+    "Multi-heights": "多起始高度",
+    "e.g. 100, 500, 1000 — blank uses Height": "例如 100, 500, 1000——留空则使用「高度」",
+    "Optional comma-separated start heights (m AGL) run together in one CONTROL pass.": (
+        "可选的逗号分隔起始高度（米，离地），在同一次 CONTROL 运行中一起计算。"
+    ),
+    "Workers": "并行进程数",
+    "Parallel worker count for HYSPLIT runs across timestamps.": "跨时间戳运行 HYSPLIT 时的并行进程数。",
+    "off": "关闭",
+    "Receptor & source attribution": "受体与来源归因",
+    "Target series": "目标序列",
+    "auto (de-weathered if run)": "自动（若已运行则用去气象化序列）",
+    "observed (main target)": "观测（主目标）",
+    "de-weathered (normalised)": "去气象化（归一化）",
+    "Receptor method": "受体方法",
+    "Grid resolution": "网格分辨率",
+    "▶ Run WPSCF / WCWT map": "▶ 运行 WPSCF / WCWT 图",
+    "Map target (or de-weathered) concentrations along BLH-weighted trajectories.": (
+        "沿边界层加权轨迹映射目标（或去气象化）浓度。"
+    ),
+    "Clusters (k)": "聚类数（k）",
+    "Cluster count k (0 = automatic TSV elbow selection).": "聚类数 k（0 = 自动按 TSV 拐点选择）。",
+    "▶ Cluster trajectories": "▶ 聚类轨迹",
+    "Group back-trajectories in tangent-plane space and plot centroids.": (
+        "在切平面空间中对后向轨迹分组并绘制质心。"
+    ),
+    "▶ Invert source footprints": "▶ 反演源足迹",
+    "Fit non-negative regularized linear inversion from region footprints to target.": (
+        "拟合从区域足迹到目标的非负正则化线性反演。"
+    ),
+    "Receptor Map": "受体地图",
+    "Clusters": "聚类",
+    "Footprint Inversion": "足迹反演",
+    "Run WPSCF / WCWT map (Analysis page) to map regional source probabilities.": (
+        "运行 WPSCF / WCWT 图（分析页）以绘制区域来源概率。"
+    ),
+    "Cluster trajectories (Analysis page) to inspect air-mass pathways.": (
+        "聚类轨迹（分析页）以查看气团路径。"
+    ),
+    "Invert source footprints (Analysis page) to estimate region contributions.": (
+        "反演源足迹（分析页）以估计各区域贡献。"
+    ),
+    "Add tdump files or run HYSPLIT first.": "请先添加 tdump 文件或运行 HYSPLIT。",
+    "Load data (or run normalisation) in the main window first.": (
+        "请先在主窗口载入数据（或运行归一化）。"
+    ),
+    "Define at least one source region for footprint inversion.": "请至少定义一个源区以进行足迹反演。",
+    "Multi-heights: {s0}": "多起始高度：{s0}",
+    "Heights must be positive numbers.": "高度必须为正数。",
+    "Source regions: {s0}": "源区：{s0}",
+    "Failed to load region file {s0}: {s1}": "载入区域文件 {s0} 失败：{s1}",
+    "Source region row {n0} ({s0}): lon_min and lon_max cannot be equal.": (
+        "源区第 {n0} 行（{s0}）：lon_min 与 lon_max 不能相等。"
+    ),
+    "{s0} mapped {n0} trajectories onto {n1} grid cells.": (
+        "{s0} 已将 {n0} 条轨迹映射到 {n1} 个网格单元。"
+    ),
+    "{s0} receptor map done.": "{s0} 受体图已完成。",
+    "Grouped {n0} trajectories into {n1} air-mass clusters.": "已将 {n0} 条轨迹分为 {n1} 个气团聚类。",
+    "Trajectory clustering done (k={n0}).": "轨迹聚类完成（k={n0}）。",
+    "Background={n0}, R²={n1}, RMSE={n2} (n={n3}).": (
+        "背景值={n0}，R²={n1}，RMSE={n2}（n={n3}）。"
+    ),
+    "Footprint inversion done.": "足迹反演完成。",
+    "Weighted": "加权值",
+    "Exposure": "暴露量",
+    "Trajs": "轨迹数",
+    "Cluster": "聚类",
+    "Share": "占比",
+    "Dist (km)": "距离（公里）",
+    "Inflow (°)": "来流（°）",
+    "Target mean": "目标均值",
+    "Region": "区域",
+    "Beta": "系数 β",
+    "95% CI": "95% 置信区间",
+    "Mean contrib": "平均贡献",
+    "Transport share": "传输占比",
     # -- the R package's backends (Step 1, SCM Studio) ----------------------------------------
     "lightgbm = LightGBM with random hyperparameter search (fast, default).": (
         "lightgbm = 使用随机超参数搜索的 LightGBM（快速，默认）。"

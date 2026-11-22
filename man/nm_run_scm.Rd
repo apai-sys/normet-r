@@ -36,6 +36,8 @@ nm_run_scm(
 \item{donors}{Optional vector of donor units.}
 
 \item{scm_backend}{Either "scm" (Classic augmented SCM), "mlscm" (ML),
+"ascm" (ridge augmented SCM, Ben-Michael et al. 2021),
+"sdid" (synthetic difference-in-differences, Arkhangelsky et al. 2021),
 "abadie" (classic Abadie simplex SCM), "did" (difference-in-differences),
 "mcnnm" (matrix completion with nuclear-norm minimisation),
 "robust" (HSVT-denoised robust SCM, Amjad et al. 2018), or

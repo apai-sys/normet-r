@@ -95,6 +95,7 @@ LIBRARY = [
     "utils/_config.py",
     "utils/_lazy.py",
     "utils/progress.py",
+    "causal/_common.py",
     "causal/diagnostics.py",
     "causal/prediagnostics.py",
     "causal/inference.py",

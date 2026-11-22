@@ -189,3 +189,51 @@ test_that("nm_bayesian_scm samples normet-py's posterior on the ULEZ design", {
   expect_true(all(s$effect_low <= s$effect & s$effect <= s$effect_high))
   expect_gt(mean(s$effect_high[!pre] - s$effect_low[!pre]), 1)
 })
+
+test_that("nm_run_scm dispatches the ASCM and SDID backends", {
+  set.seed(42)
+  dates <- seq(as.Date("2026-01-01"), as.Date("2026-01-20"), by = "day")
+  units <- c("Treated", "Donor1", "Donor2", "Donor3")
+  grid <- expand.grid(date = dates, code = units, stringsAsFactors = FALSE)
+  grid$poll <- 0
+  grid$poll[grid$code == "Donor1"] <- sin(1:20) + 10
+  grid$poll[grid$code == "Donor2"] <- cos(1:20) + 5
+  grid$poll[grid$code == "Donor3"] <- runif(20) + 2
+  grid$poll[grid$code == "Treated"] <- 0.6 * grid$poll[grid$code == "Donor1"] +
+    0.4 * grid$poll[grid$code == "Donor2"] + rnorm(20, sd = 0.05)
+
+  for (backend in c("ascm", "sdid")) {
+    res <- nm_run_scm(
+      df = grid, date_col = "date", unit_col = "code", outcome_col = "poll",
+      treated_unit = "Treated", cutoff_date = "2026-01-15",
+      scm_backend = backend, verbose = FALSE
+    )
+    expect_s3_class(res, "data.frame")
+    expect_equal(names(res), c("date", "observed", "synthetic", "effect"))
+    expect_equal(nrow(res), 20)
+  }
+
+  # The direct estimators keep their simplex constraints and weights.
+  a <- nm_scm_ascm(
+    df = grid, date_col = "date", unit_col = "code", outcome_col = "poll",
+    treated_unit = "Treated", cutoff_date = "2026-01-15"
+  )
+  expect_true(all(c(
+    "synthetic", "weights", "base_weights", "ridge_lambda", "intercept",
+    "l2_imbalance_base", "l2_imbalance_aug", "cv_mse"
+  ) %in% names(a)))
+  expect_equal(sum(a$weights), 1, tolerance = 1e-6)
+  expect_equal(sum(a$base_weights), 1, tolerance = 1e-6)
+  expect_true(all(a$base_weights >= 0))
+  expect_equal(names(a$synthetic), c("date", "observed", "synthetic", "effect"))
+
+  s <- nm_sdid(
+    df = grid, date_col = "date", unit_col = "code", outcome_col = "poll",
+    treated_unit = "Treated", cutoff_date = "2026-01-15", se_method = "placebo"
+  )
+  expect_equal(sum(s$weights), 1, tolerance = 1e-6)
+  expect_equal(sum(s$time_weights), 1, tolerance = 1e-6)
+  expect_true(is.finite(s$att))
+  expect_true(is.finite(s$att_se))
+  expect_true(s$p_value >= 0 && s$p_value <= 1)
+})

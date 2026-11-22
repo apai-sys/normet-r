@@ -243,6 +243,10 @@ if (length(.rpc_args) < 1) stop("usage: Rscript rpc.R <request.json>")
   nm_run_back_trajectories(times, source_regions = .gui_regions(regions), ...)
 }
 
+.gui_build_footprint_matrix <- function(endpoints, regions, ...) {
+  nm_build_footprint_matrix(endpoints, .gui_regions(regions), ...)
+}
+
 # -- a session script (File -> Load Session Script) -----------------------------------
 
 # The normet calls a session script makes, read without running it: each one's

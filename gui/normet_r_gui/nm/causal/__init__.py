@@ -2,8 +2,9 @@
 normet-py's shapes.
 
 The estimators, the placebo tests, the uncertainty bands and the batch over every unit
-are R's (``nm_scm``, ``nm_scm_abadie``, ``nm_placebo_in_space`` …), and so is the
-leave-one-donor-out refit (``nm_loo_weight_stability``). What is arithmetic on
+are R's (``nm_scm``, ``nm_scm_ascm``, ``nm_sdid``, ``nm_scm_abadie``,
+``nm_placebo_in_space`` …), and so is the leave-one-donor-out refit
+(``nm_loo_weight_stability``). What is arithmetic on
 their results -- the diagnostics (``scm_diagnostics``, ``pre_trend_test``), the conformal
 interval and RMSPE-ratio test (``conformal_effect_interval``, ``rmspe_ratio_test``) and
 the bands drawn from a placebo test's effects
@@ -72,6 +73,17 @@ def _estimator(r_name: str, *keep: str):
 
 
 scm = _estimator("nm_scm", "allow_negative_weights", "alphas")
+scm_ascm = _estimator(
+    "nm_scm_ascm",
+    "pre_covariates",
+    "demean",
+    "ridge_lambda",
+    "lambda_grid",
+    "cv_folds",
+    "one_se",
+    "scm_l2_penalty",
+)
+sdid = _estimator("nm_sdid", "se_method")
 scm_abadie = _estimator("nm_scm_abadie", "allow_negative_weights")
 did_baseline = _estimator("nm_did_baseline")
 scm_mcnnm = _estimator("nm_scm_mcnnm", "lam", "max_iter", "tol")
@@ -103,6 +115,8 @@ def _mlscm_fit(df: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
 #: The estimators by the name the SCM Studio offers them under.
 BACKENDS = {
     "scm": scm,
+    "ascm": scm_ascm,
+    "sdid": sdid,
     "mlscm": _mlscm_fit,
     "abadie": scm_abadie,
     "did": did_baseline,

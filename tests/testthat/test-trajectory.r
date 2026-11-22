@@ -88,6 +88,97 @@ test_that("min_hours nulls a truncated trajectory but keeps the quality columns"
   expect_setequal(names(short), names(ok))
 })
 
+test_that("nm_trajectory_endpoint_weights applies the physical screens", {
+  tmp <- tempfile("traj_"); dir.create(tmp)
+  df <- nm_read_trajectory_tdump(write_tdump(tmp))
+
+  # Default: BLH-coupled sensitivity 1000 / max(blh, 100 m) -> 1, 5/3, 2; the
+  # age-0 receptor endpoint is excluded when the trajectory has more than one.
+  expect_equal(nm_trajectory_endpoint_weights(df), c(0, 5 / 3, 2), tolerance = 1e-12)
+  expect_equal(nm_trajectory_endpoint_weights(df, blh_coupled = FALSE), c(0, 1, 1))
+  # Decay is exponential in age.
+  expect_equal(
+    nm_trajectory_endpoint_weights(df, decay_hours = 2),
+    c(0, (5 / 3) * exp(-0.5), 2 * exp(-1)), tolerance = 1e-12
+  )
+  # Wet scavenging is strictly causal: the rain at an endpoint weighs on the
+  # older endpoints below it, never on itself.
+  expect_equal(
+    nm_trajectory_endpoint_weights(df, scavenging_coeff = 1),
+    c(0, 5 / 3, 2 * exp(-0.5)), tolerance = 1e-12
+  )
+  expect_error(nm_trajectory_endpoint_weights(df, decay_hours = 0), "decay_hours")
+  expect_error(nm_trajectory_endpoint_weights(df, scavenging_coeff = -1), "scavenging_coeff")
+})
+
+test_that("nm_trajectory_features adds the v2 transport descriptors", {
+  tmp <- tempfile("traj_"); dir.create(tmp)
+  df <- nm_read_trajectory_tdump(write_tdump(tmp))
+  box <- list(sw_box = c(-3.0, 50.5, -1.5, 51.5))
+  f <- nm_trajectory_features(df, source_regions = box,
+                              horizons_h = list(c(0, 1), c(1, 2)))
+
+  # Straightness is the direct distance over the path; the inflow's sine and
+  # cosine are a unit vector, as is the distance-weighted mean bearing.
+  expect_true(f$traj_straightness > 0 && f$traj_straightness <= 1)
+  expect_equal(f$traj_inflow_sin^2 + f$traj_inflow_cos^2, 1, tolerance = 1e-12)
+  expect_equal(f$traj_mean_bearing_sin^2 + f$traj_mean_bearing_cos^2, 1,
+               tolerance = 1e-12)
+  # Uniform 1 h spacing: the endpoint-weighted rain is the plain sum, and the
+  # two older endpoints sit within the BLH.
+  expect_equal(f$traj_rain_mm, 1.5)
+  expect_equal(f$traj_blh_contact_frac, 1)
+  # Physical footprint (not the 1/3 endpoint count): the two older endpoints,
+  # weighted 5/3 and 2, with only the older one inside the box.
+  expect_equal(f$traj_footprint_sw_box, 2)
+  expect_equal(f$traj_resid_sw_box, 1 / 3)
+  # Horizon slices name their window and are half-open (h0, h1]: the 1-2 h
+  # slice sees the oldest endpoint only.
+  expect_true(all(c(
+    "traj_footprint_sw_box_0_1h", "traj_footprint_sw_box_1_2h",
+    "traj_pathlen_km_1_2h", "traj_height_mean_1_2h"
+  ) %in% names(f)))
+  expect_equal(f$traj_height_mean_1_2h, 500)
+  expect_equal(f$traj_footprint_sw_box_1_2h, 2)
+})
+
+test_that("nm_read_trajectory_endpoints returns every endpoint, sorted", {
+  tmp <- tempfile("traj_"); dir.create(tmp)
+  p <- write_tdump(tmp)
+  ep <- nm_read_trajectory_endpoints(p)
+
+  expect_equal(nrow(ep), 3)
+  expect_true(all(c(
+    "receptor_date", "start_lat", "start_lon", "start_height", "traj_id",
+    "datetime", "age_h", "lat", "lon", "height", "rainfall", "blh"
+  ) %in% names(ep)))
+  expect_equal(ep$age_h, c(0, -1, -2))
+  expect_equal(ep$start_height, rep(100, 3))
+  expect_equal(ep$traj_id, rep(1, 3))
+  expect_equal(ep$lat, c(51.52, 51.30, 51.00))
+  # Several files are read together, and the end-point table deduplicates an
+  # exact (receptor_date, start_height, age_h) repeat keeping the last file.
+  write_tdump(tmp, "tdump_2020100101")
+  both <- nm_read_trajectory_endpoints(file.path(tmp, "tdump_*"))
+  expect_equal(nrow(both), 3)
+  expect_equal(nrow(nm_read_trajectory_endpoints(file.path(tmp, "tdump_*"), site = "MY1")), 3)
+})
+
+test_that("a dateline-crossing bbox wraps, and the overlap check sees it", {
+  expect_equal(
+    normet:::.region_mask(c(170, -10, -170, 10), c(179, -179, 0), c(0, 0, 0)),
+    c(TRUE, TRUE, FALSE)
+  )
+  expect_equal(
+    normet:::.overlapping_regions(list(
+      pac = c(170, -10, -170, 10),
+      west = c(160, -5, 175, 5),
+      east = c(-160, -5, -150, 5)
+    )),
+    "pac & west"
+  )
+})
+
 test_that("nm_build_trajectory_features warns on truncated trajectories", {
   tmp <- tempfile("traj_"); dir.create(tmp)
   write_tdump(tmp, "tdump_a")

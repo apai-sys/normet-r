@@ -9,7 +9,14 @@ nm_trajectory_features(
   traj,
   source_regions = NULL,
   prefix = "traj_",
-  min_hours = NULL
+  min_hours = NULL,
+  blh_coupled = TRUE,
+  blh_factor = 1,
+  min_blh_m = 100,
+  fallback_height_m = 1500,
+  decay_hours = NULL,
+  scavenging_coeff = NULL,
+  horizons_h = NULL
 )
 }
 \arguments{
@@ -34,14 +41,28 @@ HYSPLIT stopped early because the met files ran out, or it left the model
 domain -- has every feature except the two quality columns set to \code{NA},
 rather than passing off a truncated path as a short-range one. \code{NULL}
 (default) keeps every trajectory, leaving detection to \verb{<prefix>age_max_h}.}
+
+\item{blh_coupled, blh_factor, min_blh_m, fallback_height_m, decay_hours, scavenging_coeff}{Physical exposure parameters forwarded to
+\code{\link{nm_trajectory_endpoint_weights}} for \verb{<prefix>footprint_*}
+and \verb{<prefix>blh_contact_frac}. Defaults: \code{TRUE}, 1, 100, 1500, \code{NULL},
+\code{NULL} (no boundary-layer coupling beyond the fallback height screen, no
+decay, no wet scavenging).}
+
+\item{horizons_h}{Optional list of backward age windows, each
+\code{c(h_start, h_end)} (e.g. \code{list(c(0, 12), c(12, 36), c(36, 72))}), for a
+multi-scale path/height/precipitation/footprint breakdown. Every horizon
+column is suffixed \verb{_<h0>_<h1>h}.}
 }
 \value{
 A named list of transport descriptors: quality columns
 \verb{<prefix>n_endpoints} and \verb{<prefix>age_max_h} (hours the trajectory
-actually reached back), straight-line reach, path
-length, mean transport speed, inflow bearing, mean/min height,
-per-region residence fractions, and — only if the \code{tdump} run wrote
-them — along-path rainfall sum, mean boundary-layer height, mean
+actually reached back), straight-line reach, path length, mean transport
+speed, straightness, inflow bearing (and its sine/cosine), the
+distance-weighted mean bearing, mean/min height, per-region residence
+fractions \verb{<prefix>resid_<name>} and physically weighted exposure
+\verb{<prefix>footprint_<name>}, optional horizon slices, and — only if the
+\code{tdump} run wrote them — along-path rainfall sum and endpoint-weighted
+\code{rain_mm}, mean boundary-layer height and \code{blh_contact_frac}, mean
 relative humidity, mean pressure, and mean air temperature.
 }
 \description{

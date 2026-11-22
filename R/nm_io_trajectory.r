@@ -35,6 +35,30 @@ NULL
   (atan2(y, x) * 180 / pi + 360) %% 360
 }
 
+# Vectorised (sin, cos) of the initial bearing from receptor (lat0, lon0) to
+# each (lat1, lon1); the unit-vector mean below averages these, so bearings
+# near the 0/360 seam do not cancel.
+.bearings_unit_vec <- function(lat0, lon0, lat1, lon1) {
+  p0 <- lat0 * pi / 180
+  p1 <- lat1 * pi / 180
+  dl <- (lon1 - lon0) * pi / 180
+  y <- sin(dl) * cos(p1)
+  x <- cos(p0) * sin(p1) - sin(p0) * cos(p1) * cos(dl)
+  theta <- atan2(y, x)
+  list(sin = sin(theta), cos = cos(theta))
+}
+
+# Mean/min as pandas computes them: NaN when every value is missing.
+.nan_mean <- function(x) {
+  if (length(x) == 0 || all(is.na(x))) return(NaN)
+  mean(x, na.rm = TRUE)
+}
+
+.nan_min <- function(x) {
+  if (length(x) == 0 || all(is.na(x))) return(NaN)
+  min(x, na.rm = TRUE)
+}
+
 #' Parse a HYSPLIT tdump trajectory file
 #'
 #' Parse a single HYSPLIT endpoints (`tdump`) file into a tidy data.table.
@@ -100,10 +124,19 @@ nm_read_trajectory_tdump <- function(path) {
 #'
 #' Tests points against a c(lon_min, lat_min, lon_max, lat_max) bbox, or an
 #' sf/sfc polygon geometry (loaded via nm_load_source_regions()).
+#'
+#' A bbox whose \code{lon_min} exceeds \code{lon_max} wraps the dateline
+#' (its longitudes are \code{lon_min .. 180} and \code{-180 .. lon_max}), so
+#' a Pacific region does not silently match nothing.
 #' @noRd
 .region_mask <- function(region, lon, lat) {
   if (is.numeric(region) && length(region) == 4) {
-    return(lon >= region[1] & lon <= region[3] & lat >= region[2] & lat <= region[4])
+    in_lon <- if (region[1] <= region[3]) {
+      lon >= region[1] & lon <= region[3]
+    } else {
+      lon >= region[1] | lon <= region[3]
+    }
+    return(in_lon & lat >= region[2] & lat <= region[4])
   }
   nm_require("sf", hint = "install.packages('sf')")
   geom <- sf::st_geometry(region)
@@ -119,6 +152,11 @@ nm_read_trajectory_tdump <- function(path) {
   suppressMessages(lengths(sf::st_intersects(pts, geom)) > 0)
 }
 
+# The longitude interval(s) a box covers; lon_min > lon_max wraps the dateline.
+.lon_segments <- function(lo, hi) {
+  if (lo <= hi) list(c(lo, hi)) else list(c(lo, 180.0), c(-180.0, hi))
+}
+
 # Pairs of source regions that share area ("a & b"); regions that only touch do
 # not. Boxes are compared directly; sf geometries need sf.
 .overlapping_regions <- function(source_regions) {
@@ -127,9 +165,14 @@ nm_read_trajectory_tdump <- function(path) {
   is_box <- function(r) is.numeric(r) && length(r) == 4
   as_geom <- function(r) {
     if (is_box(r)) {
-      return(sf::st_as_sfc(sf::st_bbox(
-        c(xmin = r[1], ymin = r[2], xmax = r[3], ymax = r[4]), crs = sf::st_crs(4326)
-      )))
+      # A dateline-crossing box becomes its two sides, as in normet-py.
+      boxes <- lapply(.lon_segments(r[1], r[3]), function(s) {
+        sf::st_as_sfc(sf::st_bbox(
+          c(xmin = s[1], ymin = r[2], xmax = s[2], ymax = r[4]), crs = sf::st_crs(4326)
+        ))
+      })
+      g <- if (length(boxes) == 1) boxes[[1]] else sf::st_union(boxes[[1]], boxes[[2]])
+      return(g)
     }
     g <- sf::st_geometry(r)
     if (is.na(sf::st_crs(g))) sf::st_crs(g) <- 4326
@@ -142,7 +185,16 @@ nm_read_trajectory_tdump <- function(path) {
       a <- source_regions[[i]]
       b <- source_regions[[j]]
       shared <- if (is_box(a) && is_box(b)) {
-        a[1] < b[3] && b[1] < a[3] && a[2] < b[4] && b[2] < a[4]
+        lon_shared <- any(vapply(
+          .lon_segments(a[1], a[3]),
+          function(sa) any(vapply(
+            .lon_segments(b[1], b[3]),
+            function(sb) sa[1] < sb[2] && sb[1] < sa[2],
+            logical(1)
+          )),
+          logical(1)
+        ))
+        lon_shared && a[2] < b[4] && b[2] < a[4]
       } else {
         nm_require("sf", hint = "install.packages('sf')")
         inter <- suppressMessages(sf::st_intersection(as_geom(a), as_geom(b)))
@@ -188,6 +240,177 @@ nm_load_source_regions <- function(path) {
   out
 }
 
+# Positive duration (hours) represented by each endpoint of an age-sorted
+# trajectory. Uniform spacing gives every endpoint the same step; uneven
+# spacing gets the trapezoid weight of the time around each endpoint, and a
+# duplicate time (zero step) takes the median positive step.
+.endpoint_dt_hours <- function(age_h) {
+  a <- as.numeric(age_h)
+  n <- length(a)
+  if (n == 0) return(numeric(0))
+  if (n < 2 || !all(is.finite(a))) return(rep(1, n))
+  steps <- abs(diff(a))
+  pos <- steps > 0
+  if (!all(pos)) {
+    med <- if (any(pos)) stats::median(steps[pos]) else 1
+    steps[!pos] <- med
+  }
+  if (all(abs(steps - steps[1]) <= 1e-12 + 1e-9 * abs(steps[1]))) {
+    return(rep(steps[1], n))
+  }
+  w <- numeric(n)
+  w[1] <- steps[1] / 2
+  w[n] <- steps[n - 1] / 2
+  if (n > 2) w[2:(n - 1)] <- (steps[2:(n - 1)] + steps[1:(n - 2)]) / 2
+  w
+}
+
+# Per-endpoint time weights when the endpoints are unevenly spaced; NULL when
+# the spacing is uniform (or cannot be judged): every endpoint then represents
+# the same duration, so the plain fraction of endpoints is already the fraction
+# of trajectory time. A tdump written every 3 h, or a path with a gap, would
+# otherwise weight a 1-h step like a 3-h one.
+.endpoint_weights <- function(age_h) {
+  a <- as.numeric(age_h)
+  if (length(a) < 2 || !all(is.finite(a))) return(NULL)
+  steps <- abs(diff(a))
+  if (!all(steps > 0) || all(abs(steps - steps[1]) <= 1e-12 + 1e-9 * abs(steps[1]))) {
+    return(NULL)
+  }
+  .endpoint_dt_hours(a)
+}
+
+#' Physical surface-exposure weights for the endpoints of one trajectory
+#'
+#' Models surface sensitivity along a back-trajectory through four physical
+#' terms:
+#' \enumerate{
+#'   \item time integration (\eqn{\Delta t_k} in hours), handling uniform or
+#'     irregular endpoint spacing;
+#'   \item PBL coupling and inverse-mixing-depth dilution (when
+#'     `blh_coupled = TRUE`): endpoints above
+#'     \eqn{blh\_factor \times \max(blh, min\_blh\_m)} are decoupled from
+#'     surface emissions (weight 0), while coupled endpoints scale as
+#'     \eqn{1000 / \max(blh, min\_blh\_m)} (1-km-BLH-equivalent sensitivity, or
+#'     binary height screening against `fallback_height_m` when `blh` is
+#'     absent);
+#'   \item exponential removal (when `decay_hours` is set):
+#'     \eqn{\exp(-|age_k| / \tau)};
+#'   \item strictly causal wet-scavenging survival (when `scavenging_coeff`
+#'     is positive and `rainfall` is present): integrates precipitation
+#'     occurring strictly \emph{after} the air parcel passed endpoint \eqn{k}
+#'     toward the receptor, so upwind rain \emph{before} passing a source does
+#'     not spuriously attenuate that source's emissions.
+#' }
+#'
+#' @param traj A single trajectory with `age_h` and `height` (plus optional
+#'   `blh` and `rainfall`). Rows may be in any order; the result aligns 1-to-1
+#'   with `traj`'s row order.
+#' @param blh_coupled Logical. Gate exposure by boundary-layer height (or
+#'   `fallback_height_m` when `blh` is missing) and weight by
+#'   `1000 / max(blh, min_blh_m)`. Default `TRUE`.
+#' @param blh_factor Numeric. Multiplier applied to
+#'   `max(blh, min_blh_m)` for the coupling cutoff. Default 1.
+#' @param min_blh_m Numeric. Lower clamp (metres) on boundary-layer height to
+#'   prevent blow-up under thin nocturnal inversions. Default 100.
+#' @param fallback_height_m Numeric or `NULL`. Altitude cutoff (m AGL) used
+#'   when `blh_coupled = TRUE` and `blh` is absent or `NA`. Pass `NULL` to
+#'   skip the altitude cutoff without `blh`. Default 1500.
+#' @param decay_hours Numeric or `NULL`. First-order chemical/dry-deposition
+#'   e-folding lifetime (hours). Default `NULL` (no decay).
+#' @param scavenging_coeff Numeric or `NULL`. Wet-scavenging coefficient
+#'   (inverse mm) applied causally to cumulative downstream rainfall between
+#'   each endpoint and the receptor. Default `NULL` (no scavenging).
+#' @param exclude_receptor Logical. Zero out the receptor origin endpoint
+#'   (`age_h == 0`) when the trajectory contains more than one point. Default
+#'   `TRUE`.
+#'
+#' @return Numeric vector of non-negative weights, one per row of `traj`.
+#' @export
+nm_trajectory_endpoint_weights <- function(traj, blh_coupled = TRUE, blh_factor = 1,
+                                           min_blh_m = 100, fallback_height_m = 1500,
+                                           decay_hours = NULL, scavenging_coeff = NULL,
+                                           exclude_receptor = TRUE) {
+  if (is.null(traj) || NROW(traj) == 0) return(numeric(0))
+  if (!isTRUE(blh_factor > 0)) {
+    stop(sprintf("blh_factor must be positive, got %s", format(blh_factor)), call. = FALSE)
+  }
+  if (!isTRUE(min_blh_m > 0)) {
+    stop(sprintf("min_blh_m must be positive, got %s", format(min_blh_m)), call. = FALSE)
+  }
+  if (!is.null(decay_hours) && !isTRUE(decay_hours > 0)) {
+    stop(sprintf("decay_hours must be positive, got %s", format(decay_hours)), call. = FALSE)
+  }
+  if (!is.null(scavenging_coeff) && !isTRUE(scavenging_coeff >= 0)) {
+    stop(sprintf("scavenging_coeff must be non-negative, got %s", format(scavenging_coeff)),
+         call. = FALSE)
+  }
+
+  tr <- as.data.frame(traj)
+  if (!"age_h" %in% names(tr)) stop("traj has no 'age_h' column", call. = FALSE)
+  if (!"height" %in% names(tr)) stop("traj has no 'height' column", call. = FALSE)
+
+  n <- nrow(tr)
+  age_raw <- as.numeric(tr$age_h)
+  # Sort descending by age_h so index 1 is the receptor (0) and increasing
+  # index is older; NA ages go last.
+  sort_key <- ifelse(is.finite(age_raw), -age_raw, Inf)
+  ord <- order(sort_key, method = "radix")
+  age_s <- age_raw[ord]
+  dt <- .endpoint_dt_hours(age_s)
+  h_s <- as.numeric(tr$height)[ord]
+
+  if (isTRUE(blh_coupled)) {
+    if ("blh" %in% names(tr)) {
+      blh_s <- as.numeric(tr$blh)[ord]
+      has_blh <- is.finite(blh_s) & is.finite(h_s)
+      h_eff <- pmax(ifelse(has_blh, blh_s, min_blh_m), min_blh_m)
+      coupled_blh <- has_blh & (h_s <= blh_factor * h_eff)
+      sens <- ifelse(coupled_blh, 1000 / h_eff, 0)
+      missing_blh <- !is.finite(blh_s) & is.finite(h_s)
+      if (any(missing_blh)) {
+        if (!is.null(fallback_height_m)) {
+          sens <- ifelse(missing_blh, ifelse(h_s <= fallback_height_m, 1, 0), sens)
+        } else {
+          sens <- ifelse(missing_blh, 1, sens)
+        }
+      }
+    } else if (!is.null(fallback_height_m)) {
+      sens <- ifelse(is.finite(h_s) & h_s <= fallback_height_m, 1, 0)
+    } else {
+      sens <- rep(1, n)
+    }
+  } else {
+    sens <- rep(1, n)
+  }
+
+  if (!is.null(decay_hours)) {
+    decay <- ifelse(is.finite(age_s), exp(-abs(age_s) / decay_hours), 0)
+  } else {
+    decay <- rep(1, n)
+  }
+
+  if (!is.null(scavenging_coeff) && scavenging_coeff > 0 && "rainfall" %in% names(tr)) {
+    rain_s <- as.numeric(tr$rainfall)[ord]
+    rain_s[is.na(rain_s)] <- 0
+    rain_mm <- pmax(0, rain_s) * dt
+    # Rainfall at index j occurs *after* emissions picked up at older index k > j.
+    cum_rain_after <- c(0, cumsum(rain_mm[-length(rain_mm)]))
+    scav <- exp(-scavenging_coeff * cum_rain_after)
+  } else {
+    scav <- rep(1, n)
+  }
+
+  w_sorted <- ifelse(is.finite(age_s), dt * sens * decay * scav, 0)
+  if (isTRUE(exclude_receptor) && n > 1) {
+    w_sorted[!is.na(age_s) & age_s == 0] <- 0
+  }
+
+  out <- numeric(n)
+  out[ord] <- pmax(0, w_sorted)
+  out
+}
+
 #' Collapse a single back-trajectory into a fixed-length named list of
 #' transport descriptors.
 #'
@@ -209,61 +432,327 @@ nm_load_source_regions <- function(path) {
 #'   domain -- has every feature except the two quality columns set to `NA`,
 #'   rather than passing off a truncated path as a short-range one. `NULL`
 #'   (default) keeps every trajectory, leaving detection to `<prefix>age_max_h`.
+#' @param blh_coupled,blh_factor,min_blh_m,fallback_height_m,decay_hours,scavenging_coeff
+#'   Physical exposure parameters forwarded to
+#'   \code{\link{nm_trajectory_endpoint_weights}} for `<prefix>footprint_*`
+#'   and `<prefix>blh_contact_frac`. Defaults: `TRUE`, 1, 100, 1500, `NULL`,
+#'   `NULL` (no boundary-layer coupling beyond the fallback height screen, no
+#'   decay, no wet scavenging).
+#' @param horizons_h Optional list of backward age windows, each
+#'   `c(h_start, h_end)` (e.g. `list(c(0, 12), c(12, 36), c(36, 72))`), for a
+#'   multi-scale path/height/precipitation/footprint breakdown. Every horizon
+#'   column is suffixed `_<h0>_<h1>h`.
 #'
 #' @return A named list of transport descriptors: quality columns
 #'   `<prefix>n_endpoints` and `<prefix>age_max_h` (hours the trajectory
-#'   actually reached back), straight-line reach, path
-#'   length, mean transport speed, inflow bearing, mean/min height,
-#'   per-region residence fractions, and — only if the `tdump` run wrote
-#'   them — along-path rainfall sum, mean boundary-layer height, mean
+#'   actually reached back), straight-line reach, path length, mean transport
+#'   speed, straightness, inflow bearing (and its sine/cosine), the
+#'   distance-weighted mean bearing, mean/min height, per-region residence
+#'   fractions `<prefix>resid_<name>` and physically weighted exposure
+#'   `<prefix>footprint_<name>`, optional horizon slices, and — only if the
+#'   `tdump` run wrote them — along-path rainfall sum and endpoint-weighted
+#'   `rain_mm`, mean boundary-layer height and `blh_contact_frac`, mean
 #'   relative humidity, mean pressure, and mean air temperature.
 #' @export
 nm_trajectory_features <- function(traj, source_regions = NULL, prefix = "traj_",
-                                   min_hours = NULL) {
+                                   min_hours = NULL, blh_coupled = TRUE,
+                                   blh_factor = 1, min_blh_m = 100,
+                                   fallback_height_m = 1500, decay_hours = NULL,
+                                   scavenging_coeff = NULL, horizons_h = NULL) {
   if (is.null(traj) || nrow(traj) == 0) {
     return(list())
+  }
+  if (!is.null(horizons_h)) {
+    for (pair in horizons_h) {
+      ok <- length(pair) == 2 && is.finite(pair[1]) && is.finite(pair[2]) &&
+        pair[1] >= 0 && pair[1] < pair[2]
+      if (!isTRUE(ok)) {
+        stop(sprintf("Each horizon window must satisfy 0 <= h0 < h1, got %s",
+                     paste(format(pair), collapse = ", ")), call. = FALSE)
+      }
+    }
   }
   # age_h is 0 at the receptor and negative going back, so order descending to
   # put the receptor first and the oldest endpoint (air origin) last.
   t <- as.data.frame(traj)
-  t <- t[order(-t$age_h), ]
+  t <- t[order(-t$age_h, na.last = TRUE), ]
   n <- nrow(t)
-  lat0 <- t$lat[1]
-  lon0 <- t$lon[1]
-  latn <- t$lat[n]
-  lonn <- t$lon[n]
+  age_arr <- as.numeric(t$age_h)
+  lat_arr <- as.numeric(t$lat)
+  lon_arr <- as.numeric(t$lon)
+  h_arr <- as.numeric(t$height)
+  dt <- .endpoint_dt_hours(age_arr)
 
-  step <- .haversine_km(t$lat[-n], t$lon[-n], t$lat[-1], t$lon[-1])
+  lat0 <- lat_arr[1]
+  lon0 <- lon_arr[1]
+  latn <- lat_arr[n]
+  lonn <- lon_arr[n]
+
+  step <- .haversine_km(lat_arr[-n], lon_arr[-n], lat_arr[-1], lon_arr[-1])
   path_len <- sum(step, na.rm = TRUE)
-  span_h <- abs(t$age_h[n] - t$age_h[1])
+  span_h <- abs(age_arr[n] - age_arr[1])
+  dist_km <- .haversine_km(lat0, lon0, latn, lonn)
+  inflow_deg <- .bearing_deg(lat0, lon0, latn, lonn)
+  inflow_rad <- inflow_deg * pi / 180
+
+  non_rec <- is.na(age_arr) | age_arr != 0
+  if (!any(non_rec)) {
+    non_rec <- rep(FALSE, n)
+    if (n > 1) non_rec[2:n] <- TRUE
+  }
+
+  if (any(non_rec)) {
+    b <- .bearings_unit_vec(lat0, lon0, lat_arr[non_rec], lon_arr[non_rec])
+    d_rec <- .haversine_km(lat0, lon0, lat_arr[non_rec], lon_arr[non_rec])
+    d_rec[is.na(d_rec)] <- 0
+    vw <- dt[non_rec] * pmax(d_rec, 1e-6)
+    sx <- sum(vw * b$sin, na.rm = TRUE)
+    cx <- sum(vw * b$cos, na.rm = TRUE)
+    vec_norm <- sqrt(sx^2 + cx^2)
+    mean_b_sin <- if (vec_norm > 0) sx / vec_norm else 0
+    mean_b_cos <- if (vec_norm > 0) cx / vec_norm else 0
+  } else {
+    mean_b_sin <- 0
+    mean_b_cos <- 0
+  }
 
   f <- list()
   f[[paste0(prefix, "n_endpoints")]] <- as.numeric(n)
   f[[paste0(prefix, "age_max_h")]] <- span_h
-  f[[paste0(prefix, "dist_km")]] <- .haversine_km(lat0, lon0, latn, lonn)
+  f[[paste0(prefix, "dist_km")]] <- dist_km
   f[[paste0(prefix, "pathlen_km")]] <- path_len
-  f[[paste0(prefix, "speed_kmh")]] <- if (span_h > 0) path_len / span_h else NA_real_
-  f[[paste0(prefix, "inflow_deg")]] <- .bearing_deg(lat0, lon0, latn, lonn)
-  f[[paste0(prefix, "height_mean")]] <- mean(t$height)
-  f[[paste0(prefix, "height_min")]] <- min(t$height)
+  f[[paste0(prefix, "speed_kmh")]] <- if (isTRUE(span_h > 0)) {
+    path_len / span_h
+  } else {
+    NA_real_
+  }
+  f[[paste0(prefix, "straightness")]] <- if (isTRUE(path_len > 0)) {
+    pmin(pmax(dist_km / path_len, 0), 1)
+  } else {
+    1
+  }
+  f[[paste0(prefix, "inflow_deg")]] <- inflow_deg
+  f[[paste0(prefix, "inflow_sin")]] <- if (n > 1) sin(inflow_rad) else 0
+  f[[paste0(prefix, "inflow_cos")]] <- if (n > 1) cos(inflow_rad) else 0
+  f[[paste0(prefix, "mean_bearing_sin")]] <- mean_b_sin
+  f[[paste0(prefix, "mean_bearing_cos")]] <- mean_b_cos
+  f[[paste0(prefix, "height_mean")]] <- .nan_mean(h_arr)
+  f[[paste0(prefix, "height_min")]] <- .nan_min(h_arr)
 
-  if (!is.null(source_regions)) {
+  has_rain <- "rainfall" %in% names(t)
+  has_blh <- "blh" %in% names(t)
+  rain_vals <- if (has_rain) as.numeric(t$rainfall) else NULL
+  blh_vals <- if (has_blh) as.numeric(t$blh) else NULL
+
+  phys_w <- NULL
+  region_masks <- list()
+  if ((!is.null(source_regions) && length(source_regions) > 0) || !is.null(horizons_h)) {
+    phys_w <- nm_trajectory_endpoint_weights(
+      t,
+      blh_coupled = blh_coupled, blh_factor = blh_factor,
+      min_blh_m = min_blh_m, fallback_height_m = fallback_height_m,
+      decay_hours = decay_hours, scavenging_coeff = scavenging_coeff,
+      exclude_receptor = TRUE
+    )
+  }
+
+  if (!is.null(source_regions) && length(source_regions) > 0) {
+    weights <- .endpoint_weights(age_arr)
     for (name in names(source_regions)) {
-      region <- source_regions[[name]]
-      inside <- .region_mask(region, t$lon, t$lat)
-      f[[paste0(prefix, "resid_", name)]] <- mean(inside)
+      inside <- .region_mask(source_regions[[name]], lon_arr, lat_arr)
+      inside <- !is.na(inside) & inside
+      region_masks[[name]] <- inside
+      f[[paste0(prefix, "resid_", name)]] <- if (is.null(weights)) {
+        mean(inside)
+      } else {
+        sum(weights[inside]) / sum(weights)
+      }
+      f[[paste0(prefix, "footprint_", name)]] <- sum(phys_w[inside])
     }
   }
-  if ("rainfall" %in% colnames(t)) f[[paste0(prefix, "rain_sum")]] <- sum(t$rainfall)
-  if ("blh" %in% colnames(t)) f[[paste0(prefix, "blh_mean")]] <- mean(t$blh)
-  if ("rh" %in% colnames(t)) f[[paste0(prefix, "rh_mean")]] <- mean(t$rh)
-  if ("pressure" %in% colnames(t)) f[[paste0(prefix, "pressure_mean")]] <- mean(t$pressure)
-  if ("temp" %in% colnames(t)) f[[paste0(prefix, "temp_mean")]] <- mean(t$temp)
-  if (!is.null(min_hours) && span_h < min_hours - 1e-6) {
+
+  if (has_rain) {
+    f[[paste0(prefix, "rain_sum")]] <- sum(rain_vals, na.rm = TRUE)
+    rain_mask <- non_rec & is.finite(rain_vals)
+    if (any(rain_mask)) {
+      f[[paste0(prefix, "rain_mm")]] <- sum(pmax(0, rain_vals[rain_mask]) * dt[rain_mask])
+    } else {
+      rr <- rain_vals
+      rr[is.na(rr)] <- 0
+      f[[paste0(prefix, "rain_mm")]] <- sum(pmax(0, rr) * dt)
+    }
+  }
+
+  if (has_blh) {
+    f[[paste0(prefix, "blh_mean")]] <- .nan_mean(blh_vals)
+    c_mask <- (if (any(non_rec)) non_rec else rep(TRUE, n)) &
+      is.finite(blh_vals) & is.finite(h_arr)
+    if (any(c_mask)) {
+      h_eff <- pmax(blh_vals[c_mask], min_blh_m)
+      coupled <- h_arr[c_mask] <= blh_factor * h_eff
+      w_c <- dt[c_mask]
+      f[[paste0(prefix, "blh_contact_frac")]] <- if (sum(w_c) > 0) {
+        sum(w_c[coupled]) / sum(w_c)
+      } else {
+        NaN
+      }
+    } else {
+      f[[paste0(prefix, "blh_contact_frac")]] <- NaN
+    }
+  }
+
+  if ("rh" %in% names(t)) f[[paste0(prefix, "rh_mean")]] <- .nan_mean(as.numeric(t$rh))
+  if ("pressure" %in% names(t)) {
+    f[[paste0(prefix, "pressure_mean")]] <- .nan_mean(as.numeric(t$pressure))
+  }
+  if ("temp" %in% names(t)) f[[paste0(prefix, "temp_mean")]] <- .nan_mean(as.numeric(t$temp))
+
+  if (!is.null(horizons_h)) {
+    abs_age <- abs(age_arr)
+    for (pair in horizons_h) {
+      h0 <- as.numeric(pair[1])
+      h1 <- as.numeric(pair[2])
+      tag <- sprintf("%g_%gh", h0, h1)
+      band <- is.finite(abs_age) & abs_age > h0 & abs_age <= h1
+      if (any(band)) {
+        f[[paste0(prefix, "pathlen_km_", tag)]] <-
+          if (length(step) > 0) sum(step[band[-1]], na.rm = TRUE) else 0
+        hm_mask <- band & is.finite(h_arr)
+        f[[paste0(prefix, "height_mean_", tag)]] <- if (any(hm_mask) && sum(dt[hm_mask]) > 0) {
+          stats::weighted.mean(h_arr[hm_mask], dt[hm_mask])
+        } else {
+          NaN
+        }
+        if (has_blh) {
+          bm <- band & is.finite(blh_vals)
+          f[[paste0(prefix, "blh_mean_", tag)]] <- if (any(bm) && sum(dt[bm]) > 0) {
+            stats::weighted.mean(blh_vals[bm], dt[bm])
+          } else {
+            NaN
+          }
+        }
+        if (has_rain) {
+          rm <- band & is.finite(rain_vals)
+          f[[paste0(prefix, "rain_mm_", tag)]] <- if (any(rm)) {
+            sum(pmax(0, rain_vals[rm]) * dt[rm])
+          } else {
+            0
+          }
+        }
+        for (name in names(region_masks)) {
+          f[[paste0(prefix, "footprint_", name, "_", tag)]] <-
+            sum(phys_w[band & region_masks[[name]]])
+        }
+      } else {
+        f[[paste0(prefix, "pathlen_km_", tag)]] <- NA_real_
+        f[[paste0(prefix, "height_mean_", tag)]] <- NA_real_
+        if (has_blh) f[[paste0(prefix, "blh_mean_", tag)]] <- NA_real_
+        if (has_rain) f[[paste0(prefix, "rain_mm_", tag)]] <- NA_real_
+        for (name in names(region_masks)) {
+          f[[paste0(prefix, "footprint_", name, "_", tag)]] <- NA_real_
+        }
+      }
+    }
+  }
+
+  if (!is.null(min_hours) && isTRUE(span_h < min_hours - 1e-6)) {
     quality <- paste0(prefix, c("n_endpoints", "age_max_h"))
     f[setdiff(names(f), quality)] <- NA_real_
   }
   f
+}
+
+#' Read HYSPLIT tdump files into a tidy receptor-stamped endpoints table
+#'
+#' Unlike \code{\link{nm_build_trajectory_features}}, preserves every
+#' trajectory endpoint (`lat`, `lon`, `height`, `age_h`, diagnostics) for
+#' gridded receptor modelling (WPSCF/WCWT), trajectory clustering, and
+#' footprint-matrix construction.
+#'
+#' @param tdumps Character. A glob pattern (e.g. `"traj/tdump_*"`) or a
+#'   vector of `tdump` file paths. A file holding several trajectories is
+#'   split per `traj`.
+#' @param min_hours Optional numeric. Drop trajectories whose backward reach
+#'   is shorter than `min_hours` (hours). Default `NULL` keeps every
+#'   trajectory.
+#' @param site Optional character. When given, every row is tagged with
+#'   `site = as.character(site)`.
+#'
+#' @return A data.frame with one row per trajectory endpoint, sorted by
+#'   `(receptor_date, start_height, age_h descending)`, with the columns
+#'   `receptor_date`, `site` (when given), `start_lat`, `start_lon`,
+#'   `start_height`, `traj_id`, `datetime`, `age_h`, `lat`, `lon`, `height`;
+#'   the diagnostic columns (`pressure`, `rainfall`, `blh`, `rh`, `temp`)
+#'   when present; and any other non-base tdump column.
+#' @export
+nm_read_trajectory_endpoints <- function(tdumps, min_hours = NULL, site = NULL) {
+  paths <- if (is.character(tdumps) && length(tdumps) == 1) {
+    sort(Sys.glob(tdumps))
+  } else {
+    as.character(tdumps)
+  }
+  if (length(paths) == 0) {
+    stop("No tdump files matched: ", tdumps, call. = FALSE)
+  }
+  log <- nm_get_logger("io.trajectory")
+  chunks <- list()
+  n_short <- 0L
+  for (p in paths) {
+    traj <- tryCatch(
+      nm_read_trajectory_tdump(p),
+      error = function(e) {
+        log$warn("Skipping trajectory file %s: %s", p, conditionMessage(e))
+        NULL
+      }
+    )
+    if (is.null(traj)) next
+    tdf <- as.data.frame(traj)
+    for (tid in sort(unique(tdf$traj))) {
+      g <- tdf[tdf$traj == tid, , drop = FALSE]
+      g <- g[order(-g$age_h, na.last = TRUE), , drop = FALSE]
+      age_vals <- as.numeric(g$age_h)
+      span_h <- if (length(age_vals)) abs(age_vals[length(age_vals)] - age_vals[1]) else 0
+      if (!is.null(min_hours) && isTRUE(span_h < as.numeric(min_hours) - 1e-6)) {
+        n_short <- n_short + 1L
+        next
+      }
+      # The endpoint at age 0 is where (and when) the trajectory starts.
+      start <- g[which.min(abs(g$age_h)), , drop = FALSE]
+      g$receptor_date <- start$datetime
+      g$start_lat <- as.numeric(start$lat)
+      g$start_lon <- as.numeric(start$lon)
+      g$start_height <- round(as.numeric(start$height), 1)
+      g$traj_id <- as.integer(start$traj)
+      chunks[[length(chunks) + 1L]] <- g
+    }
+  }
+  if (n_short > 0) {
+    log$warn("Dropped %d truncated trajectories reaching back < %g h.", n_short, min_hours)
+  }
+  if (length(chunks) == 0) {
+    return(data.frame())
+  }
+
+  raw <- data.table::rbindlist(lapply(chunks, as.data.frame), fill = TRUE)
+  # Keep the latest file when duplicate (receptor_date, start_height, age_h)
+  # rows exist.
+  raw <- unique(raw, by = c("receptor_date", "start_height", "age_h"), fromLast = TRUE)
+  if (!is.null(site)) {
+    data.table::set(raw, j = "site", value = as.character(site))
+  }
+  front <- c(
+    "receptor_date",
+    if (!is.null(site)) "site",
+    "start_lat", "start_lon", "start_height", "traj_id",
+    "datetime", "age_h", "lat", "lon", "height"
+  )
+  diag_cols <- intersect(c("pressure", "rainfall", "blh", "rh", "temp"), names(raw))
+  extra <- setdiff(names(raw), c(front, diag_cols, .TDUMP_BASE_COLS))
+  out <- raw[, c(front, diag_cols, extra), with = FALSE]
+  data.table::setorderv(out, c("receptor_date", "start_height", "age_h"), c(1L, 1L, -1L))
+  data.table::setDF(out)
+  rownames(out) <- NULL
+  out
 }
 
 #' Build a receptor-time feature table from HYSPLIT tdump files
@@ -279,6 +768,13 @@ nm_trajectory_features <- function(traj, source_regions = NULL, prefix = "traj_"
 #'   trajectories nulled for being truncated is logged.
 #' @param date_col Character. Name of the receptor-timestamp column in the
 #'   output, so it joins straight onto a date-keyed panel. Default `"date"`.
+#' @param blh_coupled,blh_factor,min_blh_m,fallback_height_m,decay_hours,scavenging_coeff
+#'   Physical exposure parameters forwarded to
+#'   \code{\link{nm_trajectory_features}} (and so to
+#'   \code{\link{nm_trajectory_endpoint_weights}}).
+#' @param horizons_h Optional list of backward age windows `c(h_start, h_end)`
+#'   forwarded to \code{\link{nm_trajectory_features}} for multi-scale
+#'   slices.
 #'
 #' @return A data.frame with a `date_col` column (receptor timestamp) and one
 #'   `<prefix>*` column per feature, sorted by time and deduplicated on the
@@ -293,7 +789,10 @@ nm_trajectory_features <- function(traj, source_regions = NULL, prefix = "traj_"
 #' @export
 nm_build_trajectory_features <- function(tdumps, source_regions = NULL,
                                          prefix = "traj_", date_col = "date",
-                                         min_hours = NULL) {
+                                         min_hours = NULL, blh_coupled = TRUE,
+                                         blh_factor = 1, min_blh_m = 100,
+                                         fallback_height_m = 1500, decay_hours = NULL,
+                                         scavenging_coeff = NULL, horizons_h = NULL) {
   paths <- if (is.character(tdumps) && length(tdumps) == 1) {
     Sys.glob(tdumps)
   } else {
@@ -328,7 +827,10 @@ nm_build_trajectory_features <- function(tdumps, source_regions = NULL,
       # The endpoint at age 0 is where (and when) the trajectory starts.
       start <- g[which.min(abs(g$age_h)), ]
       feats <- nm_trajectory_features(g,
-        source_regions = source_regions, prefix = prefix, min_hours = min_hours
+        source_regions = source_regions, prefix = prefix, min_hours = min_hours,
+        blh_coupled = blh_coupled, blh_factor = blh_factor, min_blh_m = min_blh_m,
+        fallback_height_m = fallback_height_m, decay_hours = decay_hours,
+        scavenging_coeff = scavenging_coeff, horizons_h = horizons_h
       )
       rows[[length(rows) + 1L]] <- c(
         stats::setNames(list(start$datetime), date_col),
@@ -666,16 +1168,18 @@ nm_join_trajectory_features <- function(df, features, date_col = "date", site_co
 }
 
 # Render a HYSPLIT CONTROL file (character vector of lines) for one backward
-# trajectory. Internal helper -- bare function, no man page.
+# trajectory, or one starting location per height when `height_m` has several.
+# Internal helper -- bare function, no man page.
 .traj_control_text <- function(time, lat, lon, height_m, hours_back, met_files,
                                tdump_name, top_of_model, vert_motion) {
   ts <- as.POSIXct(time, tz = "UTC")
+  heights <- as.numeric(height_m)
   # start: YY MM DD HH (2-digit year), and MM only when it is not on the hour
   on_hour <- as.POSIXlt(ts, tz = "UTC")$min == 0
   lines <- c(
     format(ts, if (on_hour) "%y %m %d %H" else "%y %m %d %H %M", tz = "UTC"),
-    "1",                                                  # one starting location
-    sprintf("%.4f %.4f %.1f", lat, lon, height_m),
+    as.character(length(heights)),                        # number of starting locations
+    sprintf("%.4f %.4f %.1f", lat, lon, heights),        # one start line per height
     as.character(-abs(as.integer(hours_back))),           # negative hours = BACKWARD
     as.character(as.integer(vert_motion)),                # 0 = use met vertical velocity
     sprintf("%.1f", top_of_model),
@@ -748,6 +1252,11 @@ nm_join_trajectory_features <- function(df, features, date_col = "date", site_co
 #' @param hysplit_exec Path to the `hyts_std` executable
 #'   (e.g. `"~/hysplit-5.4.2/exec/hyts_std"`).
 #' @param height_m Numeric receptor start height (m AGL). Default 500.
+#' @param heights_m Optional numeric vector of receptor start heights (m AGL).
+#'   When given, it takes precedence over `height_m` and each run starts one
+#'   trajectory per height; the feature table then carries one column set per
+#'   start height, suffixed `_<height>m`. Values must be positive and finite.
+#'   Default `NULL` (a single trajectory at `height_m`).
 #' @param hours_back Integer backward duration in hours (sign ignored). Default 72.
 #' @param work_dir Directory for `CONTROL`/`tdump_*`. A temp dir is created if
 #'   `NULL`; tdumps are left there for inspection/reuse. A tdump an earlier call
@@ -772,6 +1281,17 @@ nm_join_trajectory_features <- function(df, features, date_col = "date", site_co
 #'   returns `TRUE` no further run starts (the one in progress, if any, has
 #'   finished), and the features of the runs already done are returned (an empty
 #'   data.frame if none was).
+#' @param n_workers Integer number of receptor timestamps to run at once.
+#'   Default 1 (sequential, with per-run progress). With more than one, each
+#'   timestamp runs in its own `.run_<i>` subdirectory via
+#'   \code{\link[parallel]{mclapply}}; the produced tdump is moved back to
+#'   `work_dir` and the subdirectory removed. On Windows \pkg{parallel}'s
+#'   `mclapply` runs serially.
+#' @param blh_coupled,blh_factor,min_blh_m,fallback_height_m,decay_hours,scavenging_coeff,horizons_h
+#'   Physical exposure parameters forwarded to
+#'   \code{\link{nm_build_trajectory_features}} (and so to
+#'   \code{\link{nm_trajectory_features}} and
+#'   \code{\link{nm_trajectory_endpoint_weights}}).
 #'
 #' @return The \code{\link{nm_build_trajectory_features}} table (one row per
 #'   receptor time).
@@ -789,11 +1309,31 @@ nm_run_back_trajectories <- function(times, lat, lon, met_files, hysplit_exec,
                                      vert_motion = 0, diagnostics = .ALL_DIAGNOSTICS,
                                      source_regions = NULL,
                                      prefix = "traj_", timeout = 600,
-                                     min_hours = NULL, stop = NULL) {
+                                     min_hours = NULL, stop = NULL,
+                                     heights_m = NULL, n_workers = 1,
+                                     blh_coupled = TRUE, blh_factor = 1,
+                                     min_blh_m = 100, fallback_height_m = 1500,
+                                     decay_hours = NULL, scavenging_coeff = NULL,
+                                     horizons_h = NULL) {
   # `stop` is an argument here, so errors are raised with base::stop().
   log <- nm_get_logger("io.trajectory")
   if (!is.null(stop) && !is.function(stop)) {
     base::stop("`stop` must be NULL or a function returning TRUE to stop")
+  }
+
+  start_heights <- if (is.null(heights_m)) {
+    as.numeric(height_m)
+  } else {
+    h_list <- as.numeric(heights_m)
+    if (length(h_list) == 0 || any(!is.finite(h_list)) || any(h_list <= 0)) {
+      base::stop("heights_m must contain positive finite altitudes, got ",
+                 paste(format(heights_m), collapse = ", "))
+    }
+    h_list
+  }
+  workers <- suppressWarnings(as.integer(n_workers))
+  if (length(workers) != 1L || is.na(workers) || workers < 1L) {
+    base::stop("n_workers must be >= 1, got ", paste(format(n_workers), collapse = ", "))
   }
 
   exe <- normalizePath(path.expand(hysplit_exec), mustWork = FALSE)
@@ -809,6 +1349,8 @@ nm_run_back_trajectories <- function(times, lat, lon, met_files, hysplit_exec,
 
   work <- if (is.null(work_dir)) tempfile("nm_traj_") else path.expand(work_dir)
   dir.create(work, recursive = TRUE, showWarnings = FALSE)
+  # Absolute, so a per-run subdirectory can be entered and left from here.
+  work <- normalizePath(work, mustWork = TRUE)
 
   # hyts_std requires ASCDATA.CFG (surface land-use/roughness config) in the run
   # dir, else it aborts to a header-only tdump. Stage it from the install's
@@ -839,13 +1381,17 @@ nm_run_back_trajectories <- function(times, lat, lon, met_files, hysplit_exec,
   uncovered <- stamps[0]
   stopped <- FALSE
   every <- max(1L, length(stamps) %/% 10L)
-  for (i in seq_along(stamps)) {
-    if (!is.null(stop) && isTRUE(stop())) {
-      stopped <- TRUE
-      break
+
+  # One run: write CONTROL in `run_dir` (the cwd while hyts_std runs), then
+  # return the tdump path. With `cleanup` (the parallel path) the config files
+  # are staged into an isolated `.run_<i>` directory, the tdump is moved back
+  # to `work`, and the directory is removed.
+  .run_one <- function(ts, run_dir, cleanup, check_stop = FALSE) {
+    # The sequential loop asks `stop` once before each run (its historical
+    # semantics); a parallel worker must ask for itself.
+    if (check_stop && !is.null(stop) && isTRUE(stop())) {
+      return(list(path = NULL, stopped = TRUE, uncovered = NULL))
     }
-    .nm_progress_report(i - 1, length(stamps))
-    ts <- stamps[i]
     # Minutes in the name only off the hour, so on-the-hour names stay as they were.
     on_hour <- as.POSIXlt(ts, tz = "UTC")$min == 0
     name <- paste0("tdump_", format(ts, if (on_hour) "%Y%m%d%H" else "%Y%m%d%H%M", tz = "UTC"))
@@ -853,12 +1399,26 @@ nm_run_back_trajectories <- function(times, lat, lon, met_files, hysplit_exec,
     # hundreds of weekly files, and every one would otherwise be opened by each run.
     run_mets <- .filter_met_files(mets, ts - window, ts)
     if (length(run_mets) == 0) {
-      uncovered <- c(uncovered, ts)
-      next
+      return(list(path = NULL, stopped = FALSE, uncovered = ts))
     }
-    if (file.exists(name)) unlink(name) # else a run that fails would leave the last one's
+    out <- file.path(work, name)
+    if (file.exists(out)) unlink(out) # else a run that fails would leave the last one's
+    if (cleanup) {
+      dir.create(run_dir, recursive = TRUE, showWarnings = FALSE)
+      for (cfg in c("ASCDATA.CFG", "SETUP.CFG")) {
+        src_cfg <- file.path(work, cfg)
+        if (file.exists(src_cfg)) {
+          file.copy(src_cfg, file.path(run_dir, cfg), overwrite = TRUE)
+        }
+      }
+    }
+    cwd <- setwd(run_dir)
+    on.exit(setwd(cwd), add = TRUE)
+    if (cleanup) {
+      on.exit(unlink(run_dir, recursive = TRUE, force = TRUE), add = TRUE, after = TRUE)
+    }
     writeLines(
-      .traj_control_text(ts, lat, lon, height_m, hours_back, run_mets, name,
+      .traj_control_text(ts, lat, lon, start_heights, hours_back, run_mets, name,
                          top_of_model, vert_motion),
       "CONTROL"
     )
@@ -874,15 +1434,54 @@ nm_run_back_trajectories <- function(times, lat, lon, met_files, hysplit_exec,
       base::stop("hyts_std was killed (exit 137) - likely macOS Gatekeeper quarantine. ",
            "Clear it once with:\n  xattr -dr com.apple.quarantine ", dirname(dirname(exe)))
     }
-    if (!file.exists(name)) {
+    produced <- file.path(run_dir, name)
+    if (!file.exists(produced)) {
       log$warn("No tdump for %s (status=%s)", format(ts),
                if (is.null(status)) "0" else as.character(status))
-      next
+      return(list(path = NULL, stopped = FALSE, uncovered = NULL))
     }
-    tdumps <- c(tdumps, normalizePath(name))
-    if (i %% every == 0 && i < length(stamps)) {
-      log$info("hyts_std: %d of %d receptor times run", i, length(stamps))
+    if (cleanup) {
+      moved <- file.rename(produced, out)
+      if (!moved) {
+        moved <- file.copy(produced, out, overwrite = TRUE)
+        if (moved) unlink(produced)
+      }
     }
+    list(path = out, stopped = FALSE, uncovered = NULL)
+  }
+
+  if (workers == 1L || length(stamps) <= 1L) {
+    for (i in seq_along(stamps)) {
+      if (!is.null(stop) && isTRUE(stop())) {
+        stopped <- TRUE
+        break
+      }
+      .nm_progress_report(i - 1, length(stamps))
+      res <- .run_one(stamps[i], work, FALSE)
+      if (isTRUE(res$stopped)) stopped <- TRUE
+      if (!is.null(res$path)) tdumps <- c(tdumps, res$path)
+      if (!is.null(res$uncovered)) uncovered <- c(uncovered, res$uncovered)
+      if (i %% every == 0 && i < length(stamps)) {
+        log$info("hyts_std: %d of %d receptor times run", i, length(stamps))
+      }
+    }
+  } else {
+    .nm_progress_report(0, length(stamps))
+    res_list <- parallel::mclapply(
+      seq_along(stamps),
+      function(i) .run_one(stamps[i], file.path(work, sprintf(".run_%d", i)), TRUE, TRUE),
+      mc.cores = workers
+    )
+    for (r in res_list) {
+      if (inherits(r, "try-error")) {
+        cond <- attr(r, "condition")
+        base::stop(if (is.null(cond)) as.character(r) else conditionMessage(cond))
+      }
+      if (isTRUE(r$stopped)) stopped <- TRUE
+      if (!is.null(r$path)) tdumps <- c(tdumps, r$path)
+      if (!is.null(r$uncovered)) uncovered <- c(uncovered, r$uncovered)
+    }
+    .nm_progress_report(length(stamps), length(stamps))
   }
 
   if (length(uncovered) > 0) {
@@ -917,7 +1516,10 @@ nm_run_back_trajectories <- function(times, lat, lon, met_files, hysplit_exec,
   log$info("Ran %d back-trajectories -> %s", length(tdumps), work)
   feats <- nm_build_trajectory_features(
     tdumps,
-    source_regions = source_regions, prefix = prefix, min_hours = min_hours
+    source_regions = source_regions, prefix = prefix, min_hours = min_hours,
+    blh_coupled = blh_coupled, blh_factor = blh_factor, min_blh_m = min_blh_m,
+    fallback_height_m = fallback_height_m, decay_hours = decay_hours,
+    scavenging_coeff = scavenging_coeff, horizons_h = horizons_h
   )
   age_col <- paste0(prefix, "age_max_h")
   if (is.null(min_hours) && age_col %in% colnames(feats)) {

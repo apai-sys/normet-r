@@ -21,7 +21,16 @@ import pandas as pd
 
 from .. import _rpc
 from .._rpc import RObject
-from .analysis import TrendBreaks, TrendResult, TrendSlope, TrendTest, UncDecomposition
+from .analysis import (
+    FootprintInversionResult,
+    ReceptorGridResult,
+    TrajectoryClusterResult,
+    TrendBreaks,
+    TrendResult,
+    TrendSlope,
+    TrendTest,
+    UncDecomposition,
+)
 
 log = logging.getLogger(__name__)
 
@@ -100,6 +109,40 @@ def _scm_result(res: Any) -> dict[str, Any]:
 
 def _kept(kwargs: dict[str, Any], *names: str) -> dict[str, Any]:
     return {k: kwargs[k] for k in names if kwargs.get(k) is not None}
+
+
+def _floats(values: Any) -> np.ndarray:
+    """A numeric vector from R as a float array: JSON's ``null`` (R's NA) as NaN."""
+    if values is None:
+        return np.asarray([], dtype=float)
+    if isinstance(values, np.ndarray):
+        return values.astype(float, copy=False)
+    items = values if isinstance(values, (list, tuple)) else [values]
+    return np.asarray([np.nan if v is None else float(v) for v in items], dtype=float)
+
+
+def _matrix(values: Any) -> np.ndarray:
+    """A matrix from R (row-major nested lists, NA as ``null``) as a float array."""
+    if values is None:
+        return np.asarray([], dtype=float)
+    rows = values if isinstance(values, (list, tuple)) else [values]
+    return np.asarray(
+        [
+            [np.nan if v is None else float(v) for v in (row if isinstance(row, (list, tuple)) else [row])]
+            for row in rows
+        ],
+        dtype=float,
+    )
+
+
+def _frame(value: Any) -> pd.DataFrame:
+    """A table from R, as a DataFrame (empty when R gave none)."""
+    return value if isinstance(value, pd.DataFrame) else pd.DataFrame()
+
+
+def _float_or_nan(value: Any) -> float:
+    """A scalar from R as a float; JSON's ``null`` (R's NA/NaN) as NaN."""
+    return float("nan") if value is None else float(value)
 
 
 # -- the version -------------------------------------------------------------------------
@@ -822,14 +865,357 @@ def _regions(source_regions: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return out
 
 
+#: The physical weighting options the R trajectory functions take: None leaves R's
+#: own default (the bridge drops None keyword values).
+_PHYSICS = (
+    "blh_coupled",
+    "blh_factor",
+    "min_blh_m",
+    "fallback_height_m",
+    "decay_hours",
+    "scavenging_coeff",
+)
+
+
+def _naive_utc_index(values: Any) -> pd.DatetimeIndex:
+    """Timestamps on HYSPLIT's clock: tz-naive UTC (a naive value is UTC already)."""
+    try:
+        idx = pd.DatetimeIndex(values)
+    except (TypeError, ValueError):
+        idx = pd.DatetimeIndex(pd.to_datetime(values, errors="coerce"))
+    if idx.tz is not None:
+        return idx.tz_convert("UTC").tz_localize(None)
+    return idx
+
+
+def _series_frame(series: Any, value_col: str | None = None, date_col: str = "date") -> pd.DataFrame:
+    """A target series as the R functions take it: ``date`` and ``value`` columns.
+
+    A Series must carry a DatetimeIndex; a DataFrame is dated by its *date_col* (or
+    its DatetimeIndex) and valued by *value_col* or, as normet-py infers, by the
+    first of observed/normalised/emi_total/value or by its one numeric column.
+    Zoned timestamps are put on UTC, as HYSPLIT's clock is, non-finite rows are
+    dropped, and repeated timestamps averaged -- normet-py's
+    ``_resolve_series_frame``.
+    """
+    if isinstance(series, pd.Series):
+        if not isinstance(series.index, pd.DatetimeIndex):
+            raise TypeError("Target Series must have a DatetimeIndex.")
+        times = _naive_utc_index(series.index)
+        vals = pd.to_numeric(series, errors="coerce").astype("float64")
+    elif isinstance(series, pd.DataFrame):
+        if date_col in series.columns:
+            times = _naive_utc_index(series[date_col])
+        elif isinstance(series.index, pd.DatetimeIndex):
+            times = _naive_utc_index(series.index)
+        else:
+            raise KeyError(f"series has no {date_col!r} column and no DatetimeIndex.")
+        col = value_col
+        if col is None:
+            for cand in ("observed", "normalised", "emi_total", "value"):
+                if cand in series.columns and pd.api.types.is_numeric_dtype(series[cand]):
+                    col = cand
+                    break
+        if col is None:
+            num_cols = [
+                c
+                for c in series.columns
+                if c != date_col and pd.api.types.is_numeric_dtype(series[c])
+            ]
+            if len(num_cols) == 1:
+                col = num_cols[0]
+            else:
+                raise ValueError(
+                    "Could not infer `value_col` uniquely; pass it explicitly "
+                    f"(numeric columns: {num_cols[:8]})."
+                )
+        if col not in series.columns:
+            raise KeyError(f"Column {col!r} not found in series.")
+        vals = pd.to_numeric(series[col], errors="coerce").astype("float64")
+    else:
+        raise TypeError(f"series must be a Series or DataFrame, got {type(series).__name__}.")
+    frame = pd.DataFrame({"date": times.to_numpy(), "value": vals.to_numpy()})
+    frame = frame[frame["date"].notna() & np.isfinite(frame["value"])]
+    if frame.empty:
+        raise ValueError("No finite dated observations in `series`.")
+    return (
+        frame.groupby("date", as_index=False)["value"]
+        .mean()
+        .sort_values("date")
+        .reset_index(drop=True)
+    )
+
+
+def _tolerance_arg(value: Any) -> Any:
+    """A timestamp tolerance as R takes it: a Timedelta as seconds, text as written."""
+    return value.total_seconds() if isinstance(value, pd.Timedelta) else value
+
+
+def _dated_frame(df: Any, date_col: str = "date") -> pd.DataFrame:
+    """A table with a *date_col* column, as R takes it (a dated index is reset)."""
+    out = df.copy()
+    if date_col in out.columns:
+        return out
+    if isinstance(out.index, pd.DatetimeIndex):
+        out.index = out.index.rename(date_col)
+        return out.reset_index()
+    raise KeyError(f"`footprints` has no {date_col!r} column and no DatetimeIndex.")
+
+
+def read_trajectory_endpoints(
+    tdumps: Any, min_hours: float | None = None, site: str | None = None
+) -> pd.DataFrame:
+    """``nm_read_trajectory_endpoints``: every endpoint of the tdump files, as R
+    reads them -- the table as it comes, on a plain index (not dated)."""
+    paths = [tdumps] if isinstance(tdumps, str) else [str(p) for p in tdumps]
+    out = _rpc.call("nm_read_trajectory_endpoints", paths, min_hours=min_hours, site=site)
+    return out if isinstance(out, pd.DataFrame) else pd.DataFrame()
+
+
+def trajectory_endpoint_weights(
+    traj: Any,
+    *,
+    blh_coupled: bool = True,
+    blh_factor: float = 1.0,
+    min_blh_m: float = 100.0,
+    fallback_height_m: float | None = 1500.0,
+    decay_hours: float | None = None,
+    scavenging_coeff: float | None = None,
+    exclude_receptor: bool = True,
+) -> np.ndarray:
+    """``nm_trajectory_endpoint_weights``: one trajectory's physical weights, by row
+    (``fallback_height_m=None`` is left to R's 1500 m: the bridge drops None)."""
+    out = _rpc.call(
+        "nm_trajectory_endpoint_weights",
+        traj,
+        **_kept(
+            {
+                "blh_coupled": blh_coupled,
+                "blh_factor": blh_factor,
+                "min_blh_m": min_blh_m,
+                "fallback_height_m": fallback_height_m,
+                "decay_hours": decay_hours,
+                "scavenging_coeff": scavenging_coeff,
+                "exclude_receptor": exclude_receptor,
+            },
+            *_PHYSICS,
+            "exclude_receptor",
+        ),
+    )
+    return _floats(out)
+
+
+def gridded_receptor_model(
+    endpoints: Any,
+    series: Any,
+    method: str = "wcwt",
+    *,
+    value_col: str | None = None,
+    date_col: str = "date",
+    tolerance: Any = None,
+    grid_res: float = 0.5,
+    threshold: float | None = None,
+    **physics: Any,
+) -> ReceptorGridResult:
+    """``nm_gridded_receptor_model``: R's WPSCF/WCWT field and the exposures it maps.
+
+    The physical options (*blh_coupled*, *decay_hours*, *scavenging_coeff* and the
+    rest of normet-py's Layer-1 set) come in as keyword arguments; left out, R's
+    defaults apply.
+    """
+    out = _rpc.call(
+        "nm_gridded_receptor_model",
+        endpoints,
+        _series_frame(series, value_col=value_col, date_col=date_col),
+        method=method,
+        value_col="value",
+        date_col="date",
+        grid_res=float(grid_res),
+        tolerance=_tolerance_arg(tolerance),
+        threshold=threshold,
+        **_kept(
+            physics,
+            *_PHYSICS,
+            "exclude_receptor",
+            "lon_edges",
+            "lat_edges",
+            "pad_deg",
+            "threshold_quantile",
+            "min_dist_km",
+            "min_count",
+            "weighting",
+        ),
+    )
+    count = _matrix(out.get("count"))
+    return ReceptorGridResult(
+        method=str(out.get("method", method)),
+        lon_edges=_floats(out.get("lon_edges")),
+        lat_edges=_floats(out.get("lat_edges")),
+        lon_centers=_floats(out.get("lon_centers")),
+        lat_centers=_floats(out.get("lat_centers")),
+        field=_matrix(out.get("field")),
+        weighted=_matrix(out.get("weighted")),
+        weight_matrix=_matrix(out.get("weight_matrix")),
+        exposure=_matrix(out.get("exposure")),
+        count=np.nan_to_num(count, nan=0.0).astype(np.int64) if count.size else count,
+        receptor_lat=float(out["receptor_lat"]),
+        receptor_lon=float(out["receptor_lon"]),
+        threshold=None if out.get("threshold") is None else float(out["threshold"]),
+        n_matched_trajectories=int(out["n_matched_trajectories"]),
+    )
+
+
+def wpscf(endpoints: Any, series: Any, **kwargs: Any) -> ReceptorGridResult:
+    """Weighted Potential Source Contribution Function (``gridded_receptor_model``)."""
+    kwargs.pop("method", None)
+    return gridded_receptor_model(endpoints, series, method="wpscf", **kwargs)
+
+
+def wcwt(endpoints: Any, series: Any, **kwargs: Any) -> ReceptorGridResult:
+    """Weighted Concentration Weighted Trajectory field (``gridded_receptor_model``)."""
+    kwargs.pop("method", None)
+    return gridded_receptor_model(endpoints, series, method="wcwt", **kwargs)
+
+
+def build_footprint_matrix(
+    endpoints: Any, source_regions: Mapping[str, Any] | None, **physics: Any
+) -> pd.DataFrame:
+    """``nm_build_footprint_matrix``: the ``(date × region)`` footprint matrix, on a
+    date index (multiple release heights averaged per region)."""
+    out = _rpc.call(
+        ".gui_build_footprint_matrix",
+        endpoints,
+        regions=_regions(source_regions),
+        **_kept(physics, *_PHYSICS, "exclude_receptor"),
+    )
+    return _dated(out) if isinstance(out, pd.DataFrame) else pd.DataFrame()
+
+
+def invert_source_footprints(
+    footprints: pd.DataFrame,
+    series: Any,
+    *,
+    value_col: str | None = None,
+    date_col: str = "date",
+    region_cols: Iterable[str] | None = None,
+    alpha: float | Iterable[float] | str = "auto",
+    non_negative: bool = True,
+    n_bootstrap: int = 200,
+    block_length: int | None = None,
+    seed: int = 7_654_321,
+    window_days: float | None = None,
+    step_days: float | None = None,
+    min_window_obs: int = 20,
+) -> FootprintInversionResult:
+    """``nm_invert_source_footprints``: R's regularized inversion of the region
+    footprints, in normet-py's result shape (contributions on a date index)."""
+    if isinstance(alpha, str):
+        alpha_arg: Any = alpha
+    elif np.isscalar(alpha):
+        alpha_arg = float(alpha)
+    else:
+        alpha_arg = [float(a) for a in alpha]
+    out = _rpc.call(
+        "nm_invert_source_footprints",
+        _dated_frame(footprints, date_col),
+        _series_frame(series, value_col=value_col, date_col=date_col),
+        value_col="value",
+        date_col="date",
+        region_cols=[str(c) for c in region_cols] if region_cols is not None else None,
+        alpha=alpha_arg,
+        non_negative=bool(non_negative),
+        n_bootstrap=int(n_bootstrap),
+        block_length=block_length,
+        seed=int(seed),
+        window_days=window_days,
+        step_days=step_days,
+        min_window_obs=int(min_window_obs),
+    )
+    contributions = out.get("contributions")
+    rolling = out.get("rolling_beta")
+    return FootprintInversionResult(
+        intercept=_float_or_nan(out.get("intercept")),
+        regions=_frame(out.get("regions")),
+        contributions=_dated(contributions) if isinstance(contributions, pd.DataFrame) else pd.DataFrame(),
+        alpha=_float_or_nan(out.get("alpha")),
+        r2=_float_or_nan(out.get("r2")),
+        rmse=_float_or_nan(out.get("rmse")),
+        n_obs=int(out.get("n_obs") or 0),
+        rolling_beta=_dated(rolling) if isinstance(rolling, pd.DataFrame) else None,
+    )
+
+
+def cluster_trajectories(
+    endpoints: Any,
+    *,
+    n_clusters: int | None = None,
+    max_clusters: int = 8,
+    n_points: int | None = None,
+    z_scale: float = 0.0,
+    metric: str = "euclidean",
+    series: Any = None,
+    value_col: str | None = None,
+    date_col: str = "date",
+    tolerance: Any = None,
+    min_hours: float | None = None,
+) -> TrajectoryClusterResult:
+    """``nm_cluster_trajectories``: R's clusters, in normet-py's result shape
+    (labels a ``traj_cluster`` Series on a date index)."""
+    out = _rpc.call(
+        "nm_cluster_trajectories",
+        endpoints,
+        series=_series_frame(series, value_col=value_col, date_col=date_col) if series is not None else None,
+        value_col="value",
+        date_col="date",
+        n_clusters=n_clusters,
+        max_clusters=int(max_clusters),
+        n_points=n_points,
+        z_scale=float(z_scale),
+        metric=metric,
+        tolerance=_tolerance_arg(tolerance),
+        min_hours=min_hours,
+    )
+    labels = out.get("labels")
+    if isinstance(labels, pd.DataFrame) and "date" in labels.columns:
+        df = _dated(labels)
+        col = "traj_cluster" if "traj_cluster" in df.columns else next(
+            (c for c in df.columns), None
+        )
+        labels = pd.Series(
+            df[col].to_numpy() if col is not None else [], index=df.index, name="traj_cluster"
+        )
+    else:
+        labels = pd.Series(dtype=float, name="traj_cluster")
+    return TrajectoryClusterResult(
+        labels=labels,
+        centroids=_frame(out.get("centroids")),
+        summary=_frame(out.get("summary")),
+        tsv=_frame(out.get("tsv")),
+        n_clusters=int(out.get("n_clusters") or 0),
+    )
+
+
 def build_trajectory_features(
     tdumps: Any,
     source_regions: Mapping[str, Any] | None = None,
     prefix: str = "traj_",
     min_hours: float | None = None,
     date_col: str = "date",
+    *,
+    blh_coupled: bool | None = None,
+    blh_factor: float | None = None,
+    min_blh_m: float | None = None,
+    fallback_height_m: float | None = None,
+    decay_hours: float | None = None,
+    scavenging_coeff: float | None = None,
+    horizons_h: Iterable[Iterable[float]] | None = None,
 ) -> pd.DataFrame:
-    """``nm_build_trajectory_features``: indexed by receptor time."""
+    """``nm_build_trajectory_features``: indexed by receptor time.
+
+    *blh_coupled*, *blh_factor*, *min_blh_m*, *fallback_height_m*, *decay_hours*,
+    *scavenging_coeff* and *horizons_h* are the physical weighting and horizon
+    options; left ``None``, R's defaults apply.
+    """
     paths = [tdumps] if isinstance(tdumps, str) else [str(p) for p in tdumps]
     out = _rpc.call(
         ".gui_build_trajectory_features",
@@ -838,6 +1224,19 @@ def build_trajectory_features(
         prefix=prefix,
         min_hours=min_hours,
         date_col=date_col,
+        **_kept(
+            {
+                "blh_coupled": blh_coupled,
+                "blh_factor": blh_factor,
+                "min_blh_m": min_blh_m,
+                "fallback_height_m": fallback_height_m,
+                "decay_hours": decay_hours,
+                "scavenging_coeff": scavenging_coeff,
+                "horizons_h": [list(h) for h in horizons_h] if horizons_h is not None else None,
+            },
+            *_PHYSICS,
+            "horizons_h",
+        ),
     )
     return _dated(out) if isinstance(out, pd.DataFrame) and len(out) else pd.DataFrame()
 
@@ -857,9 +1256,23 @@ def run_back_trajectories(
     min_hours: float | None = None,
     timeout: int = 600,
     stop: threading.Event | None = None,
+    heights_m: Iterable[float] | None = None,
+    n_workers: int | None = None,
+    blh_coupled: bool | None = None,
+    blh_factor: float | None = None,
+    min_blh_m: float | None = None,
+    fallback_height_m: float | None = None,
+    decay_hours: float | None = None,
+    scavenging_coeff: float | None = None,
+    horizons_h: Iterable[Iterable[float]] | None = None,
     **_: Any,
 ) -> pd.DataFrame:
-    """``nm_run_back_trajectories``; setting *stop* stops the R run in progress."""
+    """``nm_run_back_trajectories``; setting *stop* stops the R run in progress.
+
+    *heights_m* runs several start heights in one CONTROL pass, *n_workers* runs
+    across timestamps in parallel, and the physical options are the ones
+    ``nm_build_trajectory_features`` takes; left ``None``, R's defaults apply.
+    """
     watcher = None
     if stop is not None:
         done = threading.Event()
@@ -883,13 +1296,28 @@ def run_back_trajectories(
             met_files=[str(m) for m in np.atleast_1d(met_files)],
             hysplit_exec=str(hysplit_exec),
             height_m=float(height_m),
+            heights_m=[float(h) for h in heights_m] if heights_m is not None else None,
+            n_workers=int(n_workers) if n_workers is not None else None,
             hours_back=int(hours_back),
-            work_dir=work_dir,
+            work_dir=str(work_dir) if work_dir is not None else None,
             diagnostics=list(diagnostics) if diagnostics is not None else None,
             regions=_regions(source_regions),
             prefix=prefix,
             min_hours=min_hours,
             timeout=int(timeout),
+            **_kept(
+                {
+                    "blh_coupled": blh_coupled,
+                    "blh_factor": blh_factor,
+                    "min_blh_m": min_blh_m,
+                    "fallback_height_m": fallback_height_m,
+                    "decay_hours": decay_hours,
+                    "scavenging_coeff": scavenging_coeff,
+                    "horizons_h": [list(h) for h in horizons_h] if horizons_h is not None else None,
+                },
+                *_PHYSICS,
+                "horizons_h",
+            ),
         )
     except _rpc.RError:
         if stop is not None and stop.is_set():

@@ -28,12 +28,22 @@ import re
 from typing import Any
 
 from . import figstyle, style  # noqa: F401 - the window imports them from here
-from .analysis import TrendBreaks, TrendResult, TrendSlope, TrendTest  # noqa: F401
+from .analysis import (  # noqa: F401
+    FootprintInversionResult,
+    ReceptorGridResult,
+    TrajectoryClusterResult,
+    TrendBreaks,
+    TrendResult,
+    TrendSlope,
+    TrendTest,
+)
 from ._r import (  # noqa: F401
     RModel,
     anomaly_scores,
+    build_footprint_matrix,
     build_model,
     build_trajectory_features,
+    cluster_trajectories,
     cv_score,
     decompose,
     decompose_uncertainty,
@@ -45,6 +55,8 @@ from ._r import (  # noqa: F401
     fetch_ukaq_measurements,
     gdas1_filenames,
     generate_html_report,
+    gridded_receptor_model,
+    invert_source_footprints,
     list_ukaq_stations,
     load_source_regions,
     make_run,
@@ -53,23 +65,37 @@ from ._r import (  # noqa: F401
     normalise,
     pdp,
     prepare_data,
+    read_trajectory_endpoints,
     rolling,
     run_back_trajectories,
+    trajectory_endpoint_weights,
     trend,
+    wcwt,
+    wpscf,
 )
+from .io.trajectory import TRAJ_QC_SUFFIXES, is_trajectory_qc_column  # noqa: F401
 from .plotting import (  # noqa: F401
     cycle_profiles,
     decomposition_stack,
     normalise_plot,
     pdp_grid,
     plot_bayesian_scm,
+    plot_footprint_inversion,
+    plot_receptor_grid,
+    plot_trajectory_clusters,
     polar_plot,
     pollution_rose,
     scm_dashboard,
     time_series_plot,
     wind_rose,
 )
-from .causal import PreTrend, pre_trend_test, scm_diagnostics  # noqa: F401 - normet-py's readings reach them at the top level
+from .causal import (  # noqa: F401 - normet-py's readings reach them at the top level
+    PreTrend,
+    pre_trend_test,
+    scm_ascm,
+    scm_diagnostics,
+    sdid,
+)
 
 #: A rolling result's window columns: window_01, window_02, ... (R's names, normet-py's).
 _WINDOW_COLUMN = re.compile(r"window_\d+")

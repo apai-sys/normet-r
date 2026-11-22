@@ -1018,6 +1018,59 @@ as a single block.
   **260 passed, 1 skipped**).
 - normet-py is at version 0.3.0, the same version this package now ships.
 
+## Sync with normet-py feature/prep-model-eval-v2 at 74af4e0 (Transport Studio Layer 2)
+
+- Vendored from normet-py's `feature/prep-model-eval-v2` branch at `74af4e0`
+  (19 commits, 66 files, +17,842/-1,580 against main at `18f3b41`). Gate: **0 of
+  104 file(s)** would change. The branch moves `io/trajectory.py`, `plotting.py`,
+  `_studios.py`, `_decomp_plots.py`, `scm_window.py`, `trajectory_window.py`, the
+  causal library modules (`prediagnostics`, `inference`, `bands`, `spatial`) and
+  `tests/test_gui_transport.py`; the vendored set gains
+  `nm/causal/_common.py`, which `prediagnostics`/`inference` now import (added to
+  `vendor_py_gui.py`'s LIBRARY, so the gate is 104 files from this sync on).
+- The window reaches only part of the branch; the rest (normalise, decomposition
+  and metrics/model-evaluation v2) is Python-API-only and is **not ported**.
+  Window-reachable R-own work:
+  - `R/nm_io_trajectory.r`: `nm_trajectory_endpoint_weights()` (BLH-coupled
+    weights, exponential decay, strictly causal downstream wet scavenging,
+    receptor masking); v2 `nm_trajectory_features()` (straightness, sine/cosine
+    inflow and distance-weighted mean bearings, endpoint-weighted `rain_mm`,
+    `blh_contact_frac`, `footprint_<name>`, `horizons_h` slices); and
+    `nm_read_trajectory_endpoints()`. `nm_run_back_trajectories()` gains
+    `heights_m` (one CONTROL pass, one start line per height) and `n_workers`
+    (timestamps via `parallel::mclapply` in throw-away run directories).
+    `.region_mask()` and `.overlapping_regions()` wrap dateline boxes.
+  - `R/nm_analysis_transport.r` (new): `nm_gridded_receptor_model()`,
+    `nm_wpscf()`, `nm_wcwt()` (the Polissar-weighted WCWT/WPSCF fields),
+    `nm_build_footprint_matrix()`, `nm_invert_source_footprints()` (centered
+    ridge, time-blocked CV penalty, moving-block bootstrap, rolling betas) and
+    `nm_cluster_trajectories()` (Ward or Sirois-Bottenheim angle distance, TSV
+    elbow).
+  - `R/nm_causal_ascm.r` / `R/nm_causal_sdid.r` (new): `nm_scm_ascm()` and
+    `nm_sdid()`, and the `ascm`/`sdid` branches of `nm_run_scm()`.
+  - Bridge: `nm/analysis/transport.py` (normet-py's result dataclasses, R-own),
+    the `nm/_r.py` wrappers and extended trajectory calls,
+    `rpc.R`'s `.gui_build_footprint_matrix`, `nm/__init__.py`,
+    `nm/causal/__init__.py` (`BACKENDS` gains `ascm`, `sdid`),
+    `nm/io/__init__.py`, and ~95 Chinese texts in `ui_zh_r.py`.
+- Numbers: the new R functions were compared against the Python branch function
+  by function. Endpoint weights and features match on fixed and 25-case random
+  fuzz data to 1e-9; the grid/footprint/inversion/clustering paths agree to
+  ~1e-13 (the bootstrap draws differ, R RNG vs numpy); ASCM/SDID weights agree
+  to ~1e-7 against the FISTA/QP boundary and the lambda selections are
+  identical. The dataclass- and RPC-facing shapes are normet-py's.
+- Tests: `tests/testthat/test-transport-analysis.r` (new), trajectory-physics
+  tests in `test-trajectory.r`, the two backends in `test-scm.r`; the full R
+  suite is **1203 passed, 0 failed, 0 skipped** (19 optional-package
+  warnings; 1120 passed before this sync). `R CMD check
+  --no-manual --no-build-vignettes` passes examples, documentation and tests
+  (its two warnings are the skipped vignette outputs, not package problems).
+- GUI suite: **261 passed, 1 skipped** (260 before; the added test is
+  `test_transport_studio_layer1_physics_dateline_and_layer2_analysis`, which
+  drives the physics/horizons build, the WCWT map, clustering and the footprint
+  inversion on the bundled example tdumps). No walk or PDF rebuild: the branch
+  changes no manual text or figure.
+
 ## Local setup used here
 - R 4.3 + normet installed from this repo (`R CMD INSTALL .`), lightgbm R package
   built from GitHub source (`Rscript build_r.R` in microsoft/LightGBM).
