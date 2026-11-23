@@ -13,7 +13,8 @@ nm_add_rolling_features(
   group_col = NULL,
   date_col = "date",
   suffix = "_roll",
-  causal = TRUE
+  causal = TRUE,
+  freq = NULL
 )
 }
 \arguments{
@@ -21,11 +22,12 @@ nm_add_rolling_features(
 
 \item{cols}{Character vector. Columns to compute rolling stats for.}
 
-\item{windows}{Integer vector. Window sizes in rows.}
+\item{windows}{Integer vector. Window sizes in rows (or \code{freq} steps
+when \code{freq} is set).}
 
 \item{aggs}{Character vector. Aggregation functions.
-One or more of \code{"mean"}, \code{"sd"}, \code{"min"}, \code{"max"},
-\code{"median"}, \code{"sum"}.}
+One or more of \code{"mean"}, \code{"sd"} (alias \code{"std"}),
+\code{"min"}, \code{"max"}, \code{"median"}, \code{"sum"}.}
 
 \item{min_periods}{Integer. Minimum periods for rolling window (defaults to window size).}
 
@@ -37,6 +39,11 @@ One or more of \code{"mean"}, \code{"sd"}, \code{"min"}, \code{"max"},
 
 \item{causal}{Logical. If TRUE (default), use trailing windows (no look-ahead).
 If FALSE, use centred windows.}
+
+\item{freq}{Optional regular frequency (e.g. \code{"h"}, \code{"D"}, or a
+number of seconds). When set, each series is reindexed onto a
+uniform calendar grid before rolling, so missing intervals count as
+\code{NA} steps rather than being skipped.}
 }
 \value{
 A data frame with rolling statistic columns appended.

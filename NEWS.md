@@ -1,6 +1,189 @@
-# normet 0.3.0
+# normet 0.3.1
 
 ### Added
+
+* **Normalise v2**: `nm_normalise_lgb()` and `nm_normalise_h2o()` gain
+  `conditional_on` (filter the resampling pool by a condition), `conditional_k`
+  (draw only among a row's k nearest neighbours in the fixed numeric
+  covariates), `stratify_by` (draw within calendar strata — `month`, `season`,
+  `hour`, `weekday` or a column), `sampling = "balanced"` (every position in
+  the pool is visited before any is repeated, so a full cycle reproduces the
+  population mean exactly), `block_hours` (contiguous pool blocks),
+  `paired = "additive" | "ratio" | "log_ratio"` (append `factual`,
+  `weather_effect` and an anomaly-preserving `paired` series),
+  `return_mc_se` (per-date Monte Carlo standard error) and log-scale
+  back-transform modes `back_transform = "geometric" | "arithmetic" |
+  "smearing"`. `nm_compute_duan_smearing()` exports Duan's factor;
+  `nm_generate_resampled()` gains the stratified, kNN and block draws, and a
+  pool's draws are keyed by a hash of its name so they do not move when other
+  variables or pools change. Mirrors `normet-py`
+  (feature/prep-model-eval-v2).
+* **Cross-fitting**: `nm_crossfit_normalise()` fits and normalises each
+  blocked time-series fold out of sample, with an embargo, leak-free per-fold
+  imputation (`train_median`, `time_interp`, `none`), per-fold lightgbm or
+  H2O models, OOF metrics and Duan smearing factors. `nm_blocked_time_cv()`
+  exposes the underlying contiguous-block split.
+* **Diagnostics**: `nm_diagnose_normalisation()` reports the weather-removal
+  fraction (linear and nonlinear), per-variable Spearman attenuation and
+  sign-flip over-correction flags, marginal and kNN support, MC standard
+  errors and residual (train/test overfit) diagnostics;
+  `nm_support_audit()` reports marginal range support and the pool-internal
+  kNN extrapolation envelope. Mirrors `normet-py`
+  (feature/prep-model-eval-v2).
+* `FNN` is suggested for the kNN paths; without it the same distances are
+  computed by a brute-force fallback.
+* **Decomposition v2**: `nm_decompose()`, `nm_decom_emi()` and
+  `nm_decom_met()` gain `stratify_by` (resample within calendar-aware
+  strata, each calendar variable active only once its time feature is
+  frozen), `conditional_k` (on-manifold kNN resampling), `scale =
+  "multiplicative"` (LMDI log-scale contributions with `{component}_factor`
+  columns), `log_transform`, and on the meteorological path
+  `include_diagnostics` (`predicted`, `met_explained`, `residual`) and
+  `return_uncertainty` (paired per-seed Monte Carlo SEs combined with the
+  permutation-sampling SE; point estimates unchanged). `nm_decom_emi()`
+  adds `exact_base`: the fully resampled base is one analytic mean
+  prediction over the reference pool, so `emi_noise` is exactly zero.
+  New exports: `nm_decom_emi_shapley()` (exact or antithetic-sampled event
+  Shapley with second-order interactions), `nm_shapley_interactions()`
+  (Grabisch–Roubens main effects and pairwise terms over the 2^k
+  coalitions, with closure against `met_explained`),
+  `nm_decom_met_treeshap()` (LightGBM TreeSHAP, with optional feature
+  groups), `nm_compare_attributions()`, `nm_cross_fit_decompose()`
+  (blocked/embargoed out-of-sample decomposition with training-only
+  imputation), `nm_suggest_met_groups()` and `MET_PHYSICAL_GROUPS`.
+  Mirrors `normet-py` (feature/prep-model-eval-v2).
+* **PDP/ALE v2**: `nm_pdp()` and `nm_pdp_h2o()` accept `log_transform`
+  and the three `back_transform` modes (with `smearing_factor`), and
+  `nm_ale()` adds accumulated local effects with quantile bins, local
+  finite differences and bin-count-weighted centring. Mirrors `normet-py`
+  (feature/prep-model-eval-v2).
+* **Rolling v2**: `nm_rolling()` takes floor-day window bounds, a
+  window-local pool by default (or an external `resample_df`), forwards
+  the normalise-v2 options, can refit a model per window
+  (`refit_per_window`, `min_pool_rows`), reads the `paired` series when
+  present and adds `rolling_mean`, `rolling_std` and `n_windows` with
+  `include_summary`. Mirrors `normet-py` (feature/prep-model-eval-v2).
+* **Metrics v2**: `nm_Stats()` and `nm_modStats()` gain the extended skill
+  scores `NSE`/`R2_oos`, `KGE`, `NRMSE`, `FB`/`FE`, `MG`/`VG`, `Spearman`,
+  `slope`/`intercept`; `effective_n` adjusts the correlation p-value for
+  lag-1 autocorrelation, and `nm_modStats()` adds `by` grouping
+  (`season`/`month`/`hour`/`weekday`/`year`/`day_of_year` or a column,
+  with `weekday_start`), a custom `predictor`, and a log-fit path
+  (`log_transform`, `back_transform`, `smearing_factor`).
+  `nm_exceedance_stats()` reports the contingency table and upper-tail
+  scores at a threshold; `nm_compare_models()` compares two models with a
+  circular moving-block bootstrap interval and a Newey-West
+  Diebold-Mariano test. `nm_cv_score()` gains `strategy =
+  "walk_forward" | "blocked"`, `embargo`, fold-local predictor imputation
+  (`train_median`, `time_interp`; the validation target is never
+  imputed), log-scale fitting with arithmetic/smearing inversion,
+  `include_pooled` and `return_oof`. Mirrors `normet-py`
+  (feature/prep-model-eval-v2).
+* **Probabilistic verification v2**: `nm_fair_crps_from_samples()` (the
+  unbiased Ferro 2014 ensemble CRPS), `nm_crps_skill_score()`,
+  `nm_interval_score()` (Winkler / Gneiting-Raftery),
+  `nm_interval_coverage()` (explicit bounds, symmetric quantile pairs or
+  `qNNN` columns), `nm_pit_diagnostics()` (randomized PIT, histogram,
+  KS test and calibration diagnosis) and `nm_calibration_curve()`
+  (quantile or uniform bins with conditional bias). Mirrors `normet-py`
+  (feature/prep-model-eval-v2).
+* **Preparation v2**: `nm_prepare_data()` and `nm_build_model()` gain
+  `deduplicate` (`"raise"`, `"first"`, `"last"`, `"mean"`; the default
+  keeps duplicate timestamps with a warning), `strict_covariates` (an
+  absent non-calendar covariate is an error rather than a dropped column),
+  `impute = "time_interp"` with `max_gap` and `circular_cols` (angular
+  degrees interpolated through `sin`/`cos`), and split-local imputation:
+  statistics come from the training rows only, and interpolation never
+  crosses from testing into training. `nm_add_date_variables()` derives
+  calendar features from UTC by default, or from the date column's civil
+  time with `local_time = TRUE`; `date_unix` is always the UTC epoch.
+  `nm_check_data()` gains `strict_covariates`; `nm_impute_values()` gains
+  the split-aware strategies. Mirrors `normet-py`
+  (feature/prep-model-eval-v2).
+* **Feature engineering v2**: `nm_add_lag_features()`,
+  `nm_add_rolling_features()` and `nm_analyze_lag()` take `freq`, placing
+  rows on a complete date grid so a missing timestamp yields `NA` instead
+  of a shift over unequal spacing; lag diagnostics use pairwise-complete
+  ACF/PACF, and the pre-whitening filter's AR order is selected by the
+  same AIC search as `normet-py`'s statsmodels call.
+  `nm_add_met_physics_features()` derives `u_wind`/`v_wind`,
+  `ventilation_coef`, `vpd`, `dewpoint_depression` and `rh_derived`
+  (Magnus), detecting Kelvin input; `nm_screen_aq_data()` flags negative
+  and above-max values, flatlined runs, out-of-bounds MET variables
+  (`DEFAULT_MET_BOUNDS`) and IQR outliers, on the whole frame or per
+  `group_col`. Mirrors `normet-py` (feature/prep-model-eval-v2).
+* **Model evaluation v2**: `nm_model_feature_names()` returns the
+  predictors in training order; `nm_predict()` gains
+  `strict_features`. `nm_permutation_importance()` measures held-out
+  block-permutation importance under RMSE/MGE/MAE/NSE/R2, with the log
+  back-transform options. `nm_save_model()` writes a JSON metadata
+  sidecar beside the model recording the normet version, backend, save
+  time, feature order and caller metadata; `nm_load_model_metadata()`
+  reads it, and `nm_load_model(return_metadata = TRUE)` returns both.
+  `nm_train_lgb()` gains `objective` (regression/l1/huber/fair/tweedie/
+  poisson/quantile) with its CV metric, `alpha`, `tweedie_variance_power`,
+  blocked CV (`cv_strategy`, `cv_embargo`), `sample_weight` and
+  `native_nan`; `deterministic = TRUE` pins LightGBM's own seeds.
+  `nm_train_model()` / `nm_build_model()` forward the preparation and
+  weight options, and H2O rejects sample weights explicitly. Mirrors
+  `normet-py` (feature/prep-model-eval-v2).
+* **Pipeline v2**: `nm_do_all()` gains the preparation options and
+  `cross_fit` (leak-free blocked out-of-fold normalisation through
+  `nm_crossfit_normalise()`). `nm_do_all_unc()` gains
+  `unc_method = "block_bootstrap" | "crossfit_ensemble"`, `block_length`,
+  seed-keyed member weighting (`weighted_method`), `ci_method =
+  "quantile" | "student_t"` and normalise-v2 forwarding, so weather
+  uncertainty can be drawn from circular blocks or from out-of-fold
+  members. `nm_do_all_multisite()` gains `reference_pool` (a data frame,
+  or `"pooled"` for one regional baseline built from every site) and
+  `on_error = "warn" | "raise"`, and reports failed sites. Mirrors
+  `normet-py` (feature/prep-model-eval-v2).
+* **Donor screening v2**: `nm_screen_donor_transport()` screens a donor
+  pool with back-trajectories — in `"donor_back"` mode a donor whose own
+  trajectories pass over the treated receptor at a BLH-coupled height is a
+  downwind spillover; in `"treated_back"` mode a donor lying under the
+  treated unit's coupled inflow is upwind. `nm_screen_donors()` combines
+  that screen with the donut-hole distance band and optional compass-sector
+  exclusions, returning kept and dropped donors with their reasons and a
+  spatial summary; `nm_donut_hole_sensitivity()` refits the chosen SCM
+  backend across donut radii and the transport-screened pool, reporting the
+  ATT, pre-period quality and effective donor count per specification with
+  the fits attached. `nm_is_trajectory_qc_column()` and
+  `TRAJ_QC_SUFFIXES` expose the trajectory quality-column test. Mirrors
+  `normet-py` (feature/prep-model-eval-v2).
+* **Honest DiD and conformal inference v2**: `nm_honest_did_bounds()`
+  implements the Rambachan-Roth (2023) sensitivity bounds for
+  parallel-trend violations under the `"relative_magnitude"`,
+  `"level_magnitude"` and `"smoothness"` restrictions, with Newey-West
+  HAC standard errors, Imbens-Manski uniform intervals and exact breakdown
+  values where zero enters the identified set and the robust interval.
+  `nm_pre_trend_test()` gains `se_type = "hac"` (with `maxlags`), keeping
+  `"ols"` as the default so existing verdicts are unchanged.
+  `nm_conformal_inference()` adds the Chernozhukov-Wuthrich-Zhu (2021)
+  refitting conformal interval: the backend is refit at every candidate
+  null effect on the full horizon, with circular or iid time permutations,
+  grid-plus-bisection inversion and an optional pointwise band. Mirrors
+  `normet-py` (feature/prep-model-eval-v2).
+* **Harmonic counterfactual v2**: `nm_harmonic_counterfactual()` specifies
+  a calendar counterfactual with a 168-cell day-of-week x hour
+  interaction, a linear trend, annual Fourier harmonics, an optional
+  bank-holiday indicator and optional standardised (and squared)
+  covariates; `nm_harmonic_fit()` selects the Ridge penalty by time-blocked
+  cross-validation and can measure a held-out validation tail,
+  `nm_harmonic_predict()` extrapolates the BAU baseline, and
+  `nm_harmonic_evaluate()` reports the intervention impact with parametric
+  or moving-block bootstrap p10/p90 bounds, a HAC net-impact standard error
+  and a `summary_metrics` table. Mirrors `normet-py`
+  (feature/prep-model-eval-v2).
+* **Transport and causal plots**: `nm_plot_receptor_grid()` (WPSCF/WCWT
+  field with receptor and optional region outlines),
+  `nm_plot_trajectory_clusters()` (cluster centroids plus vertical profile
+  or TSV elbow), `nm_plot_footprint_inversion()` (ranked contributions
+  with intervals, rolling intensities or fit series),
+  `nm_plot_shapley_interactions()` (main effects on the diagonal, pairwise
+  interactions off it) and `nm_plot_honest_did()` (identified set and
+  robust interval across `M`, with the breakdown marked). Mirrors
+  `normet-py` (feature/prep-model-eval-v2).
 
 * **Transport physics**: `nm_trajectory_features()` now weights endpoints by
   boundary-layer contact (`nm_trajectory_endpoint_weights()`: heights above
@@ -10,8 +193,13 @@
   bearings as sine/cosine pairs, endpoint-weighted `rain_mm`,
   `blh_contact_frac`, physical per-region `footprint_<name>` exposure and
   multi-scale horizon slices (`horizons_h`, columns suffixed `_<h0>_<h1>h`).
-  `nm_read_trajectory_endpoints()` returns the endpoint table the analyses
-  take, and `nm_run_back_trajectories()` runs several start heights in one
+  These Layer-1 descriptors are opt-in: `physics = FALSE` omits them (and the
+  physical weighting) while keeping the path, height, residence,
+  rainfall-sum and boundary-layer-mean columns. `nm_read_trajectory_endpoints()`
+  returns the endpoint table the analyses take, removing duplicates on the
+  whole trajectory (start coordinates and id, not just the arrival time and
+  release height), so two receptors' timestamp-named tdump files both
+  survive. `nm_run_back_trajectories()` runs several start heights in one
   CONTROL pass (`heights_m`) and receptor times in parallel (`n_workers`).
   Mirrors `normet-py` (feature/prep-model-eval-v2).
 * **Receptor modelling**: added `nm_gridded_receptor_model()` with its

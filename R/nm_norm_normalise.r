@@ -17,11 +17,20 @@
 #' pool (whole rows, independently of `resample_df`); the rest from
 #' `resample_df`. See \code{\link{nm_normalise_lgb}}'s `resample_pools`.
 #'
+#' The optional arguments select the v2 sampling schemes; their defaults
+#' reproduce the historical iid draw bit for bit.
+#'
 #' @keywords internal
 nm_generate_resampled <- function(df, resample_vars, replace, seed, resample_df,
-                                  resample_pools = NULL) {
+                                  resample_pools = NULL,
+                                  df_strata = NULL, pool_strata_map = NULL,
+                                  knn_map = NULL, sampling = "iid",
+                                  block_hours = NULL, base_seed = NULL,
+                                  sample_pos = 0L) {
   # Runs on parallel workers, which may not have the package namespace, so the
   # pool logic stays inline rather than calling other package internals.
+  df <- data.table::as.data.table(df)
+  resample_df <- data.table::as.data.table(resample_df)
   # A pool draws with set.seed((seed + h * 1000003) %% 2147483647), h a hash of
   # its name, so its draws depend neither on which of its variables are
   # resampled -- they stay paired across nm_decom_met's calls -- nor on what
@@ -45,20 +54,32 @@ nm_generate_resampled <- function(df, resample_vars, replace, seed, resample_df,
     stop("`resample_df` is missing required columns: ", paste(missing_cols, collapse = ", "))
   }
 
-  set.seed(seed)
-  sample_indices <- sample(nrow(resample_df), size = nrow(df), replace = replace)
+  b_seed <- if (is.null(base_seed)) as.integer(seed) else as.integer(base_seed)
+  draw_stream <- function(stream, pool) {
+    p_strata <- if (!is.null(pool_strata_map)) pool_strata_map[[as.character(stream)]] else NULL
+    knn_spec <- if (!is.null(knn_map)) knn_map[[as.character(stream)]] else NULL
+    .nm_draw_sample_indices(
+      stream, seed,
+      base_seed = b_seed, sample_pos = as.integer(sample_pos),
+      n_pool = nrow(pool), n_rows = nrow(df), replace = replace,
+      sampling = sampling, block_hours = block_hours,
+      df_strata = df_strata, pool_strata = p_strata, knn_spec = knn_spec
+    )
+  }
 
   # Build output by combining static columns + freshly sampled columns.
   # Avoids a full copy(df) followed by immediate overwrite of resample_vars.
   static_cols <- setdiff(colnames(df), resample_vars)
   out <- data.table::data.table(
-    df[, static_cols, with = FALSE],
-    resample_df[sample_indices, base_vars, with = FALSE],
+    df[, (static_cols), with = FALSE],
     seed = seed
   )
+  if (length(base_vars) > 0) {
+    idx <- draw_stream(0, resample_df)
+    for (col in base_vars) data.table::set(out, j = col, value = resample_df[[col]][idx])
+  }
   for (d in pool_draws) {
-    set.seed((seed + d$stream * 1000003) %% 2147483647)
-    idx <- sample(nrow(d$pool), size = nrow(df), replace = replace)
+    idx <- draw_stream(d$stream, d$pool)
     for (col in d$cols) data.table::set(out, j = col, value = d$pool[[col]][idx])
   }
 
@@ -174,8 +195,22 @@ nm_normalise <- function(df, model, verbose = TRUE, cache_dir = NULL, log_transf
     # reordered call hit the cache -- sorting the argument list alone (below) is
     # not enough.
     key_cols <- sort(intersect(unique(c(resample_vars, "value", "date")), colnames(df)))
+    # Strata and conditional filters change which pool rows are eligible, so
+    # their columns (and a pool's own dates, when month/season are derived
+    # from them) join the pool hash. `date` joins only when it is needed.
+    strat_cols <- .nm_parse_stratify_by(dots$stratify_by)
+    derived_strata_cols <- if (length(intersect(c("month", "season"), strat_cols)) > 0) {
+      "date"
+    } else {
+      character(0)
+    }
     resample_key_cols <- sort(intersect(
-      if (!is.null(resample_vars)) resample_vars else colnames(resample_pool),
+      unique(c(
+        if (!is.null(resample_vars)) resample_vars else colnames(resample_pool),
+        strat_cols,
+        names(dots$conditional_on),
+        derived_strata_cols
+      )),
       colnames(resample_pool)
     ))
     # Canonicalise the key inputs so that logically identical calls hash alike
@@ -194,6 +229,16 @@ nm_normalise <- function(df, model, verbose = TRUE, cache_dir = NULL, log_transf
     key_dots <- dots[setdiff(names(dots), c("resample_df", "resample_pools", "n_cores"))]
     for (.v in intersect(c("resample_vars", "covariates"), names(key_dots))) {
       if (is.character(key_dots[[.v]])) key_dots[[.v]] <- sort(key_dots[[.v]])
+    }
+    if (length(strat_cols) > 0) {
+      strata_df <- data.frame(
+        .s = .nm_extract_strata(df, strat_cols, label = "df"),
+        stringsAsFactors = FALSE
+      )
+      key_dots$.strat_cols <- strat_cols
+      key_dots$.strata_hash <- nm_dataframe_hash(
+        strata_df, cols = ".s", include_index = FALSE
+      )
     }
     if (length(key_dots) && !is.null(names(key_dots)) && all(nzchar(names(key_dots)))) {
       key_dots <- key_dots[order(names(key_dots))]
@@ -227,11 +272,17 @@ nm_normalise <- function(df, model, verbose = TRUE, cache_dir = NULL, log_transf
   model_backend <- nm_detect_backend(model)
   if (!is.null(model_backend) && startsWith(model_backend, "h2o")) {
     if (verbose) log$info("Dispatching to H2O backend for normalisation.")
-    result <- nm_normalise_h2o(df = df, model = model, verbose = verbose, ...)
+    result <- nm_normalise_h2o(
+      df = df, model = model, verbose = verbose,
+      log_transform = log_transform, ...
+    )
 
   } else if (!is.null(model_backend) && model_backend == "lightgbm") {
     if (verbose) log$info("Dispatching to lightgbm backend for normalisation.")
-    result <- nm_normalise_lgb(df = df, model = model, verbose = verbose, ...)
+    result <- nm_normalise_lgb(
+      df = df, model = model, verbose = verbose,
+      log_transform = log_transform, ...
+    )
 
   } else {
     backend_name <- if (is.null(model_backend)) "NULL" else model_backend
@@ -240,13 +291,8 @@ nm_normalise <- function(df, model, verbose = TRUE, cache_dir = NULL, log_transf
     stop(err_msg)
   }
 
-  # A log-scale fit's result is in the original units: every column is a
-  # value of the same target, so they all come back through expm1 together.
-  # Applied before the cache save: what is cached is what is returned. The
-  # disk-offloading path returns file paths, not a frame -- nothing to invert.
-  if (log_transform && is.data.frame(result)) {
-    result <- nm_expm1_columns(result)
-  }
+  # The backends return the result in the original units: log_transform and
+  # back_transform are resolved inside the shared engine, before any caching.
 
   # --- 2. Optional Cache Save ---
   if (!is.null(cache_dir) && !is.null(cache_key)) {
@@ -294,6 +340,9 @@ nm_normalise <- function(df, model, verbose = TRUE, cache_dir = NULL, log_transf
 #' @param resample_pools Named list of data frames, or NULL (default): extra
 #'   pools some resampled variables are drawn from instead of
 #'   \code{resample_df}; see \code{\link{nm_normalise_lgb}}.
+#' @param conditional_on,conditional_k,stratify_by,back_transform,smearing_factor,return_mc_se,paired,paired_floor,sampling,block_hours,log_transform
+#'   v2 options, forwarded to the shared normalisation engine; see
+#'   \code{\link{nm_normalise_lgb}} for their meaning.
 #'
 #' @return A data frame (if aggregated or small raw) or file paths (if disk offloading).
 #' @export
@@ -302,7 +351,13 @@ nm_normalise_h2o <- function(df, model, resample_vars = NULL,
                              replace = TRUE, aggregate = TRUE, seed = 7654321,
                              resample_df = NULL, memory_save = TRUE, verbose = TRUE,
                              output_dir = NULL, file_format = "parquet",
-                             n_cores = NULL, cl = NULL, resample_pools = NULL) {
+                             n_cores = NULL, cl = NULL, resample_pools = NULL,
+                             conditional_on = NULL, conditional_k = NULL,
+                             stratify_by = NULL, back_transform = "geometric",
+                             smearing_factor = NULL, return_mc_se = FALSE,
+                             paired = FALSE, paired_floor = 1e-6,
+                             sampling = "iid", block_hours = NULL,
+                             log_transform = FALSE) {
 
   log <- nm_get_logger("analysis.normalise.h2o")
   nm_require("h2o", hint = "install.packages('h2o')")
@@ -331,45 +386,12 @@ nm_normalise_h2o <- function(df, model, resample_vars = NULL,
 
   # --- 2. Validation & Format Setup ---
   file_format <- match.arg(file_format, c("parquet", "csv", "rds"))
-  if (file_format == "parquet") nm_require("arrow", hint = "install.packages('arrow')")
+  if (file_format == "parquet" && !aggregate && !is.null(output_dir)) {
+    nm_require("arrow", hint = "install.packages('arrow')")
+  }
 
   df <- data.table::as.data.table(df)
   if (!is.null(resample_df)) resample_df <- data.table::as.data.table(resample_df)
-
-  # --- 3. Smart Output Validation & Auto-Offloading ---
-  if (!aggregate) {
-    n_rows_input <- as.numeric(nrow(df))
-    n_samples_num <- as.numeric(n_samples)
-    total_predicted_rows <- n_rows_input * n_samples_num
-    RAM_SAFE_THRESHOLD <- 50 * 10^6 # 50 Million rows
-
-    if (is.null(output_dir) && total_predicted_rows > RAM_SAFE_THRESHOLD) {
-      temp_id <- format(Sys.time(), "%Y%m%d_%H%M%S")
-      folder_name <- paste0("simulated_batches_", temp_id)
-      output_dir <- file.path(getwd(), folder_name)
-
-      if (verbose) {
-        log$warn("High RAM Usage Projected!")
-        log$info("   -> Predicted Output: %.1f million rows (Safe Limit: %.1f million).",
-          total_predicted_rows / 1e6, RAM_SAFE_THRESHOLD / 1e6)
-        log$info("   -> Action: Switching to Disk Offloading (%s) at '%s'", toupper(file_format), output_dir)
-      }
-      if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE)
-    }
-  }
-
-  if (!is.null(output_dir)) {
-    if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE)
-    if (verbose) log$info("Disk Offloading ON: Saving results to '%s'.", output_dir)
-  }
-
-  # --- 4. Data Preparation ---
-  if (verbose) log$info("Step 1/4: Preparing data...")
-
-  df <- nm_process_date(df)
-  df <- nm_check_data(df, predictors, "value")
-
-  if (is.null(resample_df)) resample_df <- df
 
   # Helper to sanitize categorical columns
   sanitize_dt_inplace <- function(dt, name_tag) {
@@ -385,186 +407,41 @@ nm_normalise_h2o <- function(df, model, resample_vars = NULL,
   }
 
   sanitize_dt_inplace(df, "input df")
-  if (!identical(df, resample_df)) sanitize_dt_inplace(resample_df, "resample_df")
+  if (!is.null(resample_df)) sanitize_dt_inplace(resample_df, "resample_df")
 
-  time_vars <- c("date_unix", "day_julian", "weekday", "hour")
-  if (is.null(resample_vars)) {
-    resample_vars <- setdiff(predictors, time_vars)
-  }
-
-  # --- 5. Parallel Cluster Setup ---
-  manage_cluster_locally <- is.null(cl)
-  if (manage_cluster_locally) {
-    # STRATEGY: R Resampling is memory-bound but fast. H2O prediction is CPU-bound.
-    # To avoid thrashing, we severely limit R side concurrency.
-    # Cap R workers at 2 by default, which is enough to feed H2O without
-    # stealing its resources -- that is what `limit` expresses, and like the
-    # cap it replaces it applies only to the auto-detected default: an explicit
-    # `n_cores` still overrides it.
-    r_cores <- .nm_resolve_cores(n_cores, limit = 2L)
-
-    if (verbose) {
-      log$info("Parallel Resampling: Using %d R-worker(s)%s.", r_cores,
-        if (is.null(n_cores)) " (Conservative mode)" else "")
-    }
-
-    # One worker is not a cluster: skip the SOCK round trip when the
-    # resolved count is 1 (see the same note in nm_normalise_lgb).
-    use_cluster <- r_cores > 1L
-    if (use_cluster) {
-      cl <- parallel::makeCluster(r_cores)
-      .nm_propagate_libpaths(cl)
-      on.exit({
-        parallel::stopCluster(cl)
-        foreach::registerDoSEQ()
-      }, add = TRUE)
-    }
-  } else {
-    use_cluster <- TRUE
-  }
-  if (use_cluster) doParallel::registerDoParallel(cl)
-
-  # --- 6. Batch Size Calculation ---
-  set.seed(seed)
-  random_seeds <- sample(1:1000000, n_samples, replace = FALSE)
-
-  if (memory_save) {
-    if (is.null(samples_per_batch)) {
-      one_sample_size <- as.numeric(object.size(df))
-      safe_payload_bytes <- 400 * 1024^2 # 400MB
-      calculated_size <- floor(safe_payload_bytes / one_sample_size)
-      chunk_size <- max(1, min(calculated_size, 200, n_samples))
-      if (verbose) log$info("Auto-Batching: Calculated safe batch size = %d samples.", chunk_size)
-    } else {
-      chunk_size <- min(samples_per_batch, n_samples)
-    }
-  } else {
-    chunk_size <- n_samples
-    if (verbose) log$info("Memory Save OFF: Processing all %d samples in a single batch.", n_samples)
-  }
-
-  seed_chunks <- split(random_seeds, ceiling(seq_along(random_seeds) / chunk_size))
-  total_batches <- length(seed_chunks)
-
-  if (verbose) {
-    log$info("Execution Plan: Processing %d total samples in %d batch(es).", n_samples, total_batches)
-    if (requireNamespace("progress", quietly = TRUE)) {
-      pb <- progress::progress_bar$new(
-        total = total_batches,
-        format = "  Progress [:bar] :percent | Batch :current/:total | ETA: :eta",
-        width = 80, clear = FALSE
+  # Legacy safety valve: a raw (aggregate = FALSE) table of more than 50
+  # million rows is written to disk batch by batch instead of held in RAM.
+  if (!aggregate && is.null(output_dir)) {
+    total_predicted_rows <- as.numeric(nrow(df)) * as.numeric(n_samples)
+    if (total_predicted_rows > 50 * 10^6) {
+      output_dir <- file.path(
+        getwd(), paste0("simulated_batches_", format(Sys.time(), "%Y%m%d_%H%M%S"))
       )
-    }
-  }
-
-  # --- 7. Core Execution Loop ---
-  running_stats <- NULL
-  results_list  <- NULL
-  saved_files   <- character()
-
-  store_in_ram <- !aggregate && is.null(output_dir)
-  if (store_in_ram) results_list <- vector("list", total_batches)
-
-  samples_processed_count <- 0
-
-  for (i in seq_along(seed_chunks)) {
-    .nm_progress_report(i - 1, length(seed_chunks))
-    current_seeds <- seed_chunks[[i]]
-    if (verbose && exists("pb")) {
-      samples_processed_count <- samples_processed_count + length(current_seeds)
-      pb$tick()
-    }
-
-    # 7.1 Generate Resampled Data (parallel only when a cluster exists)
-    resampled_batch_list <- if (use_cluster) {
-      foreach::foreach(
-        s = current_seeds, .packages = c("data.table"),
-        .export = "nm_generate_resampled"
-      ) %dopar% {
-        nm_generate_resampled(df, resample_vars, replace, s, resample_df, resample_pools)
-      }
-    } else {
-      lapply(current_seeds, function(s) {
-        nm_generate_resampled(df, resample_vars, replace, s, resample_df, resample_pools)
-      })
-    }
-    df_batch <- data.table::rbindlist(resampled_batch_list)
-
-    # 7.2 Predict (H2O)
-    # Explicitly using nm_predict_h2o for clarity and efficiency
-    # Note: df_batch is a data.table here
-    preds_batch <- nm_predict_h2o(model, df_batch, verbose = FALSE)
-
-    # 7.3 Process Results
-    if (aggregate) {
-      batch_dt <- data.table::data.table(date = df_batch$date, observed = df_batch$value, normalised = preds_batch)
-      batch_stats <- batch_dt[, .(sum_norm = sum(normalised, na.rm = TRUE), n_norm = sum(!is.na(normalised)), sum_obs = sum(observed, na.rm = TRUE), n_obs = sum(!is.na(observed))), by = date]
-
-      if (is.null(running_stats)) {
-        running_stats <- batch_stats
-      } else {
-        running_stats <- data.table::rbindlist(list(running_stats, batch_stats))
-        running_stats <- running_stats[, .(sum_norm = sum(sum_norm), n_norm = sum(n_norm), sum_obs = sum(sum_obs), n_obs = sum(n_obs)), by = date]
-      }
-      rm(batch_dt, batch_stats)
-    } else {
-      batch_result <- data.table::data.table(
-        date = df_batch$date,
-        observed = df_batch$value,
-        normalised = preds_batch,
-        seed = df_batch$seed
-      )
-
-      if (!is.null(output_dir)) {
-        if (i == 1) {
-          batch_wide <- data.table::dcast(batch_result, date + observed ~ seed, value.var = "normalised")
-        } else {
-          batch_wide <- data.table::dcast(batch_result, date ~ seed, value.var = "normalised")
-        }
-
-        file_ext <- switch(file_format, parquet = ".parquet", csv = ".csv", rds = ".rds")
-        file_name <- file.path(output_dir, paste0("batch_wide_", i, file_ext))
-
-        if (file_format == "parquet") arrow::write_parquet(batch_wide, file_name)
-        else if (file_format == "rds") saveRDS(batch_wide, file_name)
-        else data.table::fwrite(batch_wide, file_name)
-
-        saved_files <- c(saved_files, file_name)
-        rm(batch_result, batch_wide)
-      } else {
-        results_list[[i]] <- batch_result
+      if (verbose) {
+        log$warn("High RAM Usage Projected! Switching to disk offloading at '%s'.", output_dir)
       }
     }
-
-    # 7.4 Cleanup
-    rm(df_batch, resampled_batch_list, preds_batch)
-    if (memory_save) {
-      gc(verbose = FALSE)
-    }
+  }
+  if (!is.null(output_dir) && verbose) {
+    log$info("Disk Offloading ON: Saving results to '%s'.", output_dir)
   }
 
-  # --- 8. Final Output Generation ---
-  if (aggregate) {
-    if (verbose) log$info("Finalizing aggregated results...")
-    df_out <- running_stats[, .(date = date, observed = sum_obs / n_obs, normalised = sum_norm / n_norm)]
-    data.table::setorder(df_out, date)
-    if (verbose) log$info("Normalisation complete.")
-    data.table::setDF(df_out)
-    return(df_out)
-  } else {
-    if (!is.null(output_dir)) {
-      if (verbose) log$info("Success: Saved %d %s files to '%s'.", length(saved_files), toupper(file_format), output_dir)
-      return(saved_files)
-    } else {
-      if (verbose) log$info("Finalizing raw results in memory...")
-      df_result <- data.table::rbindlist(results_list)
-      wide <- data.table::dcast(df_result, date ~ seed, value.var = "normalised")
-      observed <- unique(df_result[, .(date, observed)])
-      df_out <- merge(observed, wide, by = "date", all = TRUE)
-      data.table::setDF(df_out)
-      return(df_out)
-    }
-  }
+  .nm_normalise_engine(
+    df = df, model = model, predictors = predictors,
+    predict_fn = function(newdata) nm_predict_h2o(model, newdata, verbose = FALSE),
+    resample_vars = resample_vars, n_samples = n_samples, replace = replace,
+    aggregate = aggregate, seed = seed, resample_df = resample_df,
+    memory_save = memory_save, verbose = verbose, n_cores = n_cores,
+    resample_pools = resample_pools,
+    conditional_on = conditional_on, conditional_k = conditional_k,
+    stratify_by = stratify_by, back_transform = back_transform,
+    smearing_factor = smearing_factor, return_mc_se = return_mc_se,
+    paired = paired, paired_floor = paired_floor, sampling = sampling,
+    block_hours = block_hours, log_transform = log_transform,
+    batch_size = samples_per_batch, cl = cl, cores_limit = 2L,
+    output_dir = if (!aggregate) output_dir else NULL,
+    file_format = file_format
+  )
 }
 
 
@@ -620,9 +497,55 @@ nm_normalise_h2o <- function(df, model, resample_vars = NULL,
 #'   trajectory features among the variables, over the average air mass.
 #'   \code{list(transport = clean_hours[, traj_cols])} sets a reference air
 #'   mass instead while the local weather is still drawn from the whole record.
+#' @param conditional_on Named list, or NULL (default). Filter the resampling
+#'   pool to rows matching \code{{column: condition}}, where a condition is a
+#'   scalar, a vector of allowed values, or a function returning a logical
+#'   vector. The filter applies to \code{resample_df} only, never to the
+#'   extra pools.
+#' @param conditional_k Positive integer, or NULL (default). kNN
+#'   on-manifold resampling: each row draws from the \code{k} nearest pool
+#'   rows in the fixed numerical covariates (those not resampled), so
+#'   combinations physically inconsistent with the held-fixed conditions are
+#'   never synthesised. Combines with \code{stratify_by} to search within the
+#'   same stratum.
+#' @param stratify_by Character vector, or NULL (default). Stratum column(s)
+#'   constraining each row to resample only from pool rows sharing its
+#'   stratum, e.g. \code{"month"}, \code{"season"}, \code{"hour"},
+#'   \code{"weekday"} (derived from \code{date} when absent) or a column such
+#'   as \code{"traj_cluster"}.
+#' @param back_transform Retransformation mode when \code{log_transform=TRUE}:
+#'   \code{"geometric"} (default; average in log1p space and invert once),
+#'   \code{"arithmetic"} (invert every draw before averaging), or
+#'   \code{"smearing"} (arithmetic with Duan's correction factor).
+#' @param smearing_factor Positive number, or NULL (default). Explicit Duan
+#'   factor for \code{back_transform="smearing"}; when NULL it is estimated
+#'   from the held-out (or else training) residuals.
+#' @param return_mc_se Logical. If TRUE and \code{aggregate=TRUE}, append a
+#'   per-date \code{mc_se} column: the Monte Carlo standard error
+#'   \code{sd(draws)/sqrt(n_samples)} of \code{normalised}.
+#' @param paired FALSE (default), TRUE, or one of \code{"additive"},
+#'   \code{"ratio"}, \code{"log_ratio"}. Appends \code{factual},
+#'   \code{weather_effect} and \code{paired} columns; the paired series
+#'   preserves short-term anomalies while removing the meteorological level.
+#'   Requires \code{aggregate=TRUE}.
+#' @param paired_floor Positive denominator guard for \code{paired="ratio"}.
+#' @param sampling \code{"iid"} (default) or \code{"balanced"} (cyclic
+#'   balanced permutations, which remove duplicate-draw noise and give exact
+#'   population means on a full cycle).
+#' @param block_hours Positive integer, or NULL (default). When greater than
+#'   1, draw contiguous weather blocks of this many rows instead of isolated
+#'   timestamps, preserving the temporal coherence of lag/rolling features.
+#' @param log_transform Logical. \code{df} and the model are on the
+#'   \code{log1p} scale; the result is returned in the original units by the
+#'   selected \code{back_transform}.
+#' @param batch_size Integer, or NULL (default). Samples per batch; NULL
+#'   derives it from the frame's footprint when \code{memory_save=TRUE} and
+#'   uses one batch otherwise.
 #'
 #' @return A data frame with normalised results. If \code{return_quantiles}
-#'   is set, includes one \code{qXXX} column per requested quantile.
+#'   is set, includes one \code{qXXX} column per requested quantile. If
+#'   \code{paired} is set, includes \code{factual}, \code{weather_effect}
+#'   and \code{paired}. If \code{return_mc_se} is set, includes \code{mc_se}.
 #' @export
 nm_normalise_lgb <- function(df, model, resample_vars = NULL,
                              n_samples = 300, replace = TRUE,
@@ -630,213 +553,36 @@ nm_normalise_lgb <- function(df, model, resample_vars = NULL,
                              resample_df = NULL, memory_save = TRUE,
                              verbose = TRUE, n_cores = NULL,
                              return_quantiles = NULL,
-                             resample_pools = NULL) {
-
-  if (!is.null(return_quantiles)) {
-    if (any(return_quantiles < 0 | return_quantiles > 1)) {
-      stop("`return_quantiles` must all be in [0, 1].")
-    }
-    if (!aggregate) {
-      warning("`return_quantiles` is ignored when aggregate=FALSE (the full per-seed table already contains everything needed to compute quantiles yourself).")
-      return_quantiles <- NULL
-    }
-  }
-  want_quantiles <- !is.null(return_quantiles)
-
-  log <- nm_get_logger("analysis.normalise.lgb")
+                             resample_pools = NULL,
+                             conditional_on = NULL, conditional_k = NULL,
+                             stratify_by = NULL,
+                             back_transform = "geometric",
+                             smearing_factor = NULL, return_mc_se = FALSE,
+                             paired = FALSE, paired_floor = 1e-6,
+                             sampling = "iid", block_hours = NULL,
+                             log_transform = FALSE, batch_size = NULL) {
   nm_require("data.table")
   nm_require("lightgbm")
 
-  df <- data.table::as.data.table(df)
-  if (!is.null(resample_df)) resample_df <- data.table::as.data.table(resample_df)
-
-  # --- 1. Feature detection ---
   predictors <- attr(model, "feature_names")
-  if (is.null(predictors)) {
-    predictors <- model$feature_names
-  }
+  if (is.null(predictors)) predictors <- model$feature_names
   if (is.null(predictors)) stop("Could not detect feature names from lightgbm model.")
   .nm_check_resample_pools(resample_pools, predictors)
 
-  # --- 2. Prepare data ---
-  df <- nm_process_date(df)
-  df <- nm_check_data(df, predictors, "value")
-
-  if (is.null(resample_df)) resample_df <- df
-
-  time_vars <- c("date_unix", "day_julian", "weekday", "hour")
-  if (is.null(resample_vars)) {
-    resample_vars <- setdiff(predictors, time_vars)
-  }
-
-  # --- 3. Generate seeds ---
-  set.seed(seed)
-  random_seeds <- sample(1:1e6, n_samples, replace = FALSE)
-
-  # --- 4. Batch size ---
-  if (memory_save) {
-    one_sample_size <- as.numeric(utils::object.size(df))
-    safe_bytes <- 400 * 1024^2
-    chunk_size <- max(1L, min(floor(safe_bytes / max(one_sample_size, 1)), n_samples))
-  } else {
-    chunk_size <- n_samples
-  }
-  seed_chunks <- split(random_seeds, ceiling(seq_along(random_seeds) / chunk_size))
-
-  # --- 5. Resampling parallelism ---
-  # The batch loop below is serial; the foreach() inside it distributes one
-  # *seed* per worker, so the largest batch -- not the number of batches -- is
-  # the cap. With memory_save off there is a single batch of n_samples seeds;
-  # with it on, chunk_size of them.
-  r_cores <- .nm_resolve_cores(n_cores, n_tasks = max(lengths(seed_chunks)), limit = 4L)
-
-  # One worker is not a cluster. makeCluster(1) + register/stop costs ~0.5 s
-  # per call, and the foreach round trip another ~0.3 s at 300 samples of a
-  # 5,793-row frame, while the resampling it would distribute takes ~0.9 s
-  # in-process (measured on macOS, where lightgbm prediction is single-threaded
-  # regardless). Run serially when only one worker is wanted.
-  use_cluster <- r_cores > 1L
-  if (use_cluster) {
-    # A pid-derived port, not makeCluster's RNG draw: a forked worker shares
-    # the parent's RNG state, so siblings would all draw the same port and every
-    # one after the first would fail to bind it. (nm_do_all_unc's members now run
-    # in PSOCK workers, not forks, but a caller may still fork around this.)
-    cl <- parallel::makeCluster(r_cores, port = .nm_sock_port())
-    .nm_propagate_libpaths(cl)
-    on.exit({
-      parallel::stopCluster(cl)
-      foreach::registerDoSEQ()
-    }, add = TRUE)
-    doParallel::registerDoParallel(cl)
-  }
-
-  if (verbose) {
-    log$info("lightgbm normalisation: %d samples, %d batches, %d cores",
-      n_samples, length(seed_chunks), r_cores)
-    pb <- progress::progress_bar$new(total = length(seed_chunks),
-      format = "  Progress [:bar] :percent | Batch :current/:total | ETA: :eta",
-      width = 80, clear = FALSE)
-  }
-
-  # --- 6. Core loop ---
-  running_stats <- NULL
-  results_list <- NULL
-  # `want_quantiles` needs the full per-date, per-seed sample matrix, so it
-  # forces the same "store every batch in RAM" path as aggregate=FALSE
-  # instead of the O(1) running-sum accumulation used otherwise.
-  store_in_ram <- !aggregate || want_quantiles
-  if (store_in_ram) results_list <- vector("list", length(seed_chunks))
-
-  for (i in seq_along(seed_chunks)) {
-    .nm_progress_report(i - 1, length(seed_chunks))
-    current_seeds <- seed_chunks[[i]]
-    if (verbose && exists("pb")) pb$tick()
-
-    # Resample (parallel only when a cluster exists -- `%dopar%` needs one,
-    # and with a single worker the round trip costs more than the work).
-    resampled_batch_list <- if (use_cluster) {
-      foreach::foreach(
-        s = current_seeds, .packages = c("data.table"),
-        .export = "nm_generate_resampled"
-      ) %dopar% {
-        nm_generate_resampled(df, resample_vars, replace, s, resample_df, resample_pools)
-      }
-    } else {
-      lapply(current_seeds, function(s) {
-        nm_generate_resampled(df, resample_vars, replace, s, resample_df, resample_pools)
-      })
-    }
-    df_batch <- data.table::rbindlist(resampled_batch_list)
-
-    # Predict in-process (no serialization)
-    preds_batch <- nm_predict_lgb(model, df_batch, verbose = FALSE)
-
-    if (want_quantiles) {
-      # Store the full batch (needed for quantiles) AND keep the O(1)
-      # running-sum mean, so the final mean matches the non-quantile path
-      # exactly rather than being recomputed from the (identical) stored data.
-      batch_dt <- data.table::data.table(
-        date = df_batch$date, observed = df_batch$value, normalised = preds_batch)
-      batch_stats <- batch_dt[, .(
-        sum_norm = sum(normalised, na.rm = TRUE),
-        n_norm = sum(!is.na(normalised)),
-        sum_obs  = sum(observed, na.rm = TRUE),
-        n_obs    = sum(!is.na(observed))
-      ), by = date]
-      if (is.null(running_stats)) {
-        running_stats <- batch_stats
-      } else {
-        running_stats <- data.table::rbindlist(list(running_stats, batch_stats))
-        running_stats <- running_stats[, .(
-          sum_norm = sum(sum_norm), n_norm = sum(n_norm),
-          sum_obs  = sum(sum_obs),  n_obs   = sum(n_obs)
-        ), by = date]
-      }
-      results_list[[i]] <- batch_dt[, .(date, normalised)]
-      rm(batch_dt, batch_stats)
-    } else if (aggregate) {
-      batch_dt <- data.table::data.table(
-        date = df_batch$date, observed = df_batch$value, normalised = preds_batch)
-      batch_stats <- batch_dt[, .(
-        sum_norm = sum(normalised, na.rm = TRUE),
-        n_norm = sum(!is.na(normalised)),
-        sum_obs  = sum(observed, na.rm = TRUE),
-        n_obs    = sum(!is.na(observed))
-      ), by = date]
-
-      if (is.null(running_stats)) {
-        running_stats <- batch_stats
-      } else {
-        running_stats <- data.table::rbindlist(list(running_stats, batch_stats))
-        running_stats <- running_stats[, .(
-          sum_norm = sum(sum_norm), n_norm = sum(n_norm),
-          sum_obs  = sum(sum_obs),  n_obs   = sum(n_obs)
-        ), by = date]
-      }
-      rm(batch_dt, batch_stats)
-    } else {
-      batch_result <- data.table::data.table(
-        date = df_batch$date, observed = df_batch$value,
-        normalised = preds_batch, seed = df_batch$seed)
-      results_list[[i]] <- batch_result
-      rm(batch_result)
-    }
-    rm(df_batch, resampled_batch_list, preds_batch)
-    if (memory_save) gc(verbose = FALSE)
-  }
-
-  # --- 7. Assemble output ---
-  if (want_quantiles) {
-    df_out <- running_stats[, .(date = date, observed = sum_obs / n_obs,
-      normalised = sum_norm / n_norm)]
-    data.table::setorder(df_out, date)
-
-    all_samples <- data.table::rbindlist(results_list)
-    q_names <- vapply(return_quantiles, .nm_format_quantile_name, character(1))
-    q_dt <- all_samples[, as.list(stats::setNames(
-      stats::quantile(normalised, probs = return_quantiles, na.rm = TRUE, names = FALSE),
-      q_names)), by = date]
-
-    df_out <- merge(df_out, q_dt, by = "date", all.x = TRUE)
-    data.table::setorder(df_out, date)
-    data.table::setDF(df_out)
-    if (verbose) log$info("Normalisation complete (with %d quantile column(s)).", length(return_quantiles))
-    return(df_out)
-  } else if (aggregate) {
-    df_out <- running_stats[, .(date = date, observed = sum_obs / n_obs,
-      normalised = sum_norm / n_norm)]
-    data.table::setorder(df_out, date)
-    data.table::setDF(df_out)
-    if (verbose) log$info("Normalisation complete.")
-    return(df_out)
-  } else {
-    df_result <- data.table::rbindlist(results_list)
-    wide <- data.table::dcast(df_result, date ~ seed, value.var = "normalised")
-    observed <- unique(df_result[, .(date, observed)])
-    df_out <- merge(observed, wide, by = "date", all = TRUE)
-    data.table::setDF(df_out)
-    return(df_out)
-  }
+  .nm_normalise_engine(
+    df = df, model = model, predictors = predictors,
+    predict_fn = function(newdata) nm_predict_lgb(model, newdata, verbose = FALSE),
+    resample_vars = resample_vars, n_samples = n_samples, replace = replace,
+    aggregate = aggregate, seed = seed, resample_df = resample_df,
+    memory_save = memory_save, verbose = verbose, n_cores = n_cores,
+    return_quantiles = return_quantiles, resample_pools = resample_pools,
+    conditional_on = conditional_on, conditional_k = conditional_k,
+    stratify_by = stratify_by, back_transform = back_transform,
+    smearing_factor = smearing_factor, return_mc_se = return_mc_se,
+    paired = paired, paired_floor = paired_floor, sampling = sampling,
+    block_hours = block_hours, log_transform = log_transform,
+    batch_size = batch_size
+  )
 }
 
 
@@ -894,13 +640,18 @@ nm_normalise_lgb <- function(df, model, resample_vars = NULL,
 #'   convergence trace (`n`, `metric`, `global_mean`, `stable_count`) --
 #'   useful for visualising/auditing the convergence path (e.g. the
 #'   "tolerance tunnel" diagnostic plot). Default FALSE.
+#' @param return_mc_se Logical. If TRUE, append a per-date `mc_se` column
+#'   (the Monte Carlo standard error of the cumulative mean over batches).
+#'   Default FALSE.
 #' @param ... Additional arguments forwarded to each batch's [nm_normalise()]
 #'        call (e.g. `n_cores`, `replace`, `memory_save`,
-#'        `feature_names`).
+#'        `feature_names`, `back_transform`, `paired`, `sampling`,
+#'        `stratify_by`, `conditional_k`, `block_hours`).
 #'
 #' @return A list containing:
 #' * `best_n`: Total samples used.
-#' * `res`: Data frame with `date`, `observed`, `normalised`.
+#' * `res`: Data frame with `date`, `observed`, `normalised`, and `mc_se`
+#'   when `return_mc_se=TRUE`.
 #' * `history`: (only if `return_history=TRUE`) data frame with one row
 #'   per convergence check: `n` (cumulative samples), `metric` (the value
 #'   tested against `convergence_tol`), `global_mean`, `stable_count`.
@@ -917,6 +668,7 @@ nm_normalise_auto <- function(df, model, resample_vars = NULL,
                               seed = 7654321,
                               verbose = TRUE,
                               return_history = FALSE,
+                              return_mc_se = FALSE,
                               ...) {
   # NOTE: `seed` is varied per batch below (seed + total_n) so each batch
   # draws an independent Monte-Carlo resample. Without this, every batch
@@ -927,6 +679,18 @@ nm_normalise_auto <- function(df, model, resample_vars = NULL,
   # via `...` -- it is intercepted below and ignored if supplied that way.
   dots <- list(...)
   dots$seed <- NULL
+
+  # Log-scale geometric back-transforms accumulate in log1p space so the
+  # final expm1(mean) is invariant to batch_size and agrees with a single
+  # normalise() call. Arithmetic and smearing batches already return
+  # original units.
+  is_log <- isTRUE(dots$log_transform)
+  bt_mode <- if (is.null(dots$back_transform)) "geometric" else dots$back_transform
+  if (!bt_mode %in% c("arithmetic", "smearing", "geometric")) {
+    stop("`back_transform` must be 'arithmetic', 'smearing', or 'geometric'.")
+  }
+  is_log_geom_auto <- is_log && bt_mode == "geometric"
+  if (is_log_geom_auto) dots$log_transform <- FALSE
 
   # --- 0. Argument Pre-processing ---
   convergence_metric <- match.arg(tolower(convergence_metric), c("series", "global"))
@@ -1005,14 +769,16 @@ nm_normalise_auto <- function(df, model, resample_vars = NULL,
 
     # === Step C: Check Convergence ===
     if (n_batches >= 2) {
-      cum_mean <- accumulator_dt$sum_bm / n_batches
+      mean_bm <- accumulator_dt$sum_bm / n_batches
+      cum_mean <- if (is_log_geom_auto) expm1(mean_bm) else mean_bm
       current_global_mean <- mean(cum_mean, na.rm = TRUE)
 
       if (convergence_metric == "series") {
         # Per-date relative standard error of the cumulative mean:
         # SE_t = sd(batch means at t)/sqrt(n_batches); RSE_t = SE_t/|mean_t|.
         var_bm <- (accumulator_dt$sum_bm2 - accumulator_dt$sum_bm^2 / n_batches) / (n_batches - 1)
-        se <- sqrt(pmax(var_bm, 0) / n_batches)
+        se_raw <- sqrt(pmax(var_bm, 0) / n_batches)
+        se <- if (is_log_geom_auto) exp(mean_bm) * se_raw else se_raw
         denom <- abs(cum_mean)
         ok <- is.finite(denom) & denom > 1e-12 & is.finite(se)
         metric_value <- if (any(ok)) {
@@ -1054,7 +820,10 @@ nm_normalise_auto <- function(df, model, resample_vars = NULL,
 
       prev_global_mean <- current_global_mean
     } else {
-      prev_global_mean <- mean(accumulator_dt$sum_bm / n_batches, na.rm = TRUE)
+      mean_bm <- accumulator_dt$sum_bm / n_batches
+      prev_global_mean <- mean(
+        if (is_log_geom_auto) expm1(mean_bm) else mean_bm, na.rm = TRUE
+      )
     }
 
     # GC periodically
@@ -1065,10 +834,23 @@ nm_normalise_auto <- function(df, model, resample_vars = NULL,
   if (!converged) warning("Reached max_samples limit without strict convergence.")
 
   # --- 3. Finalize ---
-  accumulator_dt[, normalised := sum_bm / n_batches]
+  mean_final <- accumulator_dt$sum_bm / n_batches
+  accumulator_dt[, normalised := if (is_log_geom_auto) expm1(mean_final) else mean_final]
+  if (is_log) accumulator_dt[, observed := expm1(observed)]
 
   # Return standardized format
   final_data <- accumulator_dt[, .(date, observed, normalised)]
+  if (return_mc_se) {
+    if (n_batches >= 2) {
+      var_final <- (accumulator_dt$sum_bm2 - accumulator_dt$sum_bm^2 / n_batches) /
+        (n_batches - 1)
+      se_final <- sqrt(pmax(var_final, 0) / n_batches)
+      if (is_log_geom_auto) se_final <- exp(mean_final) * se_final
+    } else {
+      se_final <- rep(NA_real_, nrow(accumulator_dt))
+    }
+    final_data[, mc_se := se_final]
+  }
   data.table::setDF(final_data)
 
   out <- list(

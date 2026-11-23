@@ -57,6 +57,13 @@
 #'        for `method = "emission"`).
 #' @param resample_pools,conditional_on Forwarded to
 #'        \code{\link{nm_decom_met}} or \code{\link{nm_decom_emi}}.
+#' @param stratify_by,conditional_k Forwarded to
+#'        \code{\link{nm_decom_met}} or \code{\link{nm_decom_emi}}; see
+#'        \code{\link{nm_normalise}} for their meaning.
+#' @param exact_base,include_diagnostics,return_uncertainty,scale,log_transform
+#'        Forwarded to \code{\link{nm_decom_met}} or
+#'        \code{\link{nm_decom_emi}}; `exact_base` applies to
+#'        `method = "emission"` only. See those functions.
 #'
 #' @return A data frame with the decomposed components.
 #'
@@ -104,7 +111,14 @@ nm_decompose <- function(method = "emission",
                          attribution = NULL,
                          n_permutations = NULL,
                          resample_pools = NULL,
-                         conditional_on = NULL) {
+                         conditional_on = NULL,
+                         stratify_by = NULL,
+                         conditional_k = NULL,
+                         exact_base = FALSE,
+                         include_diagnostics = FALSE,
+                         return_uncertainty = FALSE,
+                         scale = "additive",
+                         log_transform = FALSE) {
   # --- 1. Validate Common Inputs ---
   if (is.null(df) || is.null(target)) stop("`df` and `target` must be provided.")
   if (is.null(model) && is.null(covariates)) stop("Either `model` or `covariates` must be provided.")
@@ -135,7 +149,12 @@ nm_decompose <- function(method = "emission",
       verbose = verbose,
       cache_dir = cache_dir,
       resample_pools = resample_pools,
-      conditional_on = conditional_on
+      conditional_on = conditional_on,
+      stratify_by = stratify_by,
+      conditional_k = conditional_k,
+      exact_base = exact_base,
+      scale = scale,
+      log_transform = log_transform
     ))
   }
 
@@ -163,7 +182,13 @@ nm_decompose <- function(method = "emission",
       attribution = attribution,
       n_permutations = n_permutations,
       resample_pools = resample_pools,
-      conditional_on = conditional_on
+      conditional_on = conditional_on,
+      stratify_by = stratify_by,
+      conditional_k = conditional_k,
+      include_diagnostics = include_diagnostics,
+      return_uncertainty = return_uncertainty,
+      scale = scale,
+      log_transform = log_transform
     ))
   }
 
@@ -251,6 +276,27 @@ nm_decompose <- function(method = "emission",
 #' @param conditional_on Named list, or NULL (default). Filter on the
 #'        `resample_df` pool (see \code{\link{nm_normalise_ext}}), applied once
 #'        before the decomposition.
+#' @param stratify_by Character vector, or NULL (default). Stratum column(s)
+#'        forwarded to every \code{\link{nm_normalise}} stage, so each row
+#'        resamples only within its stratum. Calendar strata activate only
+#'        once their own time variable has been frozen in the stage order
+#'        (`month`/`season` once `day_julian` is fixed, `weekday` once
+#'        `weekday` is fixed, `hour` once `hour` is fixed); non-calendar
+#'        columns are active from the first stage.
+#' @param conditional_k Positive integer, or NULL (default). kNN on-manifold
+#'        resampling within the covariates frozen at each stage; see
+#'        \code{\link{nm_normalise}}.
+#' @param exact_base Logical. If TRUE and neither `stratify_by` nor an extra
+#'        pool applies, the fully resampled base is computed as one analytic
+#'        mean prediction over the reference pool instead of a Monte Carlo
+#'        average. This removes the base step's sampling noise (`emi_noise`
+#'        becomes zero); the other components are still Monte Carlo.
+#' @param scale `"additive"` (default) or `"multiplicative"`. The
+#'        multiplicative decomposition reports LMDI contributions on the
+#'        `log1p` scale and adds `{component}_factor` columns whose product
+#'        is the observed/predicted ratio.
+#' @param log_transform Logical. Fit and normalise on the `log1p` scale, then
+#'        report the decomposition in the original units.
 #'
 #' @return A data frame containing:
 #' \itemize{
@@ -273,9 +319,15 @@ nm_decom_emi <- function(df = NULL, model = NULL, target = "value",
                          memory_save = FALSE, verbose = TRUE,
                          cache_dir = NULL,
                          resample_pools = NULL,
-                         conditional_on = NULL) {
+                         conditional_on = NULL,
+                         stratify_by = NULL,
+                         conditional_k = NULL,
+                         exact_base = FALSE,
+                         scale = "additive",
+                         log_transform = FALSE) {
 
   log <- nm_get_logger("analysis.decompose.emissions")
+  .nm_validate_shared_options(scale, conditional_k)
 
   # --- 1. Setup & Dependencies ---
   if (is.null(df)) stop("Input `df` must be provided.")
@@ -287,88 +339,29 @@ nm_decom_emi <- function(df = NULL, model = NULL, target = "value",
   }
 
   # --- 2. Prepare Data ---
-  df_work <- nm_process_date(df)
-
-  # Filter NAs in target to prevent training errors
-  if (!target %in% names(df_work)) stop(sprintf("Target column '%s' not found in df.", target))
-  df_work <- df_work %>%
-    dplyr::filter(!is.na(date) & !is.na(.data[[target]])) %>%
-    dplyr::arrange(date)
-
-  # Standardize target column name locally
-  if (target != "value") {
-    df_work$value <- df_work[[target]]
-  }
-
-  # Prepare Resampling Pool
-  if (is.null(resample_df)) {
-    resample_df <- df_work
-  } else {
-    resample_df <- nm_process_date(resample_df)
-  }
-  if (!is.null(conditional_on)) {
-    resample_df <- nm_apply_conditional_filter(resample_df, conditional_on)
-  }
-
-  # --- 3. Train Model if Needed ---
-  if (is.null(model)) {
-    if (verbose) log$info("No model provided. Training new model (Backend: %s)...", backend)
-
-    build_results <- nm_build_model(
-      df = df_work,
-      target = "value",
-      backend = backend,
-      covariates = covariates,
-      split_method = split_method,
-      train_fraction = train_fraction,
-      model_config = model_config,
-      seed = seed,
-      verbose = verbose,
-      cache_dir = cache_dir
-    )
-    df_work <- build_results$df_prep
-    model <- build_results$model
-  }
-
-  # Observed values come from the frame actually decomposed: a model trained
-  # here drops rows with a missing covariate.
-  observed_series <- df_work$value
-
-  # --- 4. Identify Model Features ---
-  model_feats <- tryCatch(
-    nm_extract_features(model, verbose = verbose),
-    error = function(e) covariates
+  prep <- .nm_prepare_decomposition_frame(
+    df = df, target = target, model = model, covariates = covariates,
+    backend = backend, split_method = split_method,
+    train_fraction = train_fraction, model_config = model_config,
+    seed = seed, verbose = verbose, cache_dir = cache_dir,
+    drop_na_target = TRUE, sort_by_importance = FALSE,
+    importance_ascending = FALSE, scale = scale, log_transform = log_transform
   )
+  df_work <- prep$df_work
+  model <- prep$model
+  model_feats <- prep$features
+  observed_conc <- prep$observed_conc
+  is_log_space <- prep$is_log_space
 
-  if (is.null(model_feats)) stop("Could not determine model features. Please provide `covariates` or a valid model.")
-
-  # date_unix/day_julian/weekday/hour are opt-in at the model level (see
-  # this function's docs above) but aren't generated by nm_process_date()
-  # itself -- only nm_build_model()'s own internal prep adds them, so a
-  # pre-trained `model` passed in without `covariates` (feature list
-  # coming from nm_extract_features() instead) needs them generated here
-  # too, or the intersect() below silently drops whichever of the four the
-  # model actually needs.
-  missing_time_vars <- setdiff(
-    intersect(c("date_unix", "day_julian", "weekday", "hour"), model_feats),
-    colnames(df_work)
-  )
-  if (length(missing_time_vars) > 0) {
-    df_work <- nm_add_date_variables(df_work)
-    if (verbose) log$info("Generated time variables: %s", paste(missing_time_vars, collapse = ", "))
-  }
-
-  model_feats <- intersect(model_feats, colnames(df_work))
-  if (length(model_feats) == 0) stop("None of the model features match columns in `df`.")
-
-  # --- 5. Decomposition Loop ---
-  result <- data.frame(date = df_work$date, observed = observed_series)
+  # --- 3. Decomposition Loop ---
+  result <- data.frame(date = df_work$date, observed = observed_conc)
 
   # Define hierarchy: Base -> Trend -> Season -> Weekday -> Hour
   time_vars_order <- c("date_unix", "day_julian", "weekday", "hour")
 
   # Only decompose variables that were actually used in the model
   decomp_vars <- c("base", intersect(time_vars_order, model_feats))
+  norm_log_flag <- isTRUE(is_log_space) && scale != "multiplicative"
 
   if (verbose) {
     log$info("Decomposing %d components: %s", length(decomp_vars), paste(decomp_vars, collapse = ", "))
@@ -388,7 +381,7 @@ nm_decom_emi <- function(df = NULL, model = NULL, target = "value",
   # path). H2O models stay sequential: their prediction runs in the shared
   # H2O cluster, which a worker process does not own.
   resample_sets <- vector("list", length(decomp_vars))
-  current_features_to_resample <- model_feats
+  current_features_to_resample <- setdiff(model_feats, "value")
   for (step in seq_along(decomp_vars)) {
     # If not 'base', freeze variable by REMOVING it from resampling list
     if (decomp_vars[step] != "base") {
@@ -398,85 +391,98 @@ nm_decom_emi <- function(df = NULL, model = NULL, target = "value",
   }
   names(resample_sets) <- decomp_vars
 
-  run_stage <- function(vars_to_resample) {
-    nm_normalise(
+  fits <- list()
+  use_analytic_base <- isTRUE(exact_base) &&
+    .nm_can_use_analytic_base(model, stratify_by, resample_sets[["base"]],
+                               resample_pools, model_feats)
+  if (use_analytic_base) {
+    fits[["base"]] <- .nm_analytic_base_value(
+      df_work, model, resample_df, conditional_on, is_log_space, scale,
+      nrow(result)
+    )
+  }
+  stage_names <- setdiff(decomp_vars, names(fits))
+  stage_strata <- lapply(stage_names, function(v) {
+    .nm_step_stratify_by(stratify_by, resample_sets[[v]])
+  })
+  names(stage_strata) <- stage_names
+
+  run_stage <- function(vars_to_resample, step_strat) {
+    df_norm <- nm_normalise(
       df = df_work,
       model = model,
       resample_vars = vars_to_resample,
       resample_df = resample_df,
       resample_pools = resample_pools,
+      conditional_on = conditional_on,
+      stratify_by = step_strat,
+      conditional_k = conditional_k,
       n_samples = n_samples,
       seed = seed,
       memory_save = memory_save,
       verbose = FALSE,
       aggregate = TRUE,
       n_cores = 1L,
-      cache_dir = cache_dir
-    )$normalised
+      cache_dir = cache_dir,
+      log_transform = norm_log_flag
+    )
+    vals <- .nm_align_normalised(df_norm, df_work$date)
+    if (scale == "multiplicative" && !is_log_space) vals <- log1p(pmax(vals, 0))
+    vals
   }
 
   model_backend <- tryCatch(nm_detect_backend(model), error = function(e) NULL)
   stage_workers <- if (identical(model_backend, "lightgbm")) {
-    .nm_resolve_cores(n_cores, n_tasks = length(decomp_vars))
+    .nm_resolve_cores(n_cores, n_tasks = length(stage_names))
   } else {
     1L
   }
+  stage_tasks <- lapply(stage_names, function(v) {
+    list(resample = resample_sets[[v]], strat = stage_strata[[v]])
+  })
 
-  if (stage_workers > 1L) {
+  if (stage_workers > 1L && length(stage_tasks) > 1L) {
     if (verbose) {
-      log$info("Decomposing %d stages in parallel on %d worker(s).", length(decomp_vars), stage_workers)
-      pb$tick(length(decomp_vars))
+      log$info("Decomposing %d stages in parallel on %d worker(s).", length(stage_tasks), stage_workers)
+      pb$tick(length(stage_tasks))
     }
-    .nm_progress_report(0, length(decomp_vars))
+    .nm_progress_report(0, length(stage_tasks))
     cl <- parallel::makeCluster(stage_workers)
     .nm_propagate_libpaths(cl)
     on.exit(parallel::stopCluster(cl), add = TRUE)
-    tmp_results <- parallel::parLapply(cl, resample_sets, run_stage)
+    tmp_results <- parallel::parLapply(cl, stage_tasks, function(a) {
+      run_stage(a$resample, a$strat)
+    })
   } else {
-    tmp_results <- vector("list", length(resample_sets))
-    for (step in seq_along(resample_sets)) {
+    tmp_results <- vector("list", length(stage_tasks))
+    for (step in seq_along(stage_tasks)) {
       if (verbose) pb$tick()
-      .nm_progress_report(step - 1, length(resample_sets))
-      tmp_results[[step]] <- run_stage(resample_sets[[step]])
+      .nm_progress_report(step - 1, length(stage_tasks))
+      tmp_results[[step]] <- run_stage(stage_tasks[[step]]$resample,
+                                       stage_tasks[[step]]$strat)
     }
-    names(tmp_results) <- names(resample_sets)
   }
+  names(tmp_results) <- stage_names
+  fits <- c(fits, tmp_results)
 
-  # Combine results
-  result <- cbind(result, as.data.frame(tmp_results))
-
-  # --- 6. Recompose Components (Calculate Differences) ---
+  # --- 4. Recompose Components (Calculate Differences) ---
   last_var <- decomp_vars[length(decomp_vars)]
-  result$emi_total <- result[[last_var]]
+  fits[[last_var]][is.na(fits[[last_var]])] <- observed_conc[is.na(fits[[last_var]])]
 
-  if (any(is.na(result$emi_total))) {
-    result$emi_total[is.na(result$emi_total)] <- result$observed[is.na(result$emi_total)]
-  }
-
-  # Difference Logic: Component = State(Current) - State(Previous)
-  recomp_pairs <- list(
-    c("hour", "weekday"),
-    c("weekday", "day_julian"),
-    c("day_julian", "date_unix"),
-    c("date_unix", "base")
-  )
-
-  for (pair in recomp_pairs) {
-    current_state <- pair[1]
-    prev_state    <- pair[2]
-
-    if (current_state %in% colnames(result) && prev_state %in% colnames(result)) {
-      result[[current_state]] <- result[[current_state]] - result[[prev_state]]
+  series <- list(`__base__` = fits[["base"]], `__total__` = fits[[last_var]])
+  lower_fit <- fits[["base"]]
+  if (length(decomp_vars) > 1) {
+    for (var_to_fix in decomp_vars[-1]) {
+      series[[var_to_fix]] <- fits[[var_to_fix]] - lower_fit
+      lower_fit <- fits[[var_to_fix]]
     }
   }
 
-  # --- 7. Finalize Base and Noise ---
-  base_mean <- mean(result$base, na.rm = TRUE)
-  result$emi_base <- base_mean
-  result$emi_noise <- result$base - base_mean
-  result$base <- NULL
-
-  return(result)
+  .nm_finalise_emission_scale(
+    result, decomp_vars[-1], series,
+    base_key = "__base__", total_key = "__total__", scale = scale,
+    is_log_space = if (scale == "multiplicative") TRUE else is_log_space
+  )
 }
 
 
@@ -488,7 +494,10 @@ nm_decom_emi <- function(df = NULL, model = NULL, target = "value",
 
 .NM_TIME_VARS <- c("date_unix", "day_julian", "weekday", "hour")
 # nm_decom_met's own result columns, which a group may not be named after.
-.NM_MET_RESULT_COLUMNS <- c("date", "observed", "emi_total", "met_total", "met_base", "met_noise")
+.NM_MET_RESULT_COLUMNS <- c(
+  "date", "observed", "predicted", "emi_total", "met_total", "met_explained",
+  "met_base", "met_noise", "residual"
+)
 # Exact Shapley values need 2^k normalisations for k features or groups.
 .NM_SHAPLEY_EXACT_MAX <- 10L
 
@@ -803,6 +812,30 @@ nm_decom_emi <- function(df = NULL, model = NULL, target = "value",
 #' @param conditional_on Named list, or NULL (default). Filter on the
 #'        `resample_df` pool (see \code{\link{nm_normalise_ext}}), applied once
 #'        before the decomposition.
+#' @param stratify_by Character vector, or NULL (default). Stratum column(s)
+#'        forwarded to every coalition's \code{\link{nm_normalise}} call, so
+#'        each row resamples only within its stratum. Calendar strata
+#'        activate only once their time variable is fixed by the coalition
+#'        (a time variable never enters a player, so `month`/`season` are
+#'        normally active throughout here); non-calendar columns are always
+#'        active.
+#' @param conditional_k Positive integer, or NULL (default). kNN on-manifold
+#'        resampling within the covariates held fixed in a coalition; see
+#'        \code{\link{nm_normalise}}.
+#' @param include_diagnostics Logical. If TRUE, add `predicted` (the model's
+#'        prediction), `met_explained` (the summed contributions) and
+#'        `residual` (`observed - predicted`) columns.
+#' @param return_uncertainty Logical. If TRUE, add a `_se` column for
+#'        `emi_total` and each contribution: the Monte Carlo standard error
+#'        across paired per-seed draws, combined by `hypot()` with the
+#'        permutation-sampling standard error for sampled Shapley. The point
+#'        estimates are unchanged.
+#' @param scale `"additive"` (default) or `"multiplicative"`. The
+#'        multiplicative decomposition reports LMDI contributions on the
+#'        `log1p` scale and adds `{component}_factor` columns whose product
+#'        is the observed/predicted ratio.
+#' @param log_transform Logical. Fit and normalise on the `log1p` scale, then
+#'        report the decomposition in the original units.
 #'
 #' @return A data frame containing:
 #' \itemize{
@@ -836,7 +869,13 @@ nm_decom_met <- function(df = NULL, model = NULL, target = "value",
                          attribution = NULL,
                          n_permutations = NULL,
                          resample_pools = NULL,
-                         conditional_on = NULL) {
+                         conditional_on = NULL,
+                         stratify_by = NULL,
+                         conditional_k = NULL,
+                         include_diagnostics = FALSE,
+                         return_uncertainty = FALSE,
+                         scale = "additive",
+                         log_transform = FALSE) {
 
   log <- nm_get_logger("analysis.decompose.met")
 
@@ -844,6 +883,7 @@ nm_decom_met <- function(df = NULL, model = NULL, target = "value",
   if (is.null(df) || is.null(target)) stop("`df` and `target` must be provided.")
   # Options that do not depend on the model's features fail before any training.
   .nm_attribution_method(groups, attribution, n_permutations, variable_order)
+  .nm_validate_shared_options(scale, conditional_k)
 
   if (backend == "h2o") {
     # Pass both cores and memory settings
@@ -851,57 +891,21 @@ nm_decom_met <- function(df = NULL, model = NULL, target = "value",
     h2o::h2o.no_progress()
   }
 
-  # --- 2. Prepare Data ---
-  df_work <- nm_process_date(df)
-
-  if (!target %in% names(df_work)) stop(sprintf("Target column '%s' not found.", target))
-  df_work <- df_work %>%
-    dplyr::filter(!is.na(date) & !is.na(.data[[target]])) %>%
-    dplyr::arrange(date)
-
-  if (target != "value") {
-    df_work$value <- df_work[[target]]
-  }
-
-  # Prepare Resampling Pool
-  if (is.null(resample_df)) {
-    resample_df <- df_work
-  } else {
-    resample_df <- nm_process_date(resample_df)
-  }
-  if (!is.null(conditional_on)) {
-    resample_df <- nm_apply_conditional_filter(resample_df, conditional_on)
-  }
-
-  # --- 3. Train Model if Needed ---
-  if (is.null(model)) {
-    if (verbose) log$info("Training model via backend='%s'...", backend)
-    build_results <- nm_build_model(
-      df = df_work, target = "value", backend = backend, covariates = covariates,
-      split_method = split_method, train_fraction = train_fraction, model_config = model_config,
-      seed = seed, verbose = verbose, cache_dir = cache_dir
-    )
-    df_work <- build_results$df_prep
-    model <- build_results$model
-  }
-
-  # Observed values come from the frame actually decomposed: a model trained
-  # here drops rows with a missing covariate, and taking `observed` from before
-  # training left it longer than the dates it was paired with.
-  observed_series <- df_work$value
-
-  # --- 4. Identify Features & Sort by Importance ---
-  feat_sorted <- tryCatch(
-    nm_extract_features(model, importance_ascending = importance_ascending),
-    error = function(e) {
-      if (backend == "h2o" && inherits(model, "H2OModel")) return(model@parameters$x)
-      return(covariates)
-    }
+  # --- 2. Prepare Data and Features ---
+  prep <- .nm_prepare_decomposition_frame(
+    df = df, target = target, model = model, covariates = covariates,
+    backend = backend, split_method = split_method,
+    train_fraction = train_fraction, model_config = model_config,
+    seed = seed, verbose = verbose, cache_dir = cache_dir,
+    drop_na_target = TRUE, sort_by_importance = TRUE,
+    importance_ascending = importance_ascending, scale = scale,
+    log_transform = log_transform
   )
-
-  # Ensure features exist in dataframe
-  feat_sorted <- intersect(feat_sorted, colnames(df_work))
-  if (length(feat_sorted) == 0) stop("No valid model features found in `df`.")
+  df_work <- prep$df_work
+  model <- prep$model
+  feat_sorted <- prep$features
+  observed_series <- prep$observed_conc
+  is_log_space <- prep$is_log_space
 
   # Isolate Weather Variables (Remove Time Components). Already in importance
   # order, which is the default sequential order.
@@ -911,28 +915,10 @@ nm_decom_met <- function(df = NULL, model = NULL, target = "value",
 
   if (length(contrib_candidates) == 0) log$warn("No weather variables found to decompose.")
 
-  result <- data.frame(date = df_work$date, observed = observed_series)
-
-  # --- 5. Attribution: one nm_normalise() run per coalition ---
+  # --- 3. Attribution: one nm_normalise() run per coalition ---
   if (verbose) {
     log$info("Decomposing %d meteorological %s (%s attribution)...", length(plan$players),
              if (is.null(groups)) "variables" else "groups", plan$method)
-  }
-  value_of <- function(resample) {
-    nm_normalise(
-      df = df_work,
-      model = model,
-      resample_vars = resample,
-      resample_df = resample_df,
-      resample_pools = resample_pools,
-      n_samples = n_samples,
-      seed = seed,
-      memory_save = memory_save,
-      verbose = FALSE,
-      aggregate = TRUE,
-      n_cores = 1L,
-      cache_dir = cache_dir
-    )$normalised
   }
 
   # The sequential chain (the default) evaluates k+1 coalitions that do not
@@ -941,9 +927,11 @@ nm_decom_met <- function(df = NULL, model = NULL, target = "value",
   # one core). Exact and sampled Shapley keep their own memoised loop, which
   # also hits this batch only when the caller supplied it -- here, only for
   # `sequential`, because the other methods' coalitions are drawn as they go.
+  # The paired-draw path (return_uncertainty) keeps its matrices serial.
   model_backend <- tryCatch(nm_detect_backend(model), error = function(e) NULL)
   coal_workers <- if (
-    identical(model_backend, "lightgbm") && identical(plan$method, "sequential")
+    identical(model_backend, "lightgbm") && identical(plan$method, "sequential") &&
+      !isTRUE(return_uncertainty)
   ) {
     .nm_resolve_cores(n_cores, n_tasks = length(plan$players) + 1L)
   } else {
@@ -958,25 +946,29 @@ nm_decom_met <- function(df = NULL, model = NULL, target = "value",
     worker_env$model <- model
     worker_env$resample_df <- resample_df
     worker_env$resample_pools <- resample_pools
+    worker_env$conditional_on <- conditional_on
+    worker_env$stratify_by <- stratify_by
+    worker_env$conditional_k <- conditional_k
     worker_env$n_samples <- n_samples
     worker_env$seed <- seed
     worker_env$memory_save <- memory_save
     worker_env$cache_dir <- cache_dir
+    worker_env$norm_log_flag <- isTRUE(is_log_space) && scale != "multiplicative"
+    worker_env$is_mult <- scale == "multiplicative"
+    worker_env$is_log_space <- is_log_space
+    worker_env$dates <- df_work$date
     stage_fun <- function(resample) {
-      nm_normalise(
-        df = df_work,
-        model = model,
-        resample_vars = resample,
-        resample_df = resample_df,
-        resample_pools = resample_pools,
-        n_samples = n_samples,
-        seed = seed,
-        memory_save = memory_save,
-        verbose = FALSE,
-        aggregate = TRUE,
-        n_cores = 1L,
-        cache_dir = cache_dir
-      )$normalised
+      df_norm <- nm_normalise(
+        df = df_work, model = model, resample_vars = resample,
+        resample_df = resample_df, resample_pools = resample_pools,
+        conditional_on = conditional_on, stratify_by = stratify_by,
+        conditional_k = conditional_k, n_samples = n_samples, seed = seed,
+        memory_save = memory_save, verbose = FALSE, aggregate = TRUE,
+        n_cores = 1L, cache_dir = cache_dir, log_transform = norm_log_flag
+      )
+      vals <- .nm_align_normalised(df_norm, dates)
+      if (is_mult && !is_log_space) vals <- log1p(pmax(vals, 0))
+      vals
     }
     environment(stage_fun) <- worker_env
     value_of_many <- function(resamples) {
@@ -988,27 +980,18 @@ nm_decom_met <- function(df = NULL, model = NULL, target = "value",
     }
   }
 
-  att <- .nm_attribute(
-    plan$players, value_of, plan$method, n_permutations, seed, verbose,
+  run <- .nm_run_met_attribution(
+    df_work = df_work, model = model, feat_sorted = feat_sorted,
+    players = plan$players, method = plan$method,
+    n_permutations = n_permutations, seed = seed, verbose = verbose,
+    n_samples = n_samples, resample_df = resample_df,
+    resample_pools = resample_pools, conditional_on = conditional_on,
+    stratify_by = stratify_by, conditional_k = conditional_k,
+    memory_save = memory_save, cache_dir = cache_dir, scale = scale,
+    log_transform = log_transform, is_log_space = is_log_space,
+    n_cores = n_cores, include_diagnostics = include_diagnostics,
+    return_uncertainty = return_uncertainty, observed = observed_series,
     value_of_many = value_of_many
   )
-
-  # --- 6. Recompose Meteorological Components ---
-  result$emi_total <- att$emi_total
-  for (name in names(att$contributions)) result[[name]] <- att$contributions[[name]]
-
-  # --- 7. Calculate Aggregates (Met Total, Base, Noise) ---
-  result$met_total <- result$observed - result$emi_total
-  result$met_base <- mean(result$met_total, na.rm = TRUE)
-
-  contrib_names <- names(att$contributions)
-  contrib_sum <- if (length(contrib_names) > 0) {
-    rowSums(result[, contrib_names, drop = FALSE], na.rm = TRUE)
-  } else {
-    0.0
-  }
-
-  result$met_noise <- result$met_total - (result$met_base + contrib_sum)
-
-  return(result)
+  run$frame
 }

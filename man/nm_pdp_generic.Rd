@@ -12,7 +12,10 @@ nm_pdp_generic(
   n_cores = NULL,
   grid_points = 50,
   quantile_range = c(0.01, 0.99),
-  verbose = TRUE
+  verbose = TRUE,
+  log_transform = FALSE,
+  back_transform = "geometric",
+  smearing_factor = 1
 )
 }
 \description{

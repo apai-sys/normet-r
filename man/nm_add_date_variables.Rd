@@ -4,7 +4,16 @@
 \alias{nm_add_date_variables}
 \title{Add Date Variables}
 \usage{
-nm_add_date_variables(dt)
+nm_add_date_variables(dt, local_time = FALSE)
+}
+\arguments{
+\item{dt}{A data.table (or data.frame) with a \code{date} column.}
+
+\item{local_time}{Logical. If \code{FALSE} (default), \code{day_julian},
+\code{weekday} and \code{hour} are derived from UTC, so they agree with
+\code{date_unix}. If \code{TRUE}, they are derived from the column's
+own time zone (local civil time) while \code{date_unix} stays the
+absolute UTC epoch.}
 }
 \description{
 \code{nm_add_date_variables} adds date-related features using data.table.

@@ -110,19 +110,48 @@ nm_multisite_apply <- function(df, site_col, func, n_cores = NULL,
 #' @inheritParams nm_do_all
 #' @param site_col Character. Site identifier column.
 #' @param return_models Logical. If TRUE, also return each site's model.
+#' @param reference_pool Optional shared meteorological reference pool
+#'        forwarded as \code{resample_df} so every site is normalised onto a
+#'        uniform regional baseline. Either a data frame, or \code{"pooled"}
+#'        to build the pool from all rows in \code{df} combined. Default
+#'        \code{NULL}.
+#' @param on_error Character. \code{"warn"} (default) logs a warning and
+#'        leaves failing sites out; \code{"raise"} re-raises the first site
+#'        error.
 #' @param ... Additional arguments passed to \code{nm_do_all}.
 #'
 #' @return A data.frame of normalised results (or a list with \code{res}
 #'         and \code{models}, a list named by site, if \code{return_models = TRUE}).
 #'         A site whose run fails is left out with a warning that gives its error;
-#'         if every site fails, the error lists each one.
+#'         if every site fails, the error lists each one. With
+#'         \code{on_error = "raise"}, the first site error is thrown instead.
+#'         Failed sites are also attached as \code{attr(, "failed_sites")}.
 #' @export
 nm_do_all_multisite <- function(df, site_col, target = "value",
                                 covariates = NULL, backend = "lightgbm",
                                 n_cores = NULL, return_models = FALSE,
-                                ...) {
+                                reference_pool = NULL, on_error = "warn", ...) {
+  if (!site_col %in% colnames(df)) stop("`site_col` '", site_col, "' not in df.")
+  if (!on_error %in% c("warn", "raise")) {
+    stop("`on_error` must be 'warn' or 'raise', got '", on_error, "'.")
+  }
+  if (!is.null(reference_pool) && !is.data.frame(reference_pool) &&
+    !(is.character(reference_pool) && identical(reference_pool, "pooled"))) {
+    stop("`reference_pool` must be a data frame, 'pooled', or NULL.")
+  }
+
   # Evaluated here, not in a worker: see .nm_multisite_run.
   force(target); force(covariates); force(backend); force(return_models)
+
+  dots <- list(...)
+  if (!"resample_df" %in% names(dots)) {
+    if (is.character(reference_pool) && identical(reference_pool, "pooled")) {
+      shared <- df[, setdiff(colnames(df), site_col), drop = FALSE]
+      dots$resample_df <- nm_add_date_variables(nm_process_date(shared))
+    } else if (is.data.frame(reference_pool)) {
+      dots$resample_df <- reference_pool
+    }
+  }
 
   # A worker cannot write into this frame (`<<-` there changes the worker's copy),
   # so a site's model comes back in its return value or not at all.
@@ -132,11 +161,25 @@ nm_do_all_multisite <- function(df, site_col, target = "value",
     if (return_models) res[c("res", "model")] else res$res
   }
 
-  runs <- .nm_multisite_run(df, site_col, per_site, n_cores = n_cores, ...)
+  runs <- do.call(
+    .nm_multisite_run,
+    c(list(df = df, site_col = site_col, func = per_site, n_cores = n_cores), dots)
+  )
+  failed <- vapply(runs, inherits, logical(1), what = "nm_site_error")
+  if (identical(on_error, "raise") && any(failed)) {
+    stop(vapply(runs[failed], `[[`, character(1), "message")[1], call. = FALSE)
+  }
   result <- .nm_multisite_bind(runs, site_col)
+  if (any(failed)) {
+    attr(result, "failed_sites") <- stats::setNames(
+      vapply(runs[failed], `[[`, character(1), "message"), names(runs)[failed]
+    )
+  }
   if (!return_models) return(result)
-  ok <- !vapply(runs, inherits, logical(1), what = "nm_site_error")
-  list(res = result, models = lapply(runs[ok], `[[`, "model"))
+  ok <- !failed
+  out <- list(res = result, models = lapply(runs[ok], `[[`, "model"))
+  if (any(failed)) attr(out$res, "failed_sites") <- attr(result, "failed_sites")
+  out
 }
 
 #' Run \code{nm_decompose} Per Site

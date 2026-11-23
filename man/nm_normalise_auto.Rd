@@ -18,6 +18,7 @@ nm_normalise_auto(
   seed = 7654321,
   verbose = TRUE,
   return_history = FALSE,
+  return_mc_se = FALSE,
   ...
 )
 }
@@ -60,15 +61,21 @@ convergence trace (\code{n}, \code{metric}, \code{global_mean}, \code{stable_cou
 useful for visualising/auditing the convergence path (e.g. the
 "tolerance tunnel" diagnostic plot). Default FALSE.}
 
+\item{return_mc_se}{Logical. If TRUE, append a per-date \code{mc_se} column
+(the Monte Carlo standard error of the cumulative mean over batches).
+Default FALSE.}
+
 \item{...}{Additional arguments forwarded to each batch's \code{\link[=nm_normalise]{nm_normalise()}}
 call (e.g. \code{n_cores}, \code{replace}, \code{memory_save},
-\code{feature_names}).}
+\code{feature_names}, \code{back_transform}, \code{paired}, \code{sampling},
+\code{stratify_by}, \code{conditional_k}, \code{block_hours}).}
 }
 \value{
 A list containing:
 \itemize{
 \item \code{best_n}: Total samples used.
-\item \code{res}: Data frame with \code{date}, \code{observed}, \code{normalised}.
+\item \code{res}: Data frame with \code{date}, \code{observed}, \code{normalised}, and \code{mc_se}
+when \code{return_mc_se=TRUE}.
 \item \code{history}: (only if \code{return_history=TRUE}) data frame with one row
 per convergence check: \code{n} (cumulative samples), \code{metric} (the value
 tested against \code{convergence_tol}), \code{global_mean}, \code{stable_count}.

@@ -129,3 +129,318 @@ nm_rmspe_ratio_test <- function(placebo_space_out, cutoff_date) {
   list(treated_ratio = treated_ratio, placebo_ratios = placebo_ratios,
     p_value = p_value, rank = rank)
 }
+
+# The post-period statistic of CWZ (2021): |mean| for a location shift, or
+# the L_q norm (mean(|u|^q))^(1/q) over finite residuals.
+.nm_ci_stat_value <- function(v, statistic, q_norm) {
+  fin <- v[is.finite(v)]
+  if (length(fin) == 0L) return(NA_real_)
+  if (identical(statistic, "mean")) return(abs(mean(fin)))
+  (mean(abs(fin)^q_norm))^(1 / q_norm)
+}
+
+#' Conformal Inference with Refitting (CWZ 2021)
+#'
+#' Inverts a conformal p-value into a confidence interval for the
+#' post-period ATT while **refitting** the synthetic-control estimator at
+#' every candidate null effect, so the weights' estimation error enters the
+#' null distribution. At each \code{tau_0} the treated unit's post-period
+#' outcomes are shifted by \code{-tau_0}, the estimator is refit on the
+#' whole horizon (the cutoff is set beyond the last date, so there is no
+#' treatment-boundary asymmetry), and the post-period residuals of that
+#' fit are compared with their time permutations. Under stationary or
+#' circularly exchangeable errors this gives exact finite-sample validity
+#' (Chernozhukov, Wuthrich and Zhu, 2021).
+#'
+#' Unlike \code{\link{nm_conformal_effect_interval}}, which holds fitted
+#' weights fixed, the refitting here costs one backend fit per grid point
+#' and per bisection step. Every backend accepted by \code{\link{nm_run_scm}}
+#' is refit through it; for \code{"sdid"} this means the backend is called
+#' at each \code{tau_0} rather than reusing a fixed panel geometry, which
+#' costs more fits but keeps one code path for all estimators.
+#'
+#' @param df A long-format panel with \code{date_col}, \code{unit_col} and
+#'        \code{outcome_col}.
+#' @param date_col,unit_col,outcome_col Column names in \code{df}.
+#' @param treated_unit,cutoff_date The treated unit and treatment cutoff.
+#' @param donors Optional donor pool.
+#' @param scm_backend Estimator to refit. Default \code{"ascm"}.
+#' @param null_effect The null ATT for the reported p-value. Default 0.
+#' @param ci_level Confidence level in (0, 1). Default 0.95.
+#' @param statistic \code{"mean"} tests \code{|mean(u_post)|};
+#'        \code{"lp"} tests the L_q norm. Default \code{"mean"}.
+#' @param q_norm Exponent q > 0 for \code{statistic = "lp"}. Default 1.
+#' @param permutation \code{"circular"} (all T time shifts) or
+#'        \code{"iid"} (random time permutations); the CWZ scheme.
+#'        Default \code{"circular"}.
+#' @param n_perm Number of permutations. For circular, defaults to all T
+#'        shifts; for iid, 500.
+#' @param grid_points Initial grid density for the inverted interval.
+#'        Default 31.
+#' @param pointwise Whether to compute the post-period pointwise conformal
+#'        band from the full-horizon refit at \code{tau = att}. Default TRUE.
+#' @param random_state Random seed for the permutation draws.
+#' @param ... Further arguments passed to \code{\link{nm_run_scm}}.
+#'
+#' @return A list with \code{att}, \code{low}, \code{high}, \code{p_value}
+#'         (for \code{null_effect}), \code{null_effect}, \code{ci_level},
+#'         \code{n_pre}, \code{n_post}, \code{n_perm}, \code{permutation},
+#'         \code{refit = TRUE}, \code{grid} (data.frame of \code{tau} and
+#'         \code{p_value}), and \code{pointwise} (a post-period data.frame
+#'         with \code{date}, \code{effect}, \code{lower}, \code{upper}, or
+#'         NULL).
+#' @references Chernozhukov, V., Wuthrich, K. and Zhu, Y. (2021).
+#'   An exact and robust conformal inference method for counterfactual and
+#'   synthetic controls. \emph{Journal of the American Statistical
+#'   Association}, 116(536), 1847-1862.
+#' @seealso \code{\link{nm_conformal_effect_interval}}.
+#' @examples
+#' \dontrun{
+#' set.seed(1)
+#' dates <- seq(as.Date("2023-01-01"), by = "day", length.out = 80)
+#' df <- expand.grid(date = dates, unit = c("T", paste0("D", 1:5)))
+#' df$value <- rnorm(nrow(df)) + as.numeric(df$unit == "T") *
+#'   (df$date >= as.Date("2023-02-20")) * 3
+#' nm_conformal_inference(df, "date", "unit", "value", "T", "2023-02-20")
+#' }
+#' @export
+nm_conformal_inference <- function(df, date_col, unit_col, outcome_col,
+                                   treated_unit, cutoff_date, donors = NULL,
+                                   scm_backend = "ascm", null_effect = 0.0,
+                                   ci_level = 0.95, statistic = "mean",
+                                   q_norm = 1.0, permutation = "circular",
+                                   n_perm = NULL, grid_points = 31L,
+                                   pointwise = TRUE, random_state = 7654321,
+                                   ...) {
+  stat_mode <- tolower(if (is.null(statistic)) "mean" else as.character(statistic)[1])
+  if (!stat_mode %in% c("mean", "lp")) {
+    stop(sprintf("statistic must be 'mean' or 'lp', got '%s'", statistic), call. = FALSE)
+  }
+  q_norm <- as.numeric(q_norm)
+  if (is.na(q_norm) || q_norm <= 0) {
+    stop(sprintf("q_norm must be positive, got %s", format(q_norm)), call. = FALSE)
+  }
+  perm_mode <- tolower(if (is.null(permutation)) "circular" else as.character(permutation)[1])
+  if (!perm_mode %in% c("circular", "iid")) {
+    stop(sprintf("permutation must be 'circular' or 'iid', got '%s'", permutation), call. = FALSE)
+  }
+  ci_level <- as.numeric(ci_level)
+  if (!(ci_level > 0 && ci_level < 1)) {
+    stop(sprintf("ci_level must be in (0, 1), got %s", format(ci_level)), call. = FALSE)
+  }
+  backend_eff <- tolower(if (is.null(scm_backend)) "ascm" else as.character(scm_backend)[1])
+
+  d <- df
+  dates_df <- as.Date(d[[date_col]])
+  if (any(is.na(dates_df))) {
+    stop(sprintf("Invalid timestamps in `%s`.", date_col), call. = FALSE)
+  }
+  d[[date_col]] <- dates_df
+  cutoff_ts <- as.Date(cutoff_date)
+
+  dots <- list(...)
+  scm_args <- function(data, cut) {
+    args <- c(list(
+      df = data, date_col = date_col, unit_col = unit_col,
+      outcome_col = outcome_col, treated_unit = treated_unit,
+      cutoff_date = format(cut, "%Y-%m-%d"), donors = donors,
+      scm_backend = backend_eff
+    ), dots)
+    if (is.null(args$verbose)) args$verbose <- FALSE
+    do.call(nm_run_scm, args)
+  }
+
+  # 1. Unrestricted point fit to obtain the ATT and scale.
+  unrest <- scm_args(d, cutoff_ts)
+  if (!is.data.frame(unrest) || !"effect" %in% colnames(unrest)) {
+    stop("The synthetic-control fit did not return an 'effect' column.", call. = FALSE)
+  }
+  eff_dates <- as.Date(unrest$date)
+  ord <- order(eff_dates)
+  dates_all <- eff_dates[ord]
+  eff_all <- as.numeric(unrest$effect[ord])
+  pre_mask <- dates_all < cutoff_ts
+  post_mask <- !pre_mask
+  n_pre <- sum(pre_mask)
+  n_post <- sum(post_mask)
+  if (n_pre < 3L || n_post < 1L) {
+    stop(sprintf(
+      "conformal_inference requires >=3 pre and >=1 post rows, got (%d, %d).",
+      n_pre, n_post
+    ), call. = FALSE)
+  }
+  eff_pre <- eff_all[pre_mask]
+  eff_post <- eff_all[post_mask]
+  att <- mean(eff_post, na.rm = TRUE)
+  pre_rmse <- sqrt(mean(eff_pre^2, na.rm = TRUE))
+  se_init <- .nm_newey_west_se_mean(eff_post)$se
+  if (!is.finite(se_init) || se_init <= 0) {
+    se_init <- stats::sd(eff_pre, na.rm = TRUE) / sqrt(max(n_post, 1L))
+  }
+
+  # The symmetric cutoff past the final timestamp: every backend estimates
+  # on the whole horizon, so the null shift is not confounded with the
+  # treatment boundary.
+  max_dt <- max(dates_df)
+  sym_cutoff <- max_dt + 2
+
+  treated_idx <- which(as.character(d[[unit_col]]) == as.character(treated_unit) &
+    dates_df >= cutoff_ts)
+  y_treated_post <- as.numeric(d[[outcome_col]][treated_idx])
+
+  refit_effect <- function(tau_0) {
+    d_null <- d
+    d_null[[outcome_col]][treated_idx] <- y_treated_post - as.numeric(tau_0)
+    fit <- scm_args(d_null, sym_cutoff)
+    if (!is.data.frame(fit) || !"effect" %in% colnames(fit)) {
+      stop("The synthetic-control refit did not return an 'effect' column.", call. = FALSE)
+    }
+    as.numeric(fit$effect)[match(dates_all, as.Date(fit$date))]
+  }
+
+  Tt <- length(dates_all)
+  post_pos <- which(post_mask)
+  set.seed(as.integer(random_state))
+  if (perm_mode == "circular") {
+    if (is.null(n_perm) || as.integer(n_perm) >= Tt) {
+      shifts <- seq_len(Tt) - 1L
+    } else if (as.integer(n_perm) <= 1L) {
+      shifts <- 0L
+    } else {
+      shifts <- c(0L, sample.int(Tt - 1L, as.integer(n_perm) - 1L, replace = FALSE))
+    }
+    n_perm_eff <- length(shifts)
+    iid_perms <- NULL
+  } else {
+    n_perm_eff <- max(2L, if (is.null(n_perm)) 500L else as.integer(n_perm))
+    iid_perms <- c(list(seq_len(Tt)), lapply(seq_len(n_perm_eff - 1L), function(i) {
+      sample.int(Tt, Tt, replace = FALSE)
+    }))
+    shifts <- integer(0)
+  }
+
+  eval_null <- function(tau_0) {
+    u <- refit_effect(tau_0)
+    s_obs <- .nm_ci_stat_value(u[post_pos], stat_mode, q_norm)
+    if (!is.finite(s_obs)) return(list(p = NA_real_, u = u))
+    if (perm_mode == "circular") {
+      u2 <- c(u, u)
+      stats_arr <- vapply(shifts, function(sh) {
+        .nm_ci_stat_value(u2[post_pos + sh], stat_mode, q_norm)
+      }, numeric(1))
+    } else {
+      stats_arr <- vapply(iid_perms, function(p_idx) {
+        .nm_ci_stat_value(u[p_idx][post_pos], stat_mode, q_norm)
+      }, numeric(1))
+    }
+    fin <- stats_arr[is.finite(stats_arr)]
+    if (length(fin) == 0L) return(list(p = NA_real_, u = u))
+    list(p = mean(fin >= (s_obs - 1e-12)), u = u)
+  }
+
+  p_null <- eval_null(as.numeric(null_effect))$p
+
+  # Invert the conformal p-value function to obtain [low, high].
+  alpha <- 1 - ci_level
+  scale <- max(se_init, pre_rmse / sqrt(max(n_post, 1L)),
+    0.1 * max(abs(att), 1), 1e-2)
+  half_span <- 4 * scale
+  n_pts <- max(9L, as.integer(grid_points))
+  cache <- new.env(hash = TRUE, parent = emptyenv())
+  p_cached <- function(tau_val) {
+    key <- sprintf("%.12f", as.numeric(tau_val))
+    if (!exists(key, cache, inherits = FALSE)) {
+      assign(key, eval_null(as.numeric(tau_val))$p, envir = cache)
+    }
+    get(key, envir = cache, inherits = FALSE)
+  }
+
+  taus <- seq(att - half_span, att + half_span, length.out = n_pts)
+  pvals <- vapply(taus, p_cached, numeric(1))
+
+  # Expand outward while an endpoint is still accepted and rejection is
+  # possible at this permutation resolution.
+  if (n_perm_eff > ceiling(1 / max(alpha, 1e-12))) {
+    for (expand in 1:4) {
+      expand_left <- is.finite(pvals[1]) && pvals[1] > alpha
+      expand_right <- is.finite(pvals[n_pts]) && pvals[n_pts] > alpha
+      if (!(expand_left || expand_right)) break
+      half_span <- half_span * 2
+      taus <- seq(att - half_span, att + half_span, length.out = n_pts)
+      pvals <- vapply(taus, p_cached, numeric(1))
+    }
+  }
+
+  accepted <- which(is.finite(pvals) & pvals > alpha)
+  if (length(accepted) == 0L) {
+    idx_max <- if (any(is.finite(pvals))) {
+      which.max(ifelse(is.finite(pvals), pvals, -Inf))
+    } else {
+      n_pts %/% 2 + 1L
+    }
+    ci_low <- as.numeric(taus[idx_max])
+    ci_high <- as.numeric(taus[idx_max])
+  } else {
+    lo_i <- accepted[1]
+    hi_i <- accepted[length(accepted)]
+    ci_low <- as.numeric(taus[lo_i])
+    ci_high <- as.numeric(taus[hi_i])
+
+    if (lo_i > 1L) {
+      a <- as.numeric(taus[lo_i - 1L])
+      b <- as.numeric(taus[lo_i])
+      for (it in 1:8) {
+        mid <- 0.5 * (a + b)
+        if (isTRUE(p_cached(mid) > alpha)) b <- mid else a <- mid
+      }
+      ci_low <- b
+    }
+    if (hi_i < n_pts) {
+      a <- as.numeric(taus[hi_i])
+      b <- as.numeric(taus[hi_i + 1L])
+      for (it in 1:8) {
+        mid <- 0.5 * (a + b)
+        if (isTRUE(p_cached(mid) > alpha)) a <- mid else b <- mid
+      }
+      ci_high <- a
+    }
+  }
+
+  grid_df <- data.frame(tau = as.numeric(taus), p_value = as.numeric(pvals))
+
+  pointwise_df <- NULL
+  if (isTRUE(pointwise)) {
+    u_att <- eval_null(att)$u
+    fin_u <- abs(u_att[is.finite(u_att)])
+    post_index <- dates_all[post_mask]
+    if (length(fin_u) > 0L) {
+      q_level <- min(1, ceiling((1 - alpha) * (length(fin_u) + 1)) / length(fin_u))
+      q_pt <- as.numeric(stats::quantile(fin_u, q_level, names = FALSE, type = 7))
+      lower <- eff_post - q_pt
+      upper <- eff_post + q_pt
+    } else {
+      lower <- rep(NA_real_, length(eff_post))
+      upper <- rep(NA_real_, length(eff_post))
+    }
+    pointwise_df <- data.frame(
+      date = post_index, effect = eff_post,
+      lower = as.numeric(lower), upper = as.numeric(upper)
+    )
+  }
+
+  list(
+    att = as.numeric(att),
+    low = as.numeric(min(ci_low, ci_high)),
+    high = as.numeric(max(ci_low, ci_high)),
+    p_value = as.numeric(p_null),
+    null_effect = as.numeric(null_effect),
+    ci_level = ci_level,
+    n_pre = as.integer(n_pre),
+    n_post = as.integer(n_post),
+    n_perm = as.integer(n_perm_eff),
+    permutation = perm_mode,
+    refit = TRUE,
+    grid = grid_df,
+    pointwise = pointwise_df
+  )
+}

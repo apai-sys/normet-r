@@ -1209,12 +1209,14 @@ def build_trajectory_features(
     decay_hours: float | None = None,
     scavenging_coeff: float | None = None,
     horizons_h: Iterable[Iterable[float]] | None = None,
+    physics: bool | None = None,
 ) -> pd.DataFrame:
     """``nm_build_trajectory_features``: indexed by receptor time.
 
     *blh_coupled*, *blh_factor*, *min_blh_m*, *fallback_height_m*, *decay_hours*,
     *scavenging_coeff* and *horizons_h* are the physical weighting and horizon
-    options; left ``None``, R's defaults apply.
+    options; *physics* emits the Layer-1 physical descriptors. Left ``None``,
+    R's defaults apply.
     """
     paths = [tdumps] if isinstance(tdumps, str) else [str(p) for p in tdumps]
     out = _rpc.call(
@@ -1233,9 +1235,11 @@ def build_trajectory_features(
                 "decay_hours": decay_hours,
                 "scavenging_coeff": scavenging_coeff,
                 "horizons_h": [list(h) for h in horizons_h] if horizons_h is not None else None,
+                "physics": physics,
             },
             *_PHYSICS,
             "horizons_h",
+            "physics",
         ),
     )
     return _dated(out) if isinstance(out, pd.DataFrame) and len(out) else pd.DataFrame()
@@ -1265,13 +1269,15 @@ def run_back_trajectories(
     decay_hours: float | None = None,
     scavenging_coeff: float | None = None,
     horizons_h: Iterable[Iterable[float]] | None = None,
+    physics: bool | None = None,
     **_: Any,
 ) -> pd.DataFrame:
     """``nm_run_back_trajectories``; setting *stop* stops the R run in progress.
 
     *heights_m* runs several start heights in one CONTROL pass, *n_workers* runs
-    across timestamps in parallel, and the physical options are the ones
-    ``nm_build_trajectory_features`` takes; left ``None``, R's defaults apply.
+    across timestamps in parallel, and the physical options and *physics* are the
+    ones ``nm_build_trajectory_features`` takes; left ``None``, R's defaults
+    apply.
     """
     watcher = None
     if stop is not None:
@@ -1314,9 +1320,11 @@ def run_back_trajectories(
                     "decay_hours": decay_hours,
                     "scavenging_coeff": scavenging_coeff,
                     "horizons_h": [list(h) for h in horizons_h] if horizons_h is not None else None,
+                    "physics": physics,
                 },
                 *_PHYSICS,
                 "horizons_h",
+                "physics",
             ),
         )
     except _rpc.RError:

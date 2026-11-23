@@ -61,40 +61,8 @@ nm_normalise_ext <- function(df, model, verbose = TRUE,
                              return_quantiles = NULL,
                              ...) {
   dots <- list(...)
-
-  if (!is.null(conditional_on) || !is.null(return_quantiles)) {
-    # Handle conditional_on by filtering resample_df pre-emptively
-    if (!is.null(conditional_on)) {
-      resample_df <- dots[["resample_df"]] %||% df
-      resample_df <- nm_apply_conditional_filter(resample_df, conditional_on)
-      dots[["resample_df"]] <- resample_df
-    }
-
-    # Handle return_quantiles in aggregate mode
-    if (!is.null(return_quantiles)) {
-      aggregate <- dots[["aggregate"]] %||% TRUE
-      if (!aggregate) {
-        if (verbose) {
-          nm_get_logger("analysis.normalise")$debug(
-            "return_quantiles ignored when aggregate=FALSE."
-          )
-        }
-      } else {
-        # Ensure aggregate mode but also return full seed data for quantile calc
-        dots[["aggregate"]] <- TRUE
-      }
-    }
-
-    result <- do.call(nm_normalise, c(list(df = df, model = model, verbose = verbose), dots))
-
-    # Post-process quantiles from the underlying raw data
-    if (!is.null(return_quantiles) && (dots[["aggregate"]] %||% TRUE)) {
-      result <- .add_quantile_columns(df, model, result, return_quantiles, dots, verbose)
-    }
-
-    return(result)
-  }
-
+  if (!is.null(conditional_on)) dots[["conditional_on"]] <- conditional_on
+  if (!is.null(return_quantiles)) dots[["return_quantiles"]] <- return_quantiles
   do.call(nm_normalise, c(list(df = df, model = model, verbose = verbose), dots))
 }
 

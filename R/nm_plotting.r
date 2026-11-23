@@ -813,3 +813,452 @@ nm_cycle_profiles <- function(df, columns, labels = NULL, colors = NULL, cycles 
                    legend.position = if (length(columns) > 1) "top" else "none",
                    legend.justification = "left")
 }
+
+#' Receptor-Grid Map
+#'
+#' Draws a gridded trajectory receptor model (\code{\link{nm_wpscf}},
+#' \code{\link{nm_wcwt}} or \code{\link{nm_gridded_receptor_model}}) as a
+#' heat map of its field, with the receptor marked. Optionally outlines
+#' source regions given as named bounding boxes \code{c(x0, y0, x1, y1)}.
+#'
+#' @param grid The receptor-grid list.
+#' @param weighted Show the Polissar-weighted field (default) or the raw one.
+#' @param regions Optional named list of bounding boxes to outline.
+#' @param title Optional title.
+#'
+#' @return A ggplot2 object.
+#' @export
+nm_plot_receptor_grid <- function(grid, weighted = TRUE, regions = NULL, title = NULL) {
+  nm_require("ggplot2")
+  for (col in c("lon_centers", "lat_centers", "field", "weighted", "method")) {
+    if (is.null(grid[[col]])) stop("`grid` is missing '", col, "'.")
+  }
+  Z <- if (isTRUE(weighted)) grid$weighted else grid$field
+  Z <- as.matrix(Z)
+  lon <- as.numeric(grid$lon_centers)
+  lat <- as.numeric(grid$lat_centers)
+  df <- data.frame(
+    lon = rep(lon, times = length(lat)),
+    lat = rep(lat, each = length(lon)),
+    value = as.vector(t(Z))
+  )
+  mean_lat <- if (length(lat)) mean(lat, na.rm = TRUE) else 0
+  lab <- if (identical(tolower(grid$method), "wpscf")) {
+    "Weighted probability"
+  } else {
+    "Weighted concentration"
+  }
+  p <- ggplot2::ggplot(df, ggplot2::aes(x = .data$lon, y = .data$lat, fill = .data$value)) +
+    ggplot2::geom_tile() +
+    ggplot2::scale_fill_viridis_c(option = "A", direction = -1, na.value = "grey90",
+                                   name = lab)
+  if (!is.null(grid$receptor_lon) && length(grid$receptor_lon)) {
+    p <- p + ggplot2::geom_point(
+      data = data.frame(lon = grid$receptor_lon, lat = grid$receptor_lat),
+      ggplot2::aes(x = .data$lon, y = .data$lat),
+      inherit.aes = FALSE, shape = 8, size = 3.2, stroke = 0.9,
+      colour = nm_colours[["ink"]]
+    )
+  }
+  if (!is.null(regions) && length(regions) > 0L) {
+    for (name in names(regions)) {
+      reg <- regions[[name]]
+      if (length(reg) != 4L) next
+      x0 <- min(reg[1], reg[3])
+      x1 <- max(reg[1], reg[3])
+      y0 <- min(reg[2], reg[4])
+      y1 <- max(reg[2], reg[4])
+      p <- p +
+        ggplot2::geom_rect(
+          data = data.frame(x0 = x0, x1 = x1, y0 = y0, y1 = y1),
+          ggplot2::aes(xmin = .data$x0, xmax = .data$x1,
+                       ymin = .data$y0, ymax = .data$y1),
+          inherit.aes = FALSE, fill = NA, colour = nm_colours[["ink"]],
+          linetype = "dashed", linewidth = .pt_lw(0.8)
+        ) +
+        ggplot2::annotate("text", x = 0.5 * (x0 + x1), y = 0.5 * (y0 + y1),
+                          label = name, colour = nm_colours[["ink"]], size = 8 / ggplot2::.pt)
+    }
+  }
+  if (is.null(title)) {
+    title <- sprintf("%s transport source map (%d trajectories)",
+                     toupper(as.character(grid$method)[1]),
+                     as.integer(grid$n_matched_trajectories %||% NA_integer_))
+  }
+  p +
+    ggplot2::coord_fixed(ratio = max(cos(mean_lat * pi / 180), 0.15)) +
+    ggplot2::labs(title = title, x = "Longitude (\u00b0)", y = "Latitude (\u00b0)") +
+    nm_theme_normet()
+}
+
+#' Trajectory-Cluster Plot
+#'
+#' Two panels: clustered back-trajectory centroids on a map, and either the
+#' mean vertical transport profile by cluster or the total-spatial-variance
+#' elbow used to choose the cluster count.
+#'
+#' @param clusters The result of \code{\link{nm_cluster_trajectories}}.
+#' @param show_tsv Show the TSV elbow on the right panel instead of the
+#'        vertical profile.
+#' @param title Optional figure title.
+#'
+#' @return A ggplot2 object arranged with patchwork.
+#' @export
+nm_plot_trajectory_clusters <- function(clusters, show_tsv = FALSE, title = NULL) {
+  nm_require("ggplot2")
+  nm_require("patchwork", hint = "install.packages('patchwork')")
+  cents <- clusters$centroids
+  summ <- clusters$summary
+  if (is.null(cents) || !nrow(cents)) stop("`clusters$centroids` is empty.")
+  ids <- sort(unique(cents$cluster))
+  if ("n_trajectories" %in% colnames(summ)) {
+    ids <- ids[summ$n_trajectories[match(ids, summ$cluster)] > 0]
+  }
+  if (length(ids) == 0L) stop("`clusters` has no non-empty clusters.")
+  has_target <- "target_mean" %in% colnames(summ)
+  lbls <- vapply(ids, function(cid) {
+    sub <- cents[cents$cluster == cid, , drop = FALSE]
+    lbl <- sprintf("C%d (%.1f%%)", as.integer(cid), 100 * sub$freq[1])
+    if (has_target) {
+      tm <- summ$target_mean[match(cid, summ$cluster)]
+      if (is.finite(tm)) lbl <- sprintf("%s [%.1f]", lbl, tm)
+    }
+    lbl
+  }, character(1))
+  cols <- stats::setNames(rep_len(nm_palette, length(ids)), lbls)
+
+  p_map <- ggplot2::ggplot()
+  p_r <- ggplot2::ggplot()
+  for (i in seq_along(ids)) {
+    cid <- ids[i]
+    sub <- cents[cents$cluster == cid, , drop = FALSE]
+    if (!nrow(sub)) next
+    sub <- sub[order(-sub$age_h), , drop = FALSE]
+    freq <- sub$freq[1]
+    lbl <- lbls[i]
+    p_map <- p_map +
+      ggplot2::geom_path(data = sub,
+        ggplot2::aes(x = .data$lon, y = .data$lat, colour = lbl),
+        linewidth = .pt_lw(1.2 + 2 * freq)) +
+      ggplot2::geom_point(
+        data = sub[nrow(sub), , drop = FALSE],
+        ggplot2::aes(x = .data$lon, y = .data$lat, colour = lbl),
+        size = 1.6, show.legend = FALSE
+      )
+    if (!isTRUE(show_tsv)) {
+      p_r <- p_r + ggplot2::geom_line(data = sub,
+        ggplot2::aes(x = .data$age_h, y = .data$height, colour = lbl),
+        linewidth = .pt_lw(1.2))
+    }
+  }
+  p_map <- p_map + ggplot2::scale_colour_manual(values = cols, name = NULL, drop = TRUE)
+  if (isTRUE(show_tsv)) {
+    p_r <- ggplot2::ggplot(clusters$tsv, ggplot2::aes(x = .data$k, y = .data$tsv)) +
+      ggplot2::geom_line(colour = nm_colours[["component"]], linewidth = .pt_lw(1.4)) +
+      ggplot2::geom_point(colour = nm_colours[["component"]], size = 1.6) +
+      ggplot2::geom_vline(xintercept = clusters$n_clusters, colour = nm_colours[["ink"]],
+                           linetype = "dashed", linewidth = .pt_lw(0.8)) +
+      ggplot2::labs(x = "Number of clusters (k)", y = "Total spatial variance",
+                     title = "TSV elbow diagnostic")
+  } else {
+    p_r <- p_r + ggplot2::scale_colour_manual(values = cols, name = NULL, drop = TRUE) +
+      ggplot2::labs(x = "Trajectory age (h)", y = "Altitude (m AGL)",
+                    title = "Vertical transport profile")
+  }
+  lat0 <- if (any(cents$age_h == 0)) {
+    stats::median(cents$lat[cents$age_h == 0], na.rm = TRUE)
+  } else {
+    cents$lat[1]
+  }
+  lon0 <- if (any(cents$age_h == 0)) {
+    stats::median(cents$lon[cents$age_h == 0], na.rm = TRUE)
+  } else {
+    cents$lon[1]
+  }
+  if (!is.finite(lat0)) lat0 <- stats::median(cents$lat, na.rm = TRUE)
+  if (!is.finite(lon0)) lon0 <- stats::median(cents$lon, na.rm = TRUE)
+  p_map <- p_map +
+    ggplot2::geom_point(data = data.frame(lon = lon0, lat = lat0),
+      ggplot2::aes(x = .data$lon, y = .data$lat),
+      inherit.aes = FALSE, shape = 8, size = 3.2, stroke = 0.9,
+      colour = nm_colours[["ink"]]) +
+    ggplot2::coord_fixed(ratio = max(cos(lat0 * pi / 180), 0.15)) +
+    ggplot2::labs(title = sprintf("Cluster centroids (k=%d)", clusters$n_clusters),
+                   x = "Longitude (\u00b0)", y = "Latitude (\u00b0)") +
+    nm_theme_normet()
+  p_r <- p_r + nm_theme_normet()
+  fig <- p_map + p_r + patchwork::plot_layout(widths = c(1.15, 1))
+  if (!is.null(title)) fig <- fig + patchwork::plot_annotation(title = title)
+  fig
+}
+
+#' Footprint-Inversion Plot
+#'
+#' Left panel ranks region source footprints by mean concentration
+#' contribution, with block-bootstrap intervals when available; right panel
+#' shows rolling source intensities, or observed, predicted and background
+#' series when no rolling window was requested.
+#'
+#' @param inv The result of \code{\link{nm_invert_source_footprints}}.
+#' @param title Optional figure title.
+#'
+#' @return A ggplot2 object arranged with patchwork.
+#' @export
+nm_plot_footprint_inversion <- function(inv, title = NULL) {
+  nm_require("ggplot2")
+  nm_require("patchwork", hint = "install.packages('patchwork')")
+  reg <- inv$regions
+  if (is.null(reg) || !nrow(reg)) stop("`inv$regions` is empty.")
+  reg <- reg[order(reg$mean_contribution), , drop = FALSE]
+  reg$region_lab <- factor(as.character(reg$region), levels = as.character(reg$region))
+
+  p_l <- ggplot2::ggplot(reg, ggplot2::aes(y = .data$region_lab,
+                                            x = .data$mean_contribution)) +
+    ggplot2::geom_col(fill = nm_colours[["component"]], width = 0.62)
+  has_ci <- all(c("beta_ci_low", "beta_ci_high", "mean_footprint") %in% colnames(reg)) &&
+    any(is.finite(reg$beta_ci_low))
+  if (has_ci) {
+    reg$contrib <- reg$mean_contribution
+    reg$c_lo <- pmax(0, reg$contrib - reg$beta_ci_low * reg$mean_footprint)
+    reg$c_hi <- pmax(0, reg$beta_ci_high * reg$mean_footprint - reg$contrib)
+    p_l <- p_l + ggplot2::geom_errorbar(
+      ggplot2::aes(xmin = .data$contrib - .data$c_lo,
+                   xmax = .data$contrib + .data$c_hi),
+      orientation = "y", width = 0, colour = nm_colours[["ink"]],
+      linewidth = .pt_lw(0.8)
+    )
+  }
+  if ("share_of_transport" %in% colnames(reg)) {
+    dd <- reg[is.finite(reg$share_of_transport), , drop = FALSE]
+    if (nrow(dd)) {
+      p_l <- p_l + ggplot2::geom_text(
+        data = dd,
+        ggplot2::aes(label = sprintf(" %.1f%%", 100 * .data$share_of_transport),
+                     y = .data$region_lab, x = .data$mean_contribution),
+        hjust = 0, vjust = 0.5, size = 8 / ggplot2::.pt,
+        colour = nm_colours[["ink"]]
+      )
+    }
+  }
+  p_l <- p_l +
+    ggplot2::labs(
+      x = "Mean contribution",
+      y = NULL,
+      title = sprintf("Region contributions (R\u00b2=%.2f, RMSE=%.2f)", inv$r2, inv$rmse)
+    ) +
+    nm_theme_normet()
+
+  rb <- inv$rolling_beta
+  if (!is.null(rb) && nrow(rb) > 0L) {
+    rcols <- setdiff(colnames(rb), c("date", "n_obs", "intercept", "r2"))
+    long <- do.call(rbind, lapply(rcols, function(cl) {
+      data.frame(date = .as_time(rb$date), series = cl, value = as.numeric(rb[[cl]]),
+                 stringsAsFactors = FALSE)
+    }))
+    p_r <- ggplot2::ggplot(long, ggplot2::aes(x = .data$date, y = .data$value,
+                                              colour = .data$series)) +
+      ggplot2::geom_line(linewidth = .pt_lw(1.2)) +
+      ggplot2::scale_colour_manual(values = stats::setNames(
+        rep_len(nm_palette, length(rcols)), rcols), name = NULL) +
+      ggplot2::labs(x = NULL, y = "Unit footprint intensity (beta)",
+                     title = "Rolling upwind source intensity")
+  } else {
+    cdf <- inv$contributions
+    if (is.null(cdf) || !nrow(cdf)) {
+      cdf <- data.frame(date = as.POSIXct(character(0)), observed = numeric(0),
+                         predicted = numeric(0), background = numeric(0))
+    }
+    long <- data.frame(
+      date = rep(.as_time(cdf$date), 3),
+      series = rep(c("observed", "predicted", "background"), each = nrow(cdf)),
+      value = c(as.numeric(cdf$observed), as.numeric(cdf$predicted),
+                as.numeric(cdf$background)),
+      stringsAsFactors = FALSE
+    )
+    cols <- c(observed = nm_colours[["observed"]], predicted = nm_colours[["modelled"]],
+              background = nm_colours[["neutral"]])
+    p_r <- ggplot2::ggplot(long, ggplot2::aes(x = .data$date, y = .data$value,
+                                              colour = .data$series)) +
+      ggplot2::geom_line(linewidth = .pt_lw(1.0)) +
+      ggplot2::scale_colour_manual(values = cols, name = NULL) +
+      ggplot2::labs(x = NULL, y = "Concentration", title = "Footprint fit & background")
+  }
+  p_r <- p_r + nm_theme_normet()
+  fig <- p_l + p_r + patchwork::plot_layout(widths = c(1, 1.25))
+  if (!is.null(title)) fig <- fig + patchwork::plot_annotation(title = title)
+  fig
+}
+
+#' Shapley Interaction Heat Map
+#'
+#' The diagonal holds each player's main effect and the off-diagonal cells
+#' the pairwise interaction, shown either as temporal standard deviations
+#' (default) or signed means.
+#'
+#' @param result The result of \code{\link{nm_shapley_interactions}}.
+#' @param stat \code{"std"} (default) or \code{"mean"}.
+#' @param title Optional title.
+#' @param cmap Optional colormap name, accepted for parity with the Python
+#'        signature; a name containing \code{"RdBu"} selects the diverging
+#'        scale and any other value the standard deviation scale.
+#'
+#' @return A ggplot2 object.
+#' @export
+nm_plot_shapley_interactions <- function(result, stat = "std", title = NULL,
+                                         cmap = NULL) {
+  nm_require("ggplot2")
+  stat <- as.character(stat)[1]
+  if (!stat %in% c("std", "mean")) {
+    stop(sprintf("`stat` must be 'std' or 'mean', got '%s'.", stat), call. = FALSE)
+  }
+  mat <- if (stat == "std") result$std_matrix else result$mean_matrix
+  mat <- as.matrix(mat)
+  if (!is.numeric(mat)) storage.mode(mat) <- "double"
+  labels <- colnames(mat)
+  if (is.null(labels)) labels <- rownames(mat)
+  n <- length(labels)
+  df <- data.frame(
+    row = factor(rep(labels, times = n), levels = rev(labels)),
+    col = factor(rep(labels, each = n), levels = labels),
+    value = as.vector(t(mat)),
+    stringsAsFactors = FALSE
+  )
+  vmax <- if (length(df$value) && any(is.finite(df$value))) {
+    max(abs(df$value[is.finite(df$value)]))
+  } else {
+    1
+  }
+  vmax <- max(vmax, 1e-12)
+
+  p <- ggplot2::ggplot(df, ggplot2::aes(x = .data$col, y = .data$row, fill = .data$value)) +
+    ggplot2::geom_tile(colour = "white", linewidth = .pt_lw(0.3))
+  if (stat == "mean") {
+    p <- p + ggplot2::scale_fill_gradient2(
+      low = "#2166ac", mid = "white", high = "#b2182b", midpoint = 0,
+      limits = c(-vmax, vmax), name = "Mean effect / interaction"
+    )
+  } else {
+    p <- p + ggplot2::scale_fill_viridis_c(
+      option = "D", limits = c(0, vmax), name = "Temporal \u03c3"
+    )
+  }
+  norm_v <- if (stat == "mean") abs(df$value) / vmax else df$value / vmax
+  df$txt_colour <- ifelse(norm_v > 0.6, "white", nm_colours[["ink"]])
+  p <- p +
+    ggplot2::geom_text(
+      data = df,
+      ggplot2::aes(label = sprintf("%.2f", .data$value), colour = .data$txt_colour),
+      size = 8 / ggplot2::.pt, show.legend = FALSE
+    ) +
+    ggplot2::scale_colour_identity() +
+    ggplot2::labs(
+      x = NULL, y = NULL,
+      title = title %||% sprintf("Shapley interactions (%s; diag = main effect)", stat)
+    ) +
+    ggplot2::coord_fixed() +
+    nm_theme_normet() +
+    ggplot2::theme(
+      axis.text.x = ggplot2::element_text(angle = 30, hjust = 1),
+      panel.grid = ggplot2::element_blank()
+    )
+  p
+}
+
+#' Honest-DiD Sensitivity Bounds Plot
+#'
+#' Draws the identified set and the Imbens-Manski robust confidence interval
+#' for every sensitivity value \code{M}, marks the breakdown where zero
+#' enters the interval, and puts the zero line in for reference.
+#'
+#' @param res The result of \code{\link{nm_honest_did_bounds}}, or its
+#'        \code{table}.
+#' @param title Optional title.
+#'
+#' @return A ggplot2 object.
+#' @export
+nm_plot_honest_did <- function(res, title = NULL) {
+  nm_require("ggplot2")
+  if (is.list(res) && !is.data.frame(res) && is.data.frame(res$table)) {
+    df <- res$table
+    method <- as.character(res$method %||% "relative_magnitude")
+    ci_level <- as.numeric(res$ci_level %||% 0.95)
+    breakdown_m <- as.numeric(res$breakdown_m %||% NA_real_)
+  } else if (is.data.frame(res)) {
+    df <- res
+    method <- "relative_magnitude"
+    ci_level <- 0.95
+    breakdown_m <- NA_real_
+  } else {
+    stop("Expected an nm_honest_did_result or a data.frame with M/id/ci columns.",
+         call. = FALSE)
+  }
+  required <- c("M", "id_low", "id_high", "ci_low", "ci_high")
+  missing <- setdiff(required, colnames(df))
+  if (length(missing) > 0L) {
+    stop(sprintf("Missing required HonestDiD columns: %s",
+                 paste(missing, collapse = ", ")), call. = FALSE)
+  }
+  df <- df[order(df$M), , drop = FALSE]
+  ms <- as.numeric(df$M)
+  span <- if (length(ms) > 1L) diff(range(ms)) else 1
+  cap <- 0.018 * max(span, 1e-6)
+  mid <- 0.5 * (df$id_low + df$id_high)
+
+  p <- ggplot2::ggplot(df) +
+    ggplot2::geom_segment(
+      ggplot2::aes(x = .data$M, xend = .data$M, y = .data$ci_low, yend = .data$ci_high,
+                   colour = "robust CI"),
+      linewidth = .pt_lw(1.2)
+    ) +
+    ggplot2::geom_segment(
+      ggplot2::aes(x = .data$M - cap, xend = .data$M + cap, y = .data$ci_low,
+                   yend = .data$ci_low, colour = "robust CI"),
+      linewidth = .pt_lw(1.0)
+    ) +
+    ggplot2::geom_segment(
+      ggplot2::aes(x = .data$M - cap, xend = .data$M + cap, y = .data$ci_high,
+                   yend = .data$ci_high, colour = "robust CI"),
+      linewidth = .pt_lw(1.0)
+    ) +
+    ggplot2::geom_segment(
+      ggplot2::aes(x = .data$M, xend = .data$M, y = .data$id_low, yend = .data$id_high,
+                   colour = "identified set"),
+      linewidth = 2.2, alpha = 0.85
+    ) +
+    ggplot2::geom_point(
+      data = data.frame(M = ms, mid = mid),
+      ggplot2::aes(x = .data$M, y = .data$mid), inherit.aes = FALSE,
+      shape = 21, size = 1.5, fill = "white", colour = nm_colours[["ink"]]
+    ) +
+    ggplot2::geom_hline(yintercept = 0, colour = nm_colours[["neutral"]],
+                         linewidth = .pt_lw(0.7), linetype = "dotted") +
+    ggplot2::scale_colour_manual(
+      values = c("robust CI" = nm_colours[["modelled"]],
+                 "identified set" = nm_colours[["ink"]]),
+      name = NULL,
+      labels = c("robust CI" = sprintf("%d%% robust CI", as.integer(round(100 * ci_level))),
+                 "identified set" = "Identified set")
+    )
+  if (is.finite(breakdown_m) && breakdown_m > 0 &&
+    length(ms) > 0L && breakdown_m >= min(ms) && breakdown_m <= max(ms)) {
+    p <- p + ggplot2::geom_vline(
+      xintercept = breakdown_m, colour = nm_colours[["neutral"]],
+      linetype = "dotted", linewidth = .pt_lw(0.9)
+    )
+  }
+  xlabel <- switch(method,
+    relative_magnitude = "M (relative magnitude)",
+    level_magnitude = "M (level magnitude)",
+    smoothness = "M (smoothness bound)",
+    "M"
+  )
+  default_title <- sprintf("HonestDiD sensitivity (%s)",
+                           gsub("_", " ", method))
+  if (is.finite(breakdown_m)) {
+    default_title <- sprintf("%s \u2014 M* = %.2g", default_title, breakdown_m)
+  }
+  p +
+    ggplot2::labs(x = xlabel, y = "ATT bound", title = title %||% default_title) +
+    ggplot2::coord_cartesian(xlim = range(ms) + c(-0.06, 0.06) * max(span, 1e-6)) +
+    nm_theme_normet()
+}

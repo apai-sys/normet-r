@@ -20,7 +20,18 @@ nm_normalise_h2o(
   file_format = "parquet",
   n_cores = NULL,
   cl = NULL,
-  resample_pools = NULL
+  resample_pools = NULL,
+  conditional_on = NULL,
+  conditional_k = NULL,
+  stratify_by = NULL,
+  back_transform = "geometric",
+  smearing_factor = NULL,
+  return_mc_se = FALSE,
+  paired = FALSE,
+  paired_floor = 1e-06,
+  sampling = "iid",
+  block_hours = NULL,
+  log_transform = FALSE
 )
 }
 \arguments{
@@ -62,6 +73,9 @@ by the function itself is stopped and the sequential backend restored.}
 \item{resample_pools}{Named list of data frames, or NULL (default): extra
 pools some resampled variables are drawn from instead of
 \code{resample_df}; see \code{\link{nm_normalise_lgb}}.}
+
+\item{conditional_on, conditional_k, stratify_by, back_transform, smearing_factor, return_mc_se, paired, paired_floor, sampling, block_hours, log_transform}{v2 options, forwarded to the shared normalisation engine; see
+\code{\link{nm_normalise_lgb}} for their meaning.}
 }
 \value{
 A data frame (if aggregated or small raw) or file paths (if disk offloading).

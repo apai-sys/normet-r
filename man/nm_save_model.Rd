@@ -4,7 +4,13 @@
 \alias{nm_save_model}
 \title{Save a trained model}
 \usage{
-nm_save_model(model, path = "./", filename = "model", verbose = TRUE)
+nm_save_model(
+  model,
+  path = "./",
+  filename = "model",
+  verbose = TRUE,
+  metadata = NULL
+)
 }
 \arguments{
 \item{model}{The trained model object to save. It must have a "backend" attribute.}
@@ -14,6 +20,13 @@ nm_save_model(model, path = "./", filename = "model", verbose = TRUE)
 \item{filename}{A string specifying the desired filename for the saved model.}
 
 \item{verbose}{Should the function print log messages? Default is TRUE.}
+
+\item{metadata}{Named list, optional. If given, a JSON sidecar is written
+beside the saved model recording \code{normet_version},
+\code{backend}, \code{saved_at}, \code{features} and this list as
+\code{metadata} -- e.g. \code{list(log_transform = TRUE,
+       smearing_factor = 1.2)} so the preprocessing can be recovered with
+\code{\link{nm_load_model_metadata}}.}
 }
 \value{
 A string indicating the path of the saved model.
@@ -36,7 +49,9 @@ if (requireNamespace("lightgbm", quietly = TRUE)) {
     seed = 42, verbose = FALSE
   )
   tmp <- tempfile()
-  path <- nm_save_model(build$model, path = tmp, filename = "model.rds", verbose = FALSE)
+  path <- nm_save_model(build$model, path = tmp, filename = "model.rds",
+                         metadata = list(log_transform = FALSE), verbose = FALSE)
+  meta <- nm_load_model_metadata(path = tmp, filename = "model.rds")
   unlink(tmp, recursive = TRUE)
 }
 }

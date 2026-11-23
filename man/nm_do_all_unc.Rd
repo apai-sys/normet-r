@@ -24,7 +24,27 @@ nm_do_all_unc(
   max_mem_size = NULL,
   verbose = TRUE,
   cleanup_every = 5,
-  log_transform = FALSE
+  log_transform = FALSE,
+  impute = "median",
+  max_gap = 6,
+  embargo = NULL,
+  cross_fit = FALSE,
+  cv_folds = 5,
+  unc_method = "legacy",
+  ci_method = "quantile",
+  block_length = NULL,
+  back_transform = "geometric",
+  smearing_factor = NULL,
+  paired = FALSE,
+  paired_floor = 1e-06,
+  return_quantiles = NULL,
+  return_mc_se = FALSE,
+  stratify_by = NULL,
+  conditional_k = NULL,
+  conditional_on = NULL,
+  resample_pools = NULL,
+  sampling = "iid",
+  block_hours = NULL
 )
 }
 \arguments{
@@ -48,7 +68,8 @@ nm_do_all_unc(
 
 \item{confidence_level}{The confidence level for uncertainty bands (default 0.95).}
 
-\item{weighted_method}{Metric for model weighting: "r2" (default) or "rmse".}
+\item{weighted_method}{Metric for model weighting: \code{"r2"} (default),
+\code{"rmse"}, \code{"inv_mse"} or \code{"uniform"}.}
 
 \item{seed}{Base random seed for reproducibility.}
 
@@ -71,6 +92,31 @@ trains and de-weathering on \code{log1p(value)} as in \code{\link{nm_do_all}},
 and the ensemble's means and bounds are back in the original units. Each
 member's weighting statistics (the \code{mod_stats} table) are computed on
 the same log scale the member was fitted on.}
+
+\item{impute, max_gap}{Preparation controls passed to
+\code{\link{nm_prepare_data}} (see \code{\link{nm_do_all}}).}
+
+\item{embargo}{Rows purged around contiguous testing blocks; \code{NULL}
+(default) means 0 for the ordinary split and 24 for cross-fitting.}
+
+\item{cross_fit, cv_folds}{Cross-fit controls accepted for symmetry with
+\code{\link{nm_do_all}}.}
+
+\item{unc_method}{Ensemble strategy: \code{"legacy"} (default; repeat
+\code{\link{nm_do_all}} across seeds), \code{"block_bootstrap"}
+(circular moving-block bootstrap with out-of-bag metrics) or
+\code{"crossfit_ensemble"} (repeated blocked out-of-fold ensembles).}
+
+\item{ci_method}{Confidence-interval method: \code{"quantile"} (default,
+empirical order statistics) or \code{"student_t"} (small-sample
+Student-t interval around the ensemble mean).}
+
+\item{block_length}{Block length in rows for \code{unc_method =
+       "block_bootstrap"}; \code{NULL} uses
+\code{max(24, min(168, n \%/\% 10))}.}
+
+\item{back_transform, smearing_factor, paired, paired_floor, return_quantiles, return_mc_se, stratify_by, conditional_k, conditional_on, resample_pools, sampling, block_hours}{Normalisation controls forwarded to \code{\link{nm_normalise}} (see
+\code{\link{nm_do_all}}).}
 }
 \value{
 A list containing:

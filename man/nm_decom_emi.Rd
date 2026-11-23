@@ -22,7 +22,12 @@ nm_decom_emi(
   verbose = TRUE,
   cache_dir = NULL,
   resample_pools = NULL,
-  conditional_on = NULL
+  conditional_on = NULL,
+  stratify_by = NULL,
+  conditional_k = NULL,
+  exact_base = FALSE,
+  scale = "additive",
+  log_transform = FALSE
 )
 }
 \arguments{
@@ -79,6 +84,32 @@ forwarded to every \code{\link{nm_normalise}} call -- see
 \item{conditional_on}{Named list, or NULL (default). Filter on the
 \code{resample_df} pool (see \code{\link{nm_normalise_ext}}), applied once
 before the decomposition.}
+
+\item{stratify_by}{Character vector, or NULL (default). Stratum column(s)
+forwarded to every \code{\link{nm_normalise}} stage, so each row
+resamples only within its stratum. Calendar strata activate only
+once their own time variable has been frozen in the stage order
+(\code{month}/\code{season} once \code{day_julian} is fixed, \code{weekday} once
+\code{weekday} is fixed, \code{hour} once \code{hour} is fixed); non-calendar
+columns are active from the first stage.}
+
+\item{conditional_k}{Positive integer, or NULL (default). kNN on-manifold
+resampling within the covariates frozen at each stage; see
+\code{\link{nm_normalise}}.}
+
+\item{exact_base}{Logical. If TRUE and neither \code{stratify_by} nor an extra
+pool applies, the fully resampled base is computed as one analytic
+mean prediction over the reference pool instead of a Monte Carlo
+average. This removes the base step's sampling noise (\code{emi_noise}
+becomes zero); the other components are still Monte Carlo.}
+
+\item{scale}{\code{"additive"} (default) or \code{"multiplicative"}. The
+multiplicative decomposition reports LMDI contributions on the
+\code{log1p} scale and adds \verb{\{component\}_factor} columns whose product
+is the observed/predicted ratio.}
+
+\item{log_transform}{Logical. Fit and normalise on the \code{log1p} scale, then
+report the decomposition in the original units.}
 }
 \value{
 A data frame containing:

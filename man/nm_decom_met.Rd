@@ -27,7 +27,13 @@ nm_decom_met(
   attribution = NULL,
   n_permutations = NULL,
   resample_pools = NULL,
-  conditional_on = NULL
+  conditional_on = NULL,
+  stratify_by = NULL,
+  conditional_k = NULL,
+  include_diagnostics = FALSE,
+  return_uncertainty = FALSE,
+  scale = "additive",
+  log_transform = FALSE
 )
 }
 \arguments{
@@ -115,6 +121,36 @@ forwarded to every \code{\link{nm_normalise}} call -- see
 \item{conditional_on}{Named list, or NULL (default). Filter on the
 \code{resample_df} pool (see \code{\link{nm_normalise_ext}}), applied once
 before the decomposition.}
+
+\item{stratify_by}{Character vector, or NULL (default). Stratum column(s)
+forwarded to every coalition's \code{\link{nm_normalise}} call, so
+each row resamples only within its stratum. Calendar strata
+activate only once their time variable is fixed by the coalition
+(a time variable never enters a player, so \code{month}/\code{season} are
+normally active throughout here); non-calendar columns are always
+active.}
+
+\item{conditional_k}{Positive integer, or NULL (default). kNN on-manifold
+resampling within the covariates held fixed in a coalition; see
+\code{\link{nm_normalise}}.}
+
+\item{include_diagnostics}{Logical. If TRUE, add \code{predicted} (the model's
+prediction), \code{met_explained} (the summed contributions) and
+\code{residual} (\code{observed - predicted}) columns.}
+
+\item{return_uncertainty}{Logical. If TRUE, add a \verb{_se} column for
+\code{emi_total} and each contribution: the Monte Carlo standard error
+across paired per-seed draws, combined by \code{hypot()} with the
+permutation-sampling standard error for sampled Shapley. The point
+estimates are unchanged.}
+
+\item{scale}{\code{"additive"} (default) or \code{"multiplicative"}. The
+multiplicative decomposition reports LMDI contributions on the
+\code{log1p} scale and adds \verb{\{component\}_factor} columns whose product
+is the observed/predicted ratio.}
+
+\item{log_transform}{Logical. Fit and normalise on the \code{log1p} scale, then
+report the decomposition in the original units.}
 }
 \value{
 A data frame containing:

@@ -8,6 +8,7 @@ nm_load_model(
   path = "./",
   filename = "automl",
   backend = "lightgbm",
+  return_metadata = FALSE,
   verbose = TRUE
 )
 }
@@ -18,10 +19,16 @@ nm_load_model(
 
 \item{backend}{A string specifying the model backend: 'lightgbm' (default) or 'h2o'.}
 
+\item{return_metadata}{Logical. If \code{TRUE}, return
+\code{list(model = , metadata = )}, reading the adjacent
+\code{.meta.json} sidecar with \code{\link{nm_load_model_metadata}}
+(\code{metadata} is \code{NULL} when there is none). Default \code{FALSE}.}
+
 \item{verbose}{Should the function print log messages? Default is TRUE.}
 }
 \value{
-The loaded model object.
+The loaded model object, or a list with \code{model} and
+\code{metadata} when \code{return_metadata = TRUE}.
 }
 \description{
 \code{nm_load_model} is a high-level wrapper that dispatches the model loading task.

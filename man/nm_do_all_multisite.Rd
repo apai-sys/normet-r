@@ -12,6 +12,8 @@ nm_do_all_multisite(
   backend = "lightgbm",
   n_cores = NULL,
   return_models = FALSE,
+  reference_pool = NULL,
+  on_error = "warn",
   ...
 )
 }
@@ -30,13 +32,25 @@ nm_do_all_multisite(
 
 \item{return_models}{Logical. If TRUE, also return each site's model.}
 
+\item{reference_pool}{Optional shared meteorological reference pool
+forwarded as \code{resample_df} so every site is normalised onto a
+uniform regional baseline. Either a data frame, or \code{"pooled"}
+to build the pool from all rows in \code{df} combined. Default
+\code{NULL}.}
+
+\item{on_error}{Character. \code{"warn"} (default) logs a warning and
+leaves failing sites out; \code{"raise"} re-raises the first site
+error.}
+
 \item{...}{Additional arguments passed to \code{nm_do_all}.}
 }
 \value{
 A data.frame of normalised results (or a list with \code{res}
 and \code{models}, a list named by site, if \code{return_models = TRUE}).
 A site whose run fails is left out with a warning that gives its error;
-if every site fails, the error lists each one.
+if every site fails, the error lists each one. With
+\code{on_error = "raise"}, the first site error is thrown instead.
+Failed sites are also attached as \code{attr(, "failed_sites")}.
 }
 \description{
 Run \code{nm_do_all} Per Site

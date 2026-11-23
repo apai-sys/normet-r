@@ -4,7 +4,7 @@
 \alias{nm_predict}
 \title{Predict using a trained model}
 \usage{
-nm_predict(model, newdata, verbose = FALSE, ...)
+nm_predict(model, newdata, verbose = FALSE, strict_features = FALSE, ...)
 }
 \arguments{
 \item{model}{The trained model object.}
@@ -12,6 +12,11 @@ nm_predict(model, newdata, verbose = FALSE, ...)
 \item{newdata}{A data frame or data.table containing the new data for prediction.}
 
 \item{verbose}{Logical. Should the function print log messages? Default is FALSE.}
+
+\item{strict_features}{Logical. If \code{TRUE}, error when any feature the
+model was trained on is missing from \code{newdata}; otherwise warn
+and predict with the missing features treated as unavailable.
+Default \code{FALSE}.}
 
 \item{...}{Additional arguments to be passed to the backend-specific function.}
 }

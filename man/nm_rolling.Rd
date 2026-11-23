@@ -22,7 +22,21 @@ nm_rolling(
   n_cores = NULL,
   max_mem_size = NULL,
   memory_save = FALSE,
-  verbose = TRUE
+  verbose = TRUE,
+  log_transform = FALSE,
+  back_transform = "geometric",
+  smearing_factor = NULL,
+  stratify_by = NULL,
+  conditional_k = NULL,
+  conditional_on = NULL,
+  resample_pools = NULL,
+  sampling = "iid",
+  block_hours = NULL,
+  paired = FALSE,
+  cache_dir = NULL,
+  include_summary = FALSE,
+  refit_per_window = FALSE,
+  min_pool_rows = 30
 )
 }
 \arguments{
@@ -60,17 +74,40 @@ globally across all windows instead (for spatial intercomparison).}
 
 \item{seed}{Random seed.}
 
-\item{n_cores}{Number of CPU cores to use for \strong{H2O Initialization}.}
+\item{n_cores}{Number of CPU cores for H2O initialisation.}
 
 \item{max_mem_size}{Maximum memory for H2O (e.g., "16G"). If NULL, auto-detected.}
 
 \item{memory_save}{Save memory during normalisation?}
 
 \item{verbose}{Print progress?}
+
+\item{log_transform}{Fit and normalise on the \code{log1p} scale.}
+
+\item{back_transform}{\code{"geometric"} (default), \code{"arithmetic"}, or
+\code{"smearing"}; see \code{\link{nm_normalise_lgb}}.}
+
+\item{smearing_factor}{Optional Duan smearing factor for
+\code{back_transform = "smearing"}.}
+
+\item{stratify_by, conditional_k, conditional_on, resample_pools, sampling, block_hours, paired}{Forwarded to every \code{\link{nm_normalise}} call.}
+
+\item{cache_dir}{Optional on-disk cache directory for normalisation.}
+
+\item{include_summary}{If TRUE, add \code{rolling_mean}, \code{rolling_std}, and
+\code{n_windows} across the window columns.}
+
+\item{refit_per_window}{If TRUE, refit a model inside every window that
+has at least \code{max(20, min_pool_rows)} rows, instead of using the
+full-record model.}
+
+\item{min_pool_rows}{Windows with fewer rows than this are counted and a
+warning reports how many of them there were. Default 30.}
 }
 \value{
 A data frame with one row per timestamp and one column per rolling
 window, containing the normalised (de-weathered) values for that window.
+With \code{include_summary = TRUE}, also includes the three summary columns.
 }
 \description{
 Performs meteorological normalisation using a rolling window approach.

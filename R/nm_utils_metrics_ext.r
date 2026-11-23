@@ -16,14 +16,14 @@ NULL
   "SON"
 }
 
-.expand_time_token <- function(df, token) {
+.expand_time_token <- function(df, token, weekday_start = 0) {
   if (!"date" %in% colnames(df)) stop("`by='", token, "' requires a 'date' column.")
   dt <- as.POSIXlt(df$date)
   switch(token,
     season = vapply(dt$mon + 1, .season_from_month, character(1)),
     month = dt$mon + 1,
     hour = dt$hour,
-    weekday = (dt$wday + 6) %% 7,
+    weekday = (dt$wday + 6) %% 7 + as.integer(weekday_start),
     year = dt$year + 1900,
     day_of_year = dt$yday + 1,
     stop("Unknown time token '", token, "'.")

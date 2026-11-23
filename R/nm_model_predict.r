@@ -6,6 +6,10 @@
 #'
 #' @param model The trained model object.
 #' @param newdata A data frame or data.table containing the new data for prediction.
+#' @param strict_features Logical. If \code{TRUE}, error when any feature the
+#'        model was trained on is missing from \code{newdata}; otherwise warn
+#'        and predict with the missing features treated as unavailable.
+#'        Default \code{FALSE}.
 #' @param verbose Logical. Should the function print log messages? Default is FALSE.
 #' @param ... Additional arguments to be passed to the backend-specific function.
 #'
@@ -29,7 +33,7 @@
 #' }
 #'
 #' @export
-nm_predict <- function(model, newdata, verbose = FALSE, ...) {
+nm_predict <- function(model, newdata, verbose = FALSE, strict_features = FALSE, ...) {
 
   log <- nm_get_logger("model.predict")
 
@@ -40,6 +44,26 @@ nm_predict <- function(model, newdata, verbose = FALSE, ...) {
   if (is.null(model_backend)) {
     if (inherits(model, "H2OModel")) {
       model_backend <- "h2o"
+    }
+  }
+
+  # 1b. Feature-contract check. A missing predictor is easy to miss: the
+  # backend may predict as if that meteorology were zero. `strict_features`
+  # makes that an error; otherwise it is a warning.
+  feat <- tryCatch(nm_model_feature_names(model), error = function(e) NULL)
+  if (!is.null(feat)) {
+    missing_feat <- setdiff(feat, names(newdata))
+    if (length(missing_feat) > 0L) {
+      if (isTRUE(strict_features)) {
+        stop(
+          "Missing required model feature(s) in newdata: ",
+          paste(missing_feat, collapse = ", "), "."
+        )
+      }
+      log$warn(
+        "Missing features in newdata (excluded from prediction): %s",
+        paste(missing_feat, collapse = ", ")
+      )
     }
   }
 

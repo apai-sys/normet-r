@@ -123,7 +123,9 @@ test_that("nm_scm_diagnostics carries the pre-trend", {
                     "post_n", "att", "att_cum", "post_rmse", "hhi",
                     "effective_n_donors", "top_donors", "top_donor_share", "n_donors")
   expect_true(all(expected_old %in% names(diag)))
-  expect_setequal(names(diag$pre_trend), c("slope", "p_slope", "rmpe_drift", "n_periods", "verdict"))
+  expect_setequal(names(diag$pre_trend),
+    c("slope", "p_slope", "rmpe_drift", "n_periods", "verdict",
+      "se_slope", "se_type", "hac_lags"))
   expect_equal(diag$pre_trend$p_slope, pt$p_slope)
   expect_equal(diag$pre_trend$slope, pt$slope)
   expect_equal(diag$pre_trend$verdict, pt$verdict)

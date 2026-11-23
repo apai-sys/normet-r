@@ -10,7 +10,9 @@ nm_train_lgb(
   covariates = NULL,
   model_config = NULL,
   seed = 7654321,
-  verbose = TRUE
+  verbose = TRUE,
+  native_nan = FALSE,
+  sample_weight = NULL
 )
 }
 \arguments{
@@ -26,15 +28,38 @@ features for lightgbm.}
 \itemize{
 \item \code{n_trials} — number of random search trials (default 50).
 \item \code{cv_folds} — number of CV folds (default 5).
+\item \code{cv_strategy} — \code{"random"} (default), \code{"blocked"}
+or \code{"time"}; \code{cv_type} is accepted as the older spelling.
+\item \code{cv_embargo} — rows purged around blocked validation folds
+where the fold interface allows (default 0).
 \item \code{nrounds} — max boosting rounds (default 1000).
 \item \code{early_stopping_rounds} (default 20).
 \item \code{num_leaves_min}, \code{num_leaves_max} — tree complexity range.
 \item \code{learning_rate_min}, \code{learning_rate_max} (default 0.01 – 0.3).
+\item \code{objective} — \code{"regression"}/\code{"l2"},
+\code{"l1"}/\code{"mae"}, \code{"huber"}, \code{"fair"},
+\code{"tweedie"}, \code{"poisson"} or \code{"quantile"} (default
+\code{"regression"}); the matching objective metric is used for CV.
+\item \code{metric} — override the CV metric (default: the objective's).
+\item \code{alpha} — quantile level (default 0.5) or Huber delta.
+\item \code{tweedie_variance_power} — in (1, 2) for \code{"tweedie"}.
+\item \code{deterministic} — when \code{TRUE}, pin LightGBM's own
+seeds and \code{force_col_wise} so repeated fits are reproducible
+on one machine (default \code{FALSE}, keeping this window's existing
+random-search draws unchanged).
 }}
 
 \item{seed}{Random seed. Default 7654321.}
 
 \item{verbose}{Logical. Print progress. Default TRUE.}
+
+\item{native_nan}{Logical. When \code{TRUE}, missing/infinite predictors
+are passed to LightGBM as \code{NA} so each split learns a default
+direction for them; when \code{FALSE} (default) they are filled with 0.}
+
+\item{sample_weight}{Optional case weights: a column name in \code{df}, or
+a numeric vector of length \code{nrow(df)} (or of the training subset).
+Must be finite and non-negative.}
 }
 \value{
 A lightgbm Booster object with attribute \code{backend = "lightgbm"}.

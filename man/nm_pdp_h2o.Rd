@@ -4,7 +4,18 @@
 \alias{nm_pdp_h2o}
 \title{Compute PDP for H2O Models}
 \usage{
-nm_pdp_h2o(df, model, var_list = NULL, training_only = TRUE, verbose = TRUE)
+nm_pdp_h2o(
+  df,
+  model,
+  var_list = NULL,
+  training_only = TRUE,
+  verbose = TRUE,
+  grid_points = 50,
+  quantile_range = c(0.01, 0.99),
+  log_transform = FALSE,
+  back_transform = "geometric",
+  smearing_factor = 1
+)
 }
 \description{
 Internal backend for computing PDPs using H2O's optimized \code{partialPlot}.

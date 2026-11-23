@@ -16,7 +16,8 @@ nm_trajectory_features(
   fallback_height_m = 1500,
   decay_hours = NULL,
   scavenging_coeff = NULL,
-  horizons_h = NULL
+  horizons_h = NULL,
+  physics = TRUE
 )
 }
 \arguments{
@@ -52,6 +53,15 @@ decay, no wet scavenging).}
 \code{c(h_start, h_end)} (e.g. \code{list(c(0, 12), c(12, 36), c(36, 72))}), for a
 multi-scale path/height/precipitation/footprint breakdown. Every horizon
 column is suffixed \verb{_<h0>_<h1>h}.}
+
+\item{physics}{Logical. Emit the Layer-1 physical descriptors:
+\verb{<prefix>straightness}, the inflow and distance-weighted mean bearing
+sine/cosine, \verb{<prefix>rain_mm}, \verb{<prefix>blh_contact_frac}, the
+physically weighted \verb{<prefix>footprint_<name>}, and the per-horizon
+\verb{rain_mm_*} / \verb{footprint_*} columns. With \code{FALSE} those are omitted and
+the physical weighting is not computed; the remaining path, height,
+residence, rainfall-sum and boundary-layer-mean columns are unchanged.
+Default \code{TRUE}.}
 }
 \value{
 A named list of transport descriptors: quality columns

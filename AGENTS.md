@@ -33,7 +33,7 @@ acting on a terse prompt such as "continue".
 ## The package and CRAN
 
 - The root R package is the CRAN-bound artefact. Its version lives in `DESCRIPTION`
-  (0.3.0 — the first CRAN release, submitted 2026-11-20 and with CRAN for pretest and
+  (0.3.1 — development after the 0.3.0 submission, which is with CRAN for pretest and
   review) and must match `CITATION.cff` and the top `NEWS.md` heading.
 - Before a release, build and check the tarball, upload the same file to win-builder for
   R-devel (the form at win-builder.r-project.org), and confirm the `R-CMD-check` matrix
@@ -41,7 +41,7 @@ acting on a terse prompt such as "continue".
 
   ```bash
   R CMD build .
-  R CMD check --as-cran normet_0.3.0.tar.gz
+  R CMD check --as-cran normet_0.3.1.tar.gz
   ```
 
   Expect 0 ERROR and 0 WARNING on both. The NOTEs are the ones explained in
@@ -51,7 +51,7 @@ acting on a terse prompt such as "continue".
   results. It, `AGENTS.md` and the built tarballs are kept out of the package by
   `.Rbuildignore`.
 - Submit the checked tarball rather than rebuilding:
-  `Rscript -e 'devtools:::upload_cran(devtools::as.package("."), normalizePath("normet_0.3.0.tar.gz"))'`
+  `Rscript -e 'devtools:::upload_cran(devtools::as.package("."), normalizePath("normet_0.3.1.tar.gz"))'`
   (`devtools::submit_cran()` prompts interactively and rebuilds). CRAN then mails a
   confirmation link to the maintainer; once confirmed, the package appears in
   `https://cran.r-project.org/incoming/` (`pending/`, then `pretest/`). Answer reviewer
@@ -63,15 +63,15 @@ Run before saying a change is done, and report the actual output:
 
 ```bash
 PY=/Users/user/miniforge3/envs/normet/bin/python
-cd gui && $PY tools/vendor_py_gui.py ../../normet-py --check   # 0 of 103 would change
+cd gui && $PY tools/vendor_py_gui.py ../../normet-py --check   # 0 of 104 would change
 cd gui && OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 $PY -m pytest -q -p no:cacheprovider tests/
 ```
 
-The GUI suite baseline is **261 passed / 1 skipped** (the prep-model-eval-v2 sync adds
-`test_transport_studio_layer1_physics_dateline_and_layer2_analysis`; the 8a85d39 sync
-brought the count before it to 257; 69144ad added the FLAML-clock test and its R-script
-counterpart; the H2O model-bound change adds the legacy-seconds read-back of a recorded
-call). The SCM test
+The GUI suite baseline is **262 passed / 1 skipped** (the prep-model-eval-v2 sync adds
+`test_transport_studio_layer1_physics_dateline_and_layer2_analysis`; the e5199e9 sync
+adds `test_each_receptor_keeps_its_own_tdumps`; the 8a85d39 sync brought the count
+before them to 257; 69144ad added the FLAML-clock test and its R-script counterpart;
+the H2O model-bound change adds the legacy-seconds read-back of a recorded call). The SCM test
 `test_gui_scm_inference.py::test_the_fit_checks_run_on_the_example`, which used to hit a
 QThread `numpy.linalg.inv` bus error on this Mac, now passes: the vendored pre-trend
 slope's SE is closed-form (`nm/causal/prediagnostics.py`). A single R-RPC test can flake

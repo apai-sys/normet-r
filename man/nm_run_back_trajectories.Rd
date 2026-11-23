@@ -29,7 +29,8 @@ nm_run_back_trajectories(
   fallback_height_m = 1500,
   decay_hours = NULL,
   scavenging_coeff = NULL,
-  horizons_h = NULL
+  horizons_h = NULL,
+  physics = TRUE
 )
 }
 \arguments{
@@ -100,10 +101,11 @@ timestamp runs in its own \verb{.run_<i>} subdirectory via
 \code{work_dir} and the subdirectory removed. On Windows \pkg{parallel}'s
 \code{mclapply} runs serially.}
 
-\item{blh_coupled, blh_factor, min_blh_m, fallback_height_m, decay_hours, scavenging_coeff, horizons_h}{Physical exposure parameters forwarded to
-\code{\link{nm_build_trajectory_features}} (and so to
+\item{blh_coupled, blh_factor, min_blh_m, fallback_height_m, decay_hours, scavenging_coeff, horizons_h, physics}{Forwarded to \code{\link{nm_build_trajectory_features}} (and so to
 \code{\link{nm_trajectory_features}} and
-\code{\link{nm_trajectory_endpoint_weights}}).}
+\code{\link{nm_trajectory_endpoint_weights}}): the physical exposure
+parameters, the multi-scale horizon windows, and whether to emit the
+Layer-1 physical descriptors (\code{physics}, default \code{TRUE}).}
 }
 \value{
 The \code{\link{nm_build_trajectory_features}} table (one row per

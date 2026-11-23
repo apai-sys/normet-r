@@ -243,14 +243,45 @@ NULL
   lo + res * (0:n)
 }
 
-# pandas is_trajectory_qc_column(): a trajectory QC column rather than a
-# predictor (n_endpoints / age_max_h, optionally suffixed with a height).
-.nm_is_trajectory_qc_column <- function(column, prefix = "traj_") {
+#' Trajectory Quality-Control Column Suffixes
+#'
+#' The suffix names \code{\link{nm_is_trajectory_qc_column}} recognises: a
+#' trajectory table's \code{n_endpoints} (how many endpoints the trajectory
+#' actually reached) and \code{age_max_h} (how far back it reached). They
+#' describe the trajectory's coverage, not its transport, so they are read
+#' alongside the features rather than trained on; a height slice appends
+#' \code{_<h>m} to either name.
+#'
+#' @format A character vector of two suffixes.
+#' @examples
+#' TRAJ_QC_SUFFIXES
+#' nm_is_trajectory_qc_column("traj_age_max_h")
+#' nm_is_trajectory_qc_column("traj_n_endpoints_1000m")
+#' @export
+TRAJ_QC_SUFFIXES <- c("n_endpoints", "age_max_h")
+
+#' Whether a Column Is Trajectory Quality Control
+#'
+#' TRUE for a trajectory quality-control column rather than a transport
+#' predictor: the suffix is one of \code{\link{TRAJ_QC_SUFFIXES}}, optionally
+#' with a height slice (\code{"traj_n_endpoints_1000m"}). The companion of
+#' \code{\link{nm_trajectory_features}}'s feature names, so a caller that
+#' trains on every \code{traj_*} column can leave the QC columns out.
+#'
+#' @param column A column name (a length-one character vector).
+#' @param prefix The trajectory feature prefix. Default \code{"traj_"}.
+#' @return A single logical.
+#' @examples
+#' nm_is_trajectory_qc_column("traj_dist_km")
+#' nm_is_trajectory_qc_column("traj_n_endpoints")
+#' @export
+nm_is_trajectory_qc_column <- function(column, prefix = "traj_") {
   name <- as.character(column)[1]
-  if (!startsWith(name, prefix)) return(FALSE)
+  if (length(name) == 0L || is.na(name)) return(FALSE)
+  if (!nzchar(prefix) || !startsWith(name, prefix)) return(FALSE)
   rest <- substring(name, nchar(prefix) + 1L)
-  if (rest %in% c("n_endpoints", "age_max_h")) return(TRUE)
-  for (s in c("n_endpoints", "age_max_h")) {
+  if (rest %in% TRAJ_QC_SUFFIXES) return(TRUE)
+  for (s in TRAJ_QC_SUFFIXES) {
     tag <- paste0(s, "_")
     if (startsWith(rest, tag) && endsWith(rest, "m")) {
       height_part <- substr(rest, nchar(tag) + 1L, nchar(rest) - 1L)
@@ -258,6 +289,11 @@ NULL
     }
   }
   FALSE
+}
+
+# Internal alias kept for the analyses that already call it.
+.nm_is_trajectory_qc_column <- function(column, prefix = "traj_") {
+  nm_is_trajectory_qc_column(column, prefix)
 }
 
 # numpy.unwrap() on radians: correct jumps larger than pi with multiples of 2*pi.
@@ -1471,4 +1507,166 @@ nm_cluster_trajectories <- function(endpoints, n_clusters = NULL,
     tsv = tsv,
     n_clusters = as.integer(chosen_k)
   )
+}
+
+# Trajectory groups (rows of one receptor time x start height x trajectory id)
+# in first-appearance order, the order a pandas groupby(sort = FALSE) gives.
+.nm_trajectory_groups <- function(ep) {
+  keys <- .nm_key_strings(ep[["_t"]], ep$start_height, ep$traj_id)
+  u <- unique(keys)
+  idx <- match(keys, u)
+  lapply(seq_along(u), function(k) which(idx == k))
+}
+
+#' Screen Donor Units for Air-Mass Transport Spillover
+#'
+#' \code{mode = "donor_back"}: \code{endpoints} holds back-trajectories
+#' arriving at each donor site (identified by \code{site_col}); flags a donor
+#' whose incoming air frequently passed inside the boundary layer within
+#' \code{radius_km} of the treated site (downwind spillover, a SUTVA
+#' violation). \code{mode = "treated_back"}: \code{endpoints} holds
+#' back-trajectories arriving at the treated site; flags a donor whose
+#' coordinates frequently lie inside the treated site's upwind, BLH-coupled
+#' fetch (shared regional transport).
+#'
+#' Exposure uses \code{\link{nm_trajectory_endpoint_weights}}: each endpoint
+#' is weighted by its residence time and BLH coupling (with the receptor
+#' endpoint itself zeroed), and a trajectory counts as a hit when any of its
+#' weighted endpoints lies within \code{radius_km}.
+#'
+#' @param endpoints Trajectory endpoints (as \code{\link{nm_read_trajectory_endpoints}}
+#'   returns them, or any frame with \code{receptor_date}, \code{age_h},
+#'   \code{lat}, \code{lon}, \code{height}).
+#' @param treated_lat,treated_lon The treated site's coordinates.
+#' @param donors A data.frame of donor units with \code{unit_col},
+#'   \code{lat_col} and \code{lon_col}.
+#' @param mode \code{"donor_back"} (the default) or \code{"treated_back"}.
+#' @param unit_col,lat_col,lon_col Column names in \code{donors}.
+#' @param site_col The endpoints' site column, used by \code{"donor_back"}.
+#' @param radius_km The spillover radius (km).
+#' @param blh_coupled,blh_factor,min_blh_m,fallback_height_m Forwarded to
+#'   \code{\link{nm_trajectory_endpoint_weights}}.
+#' @param max_exposure_frac A donor is flagged when the fraction of its
+#'   trajectories hitting the treated site's fetch exceeds this. Default 0.10.
+#'
+#' @return A data.frame with \code{unit}, \code{n_trajectories},
+#'   \code{hit_frac}, \code{mean_footprint}, \code{role} and \code{flagged},
+#'   largest exposure first. A donor with no trajectories has
+#'   \code{n_trajectories = 0} and missing fractions.
+#' @seealso \code{\link{nm_screen_donors}}, which combines this with the
+#'   distance/sector screen.
+#' @export
+nm_screen_donor_transport <- function(endpoints, treated_lat, treated_lon, donors,
+                                      mode = "donor_back", unit_col = "unit",
+                                      lat_col = "lat", lon_col = "lon",
+                                      site_col = "site", radius_km = 50.0,
+                                      blh_coupled = TRUE, blh_factor = 1.0,
+                                      min_blh_m = 100.0, fallback_height_m = 1500.0,
+                                      max_exposure_frac = 0.10) {
+  if (!mode %in% c("donor_back", "treated_back")) {
+    stop(sprintf("mode must be 'donor_back' or 'treated_back', got '%s'", mode), call. = FALSE)
+  }
+  if (!isTRUE(as.numeric(radius_km) > 0)) {
+    stop(sprintf("radius_km must be positive, got %s", format(radius_km)), call. = FALSE)
+  }
+  if (!isTRUE(as.numeric(max_exposure_frac) >= 0 && as.numeric(max_exposure_frac) <= 1)) {
+    stop(sprintf("max_exposure_frac must be in [0, 1], got %s",
+      format(max_exposure_frac)), call. = FALSE)
+  }
+  for (col in c(unit_col, lat_col, lon_col)) {
+    if (!col %in% names(donors)) {
+      stop(sprintf("`donors` missing required column '%s'.", col), call. = FALSE)
+    }
+  }
+
+  ep <- .nm_endpoint_frame(endpoints)
+  rad <- as.numeric(radius_km)
+  max_frac <- as.numeric(max_exposure_frac)
+  weight_args <- list(
+    blh_coupled = blh_coupled, blh_factor = blh_factor,
+    min_blh_m = min_blh_m, fallback_height_m = fallback_height_m,
+    exclude_receptor = TRUE
+  )
+  group_rows <- .nm_trajectory_groups(ep)
+  group_hit <- function(rows, at_lat, at_lon) {
+    g <- ep[rows, , drop = FALSE]
+    w <- do.call(nm_trajectory_endpoint_weights, c(list(traj = g), weight_args))
+    d_km <- nm_haversine(at_lat, at_lon,
+      .nm_as_numeric(g[[lat_col]]), .nm_as_numeric(g[[lon_col]]))
+    ok <- is.finite(d_km) & is.finite(w) & d_km <= rad & w > 0
+    sum(w[ok])
+  }
+
+  rows <- vector("list", nrow(donors))
+  if (identical(mode, "donor_back")) {
+    if (!site_col %in% names(ep)) {
+      stop(sprintf("mode='donor_back' requires '%s' column in `endpoints`.", site_col),
+        call. = FALSE)
+    }
+    site <- as.character(ep[[site_col]])
+    for (i in seq_len(nrow(donors))) {
+      unit <- as.character(donors[[unit_col]][i])
+      sub_rows <- which(!is.na(site) & site == unit)
+      if (length(sub_rows) == 0L) {
+        rows[[i]] <- data.frame(
+          unit = unit, n_trajectories = 0L, hit_frac = NA_real_,
+          mean_footprint = NA_real_, role = "downwind_spillover", flagged = FALSE,
+          stringsAsFactors = FALSE
+        )
+        next
+      }
+      sub_groups <- .nm_trajectory_groups(ep[sub_rows, , drop = FALSE])
+      fps <- vapply(sub_groups, function(g) {
+        group_hit(sub_rows[g], as.numeric(treated_lat), as.numeric(treated_lon))
+      }, numeric(1))
+      hits <- sum(fps > 0)
+      frac <- hits / length(fps)
+      rows[[i]] <- data.frame(
+        unit = unit, n_trajectories = length(fps), hit_frac = frac,
+        mean_footprint = mean(fps), role = "downwind_spillover",
+        flagged = frac > max_frac, stringsAsFactors = FALSE
+      )
+    }
+  } else {
+    traj_data <- lapply(group_rows, function(g) {
+      gg <- ep[g, , drop = FALSE]
+      w <- do.call(nm_trajectory_endpoint_weights, c(list(traj = gg), weight_args))
+      list(
+        lat = .nm_as_numeric(gg[[lat_col]]),
+        lon = .nm_as_numeric(gg[[lon_col]]),
+        w = w
+      )
+    })
+    n_t <- length(traj_data)
+    for (i in seq_len(nrow(donors))) {
+      unit <- as.character(donors[[unit_col]][i])
+      dlat <- as.numeric(donors[[lat_col]][i])
+      dlon <- as.numeric(donors[[lon_col]][i])
+      fps <- vapply(traj_data, function(g) {
+        d_km <- nm_haversine(dlat, dlon, g$lat, g$lon)
+        ok <- is.finite(d_km) & is.finite(g$w) & d_km <= rad & g$w > 0
+        sum(g$w[ok])
+      }, numeric(1))
+      hits <- sum(fps > 0)
+      frac <- if (n_t > 0L) hits / n_t else NA_real_
+      rows[[i]] <- data.frame(
+        unit = unit, n_trajectories = n_t, hit_frac = frac,
+        mean_footprint = if (length(fps) > 0L) mean(fps) else NA_real_,
+        role = "upwind_coupled",
+        flagged = n_t > 0L && isTRUE(frac > max_frac), stringsAsFactors = FALSE
+      )
+    }
+  }
+
+  out <- do.call(rbind, rows)
+  if (is.null(out)) {
+    return(data.frame(
+      unit = character(0), n_trajectories = integer(0), hit_frac = numeric(0),
+      mean_footprint = numeric(0), role = character(0), flagged = logical(0),
+      stringsAsFactors = FALSE
+    ))
+  }
+  out <- out[order(-out$hit_frac, -out$mean_footprint, na.last = TRUE), , drop = FALSE]
+  rownames(out) <- NULL
+  out
 }

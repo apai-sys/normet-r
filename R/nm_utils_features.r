@@ -260,3 +260,232 @@ nm_feature_importance_h2o <- function(model, verbose = FALSE) {
 
   return(df_imp)
 }
+
+#' Extract Predictor Names in the Model's Training Order
+#'
+#' Unlike \code{\link{nm_extract_features}}, which may reorder names by
+#' importance, this returns the predictors in the exact order the model was
+#' trained on -- the order prediction expects.
+#'
+#' @param model A trained model object.
+#'
+#' @return A character vector of feature names.
+#' @export
+nm_model_feature_names <- function(model) {
+  backend <- nm_detect_backend(model)
+
+  if (!is.null(backend) && startsWith(backend, "h2o")) {
+    feat <- attr(model, "names")
+    if (is.null(feat)) {
+      feat <- tryCatch(as.character(model@allparameters$x), error = function(e) NULL)
+    }
+    if (is.null(feat) || length(feat) == 0L) {
+      stop("H2O model does not expose feature names.")
+    }
+    return(as.character(feat))
+  }
+
+  if (identical(backend, "lightgbm")) {
+    feat <- attr(model, "feature_names")
+    if (is.null(feat)) feat <- tryCatch(model$feature_names, error = function(e) NULL)
+    if (is.null(feat) || length(feat) == 0L) {
+      stop("LightGBM model does not expose feature names.")
+    }
+    return(as.character(feat))
+  }
+
+  feat <- attr(model, "feature_names")
+  if (is.null(feat)) feat <- attr(model, "names")
+  if (is.null(feat) || length(feat) == 0L) {
+    stop("Model does not expose feature names.")
+  }
+  as.character(feat)
+}
+
+# Scalar score for nm_permutation_importance (RMSE/MGE/MAE/NSE/R2).
+.nm_eval_metric_score <- function(y_pred, y_true, metric_key) {
+  ok <- is.finite(y_pred) & is.finite(y_true)
+  if (!any(ok)) return(NaN)
+  yp <- y_pred[ok]
+  yt <- y_true[ok]
+  if (metric_key == "RMSE") {
+    return(sqrt(mean((yp - yt)^2)))
+  }
+  if (metric_key %in% c("MGE", "MAE")) {
+    return(mean(abs(yp - yt)))
+  }
+  if (metric_key == "NSE") {
+    sst <- sum((yt - mean(yt))^2)
+    return(if (sst > 1e-12) 1 - sum((yp - yt)^2) / sst else NaN)
+  }
+  # R2 (squared Pearson correlation)
+  sp <- stats::sd(yp)
+  st <- stats::sd(yt)
+  if (!is.finite(sp) || !is.finite(st) || sp <= 1e-12 || st <= 1e-12) {
+    return(NaN)
+  }
+  stats::cor(yp, yt)^2
+}
+
+#' Out-of-Sample (Block) Permutation Feature Importance
+#'
+#' Measures each predictor's contribution to held-out generalization by
+#' permuting its values and re-scoring the model. With \code{block_size > 1},
+#' whole contiguous blocks of rows are permuted instead of single rows, which
+#' preserves short-range autocorrelation as far as the permutation allows.
+#'
+#' @param df A data frame with the model's predictors and the target.
+#' @param model A trained model object.
+#' @param target Character. Target column. Default \code{"value"}.
+#' @param covariates Character vector, optional. Predictors to evaluate;
+#'        defaults to the model's own feature names.
+#' @param subset Character or \code{NULL}. Value of the \code{set} column to
+#'        evaluate on (default \code{"testing"}); \code{NULL} or \code{"all"}
+#'        uses every row.
+#' @param metric Character. \code{"RMSE"}, \code{"MGE"}, \code{"MAE"},
+#'        \code{"NSE"} or \code{"R2"}. Default \code{"RMSE"}.
+#' @param n_repeats Integer. Permutations per predictor. Default 10.
+#' @param block_size Integer. Permutation block length in rows. Default 1.
+#' @param log_transform Logical. Whether the model was trained on
+#'        \code{log1p(target)}. Default \code{FALSE}.
+#' @param back_transform Character. \code{"arithmetic"}, \code{"smearing"} or
+#'        \code{"geometric"}; how predictions are returned to the original
+#'        scale when \code{log_transform = TRUE}. Default \code{"arithmetic"}.
+#' @param smearing_factor Numeric. Positive smearing factor for
+#'        \code{back_transform = "smearing"}. Default 1.
+#' @param seed Integer. Random seed for the permutations. Default 7654321.
+#' @param n_cores Integer, optional. Accepted for API compatibility with the
+#'        Python implementation; R prediction is single-threaded.
+#'
+#' @return A data frame with columns \code{variable}, \code{importance_mean},
+#'   \code{importance_std}, \code{baseline_score} and \code{metric}, largest
+#'   importance first.
+#' @export
+nm_permutation_importance <- function(df, model, target = "value",
+                                      covariates = NULL, subset = "testing",
+                                      metric = "RMSE", n_repeats = 10L,
+                                      block_size = 1L, log_transform = FALSE,
+                                      back_transform = "arithmetic",
+                                      smearing_factor = 1.0,
+                                      seed = 7654321, n_cores = NULL) {
+  metric_key <- toupper(as.character(metric)[1])
+  if (!metric_key %in% c("RMSE", "MGE", "MAE", "NSE", "R2")) {
+    stop("Unsupported `metric` '", metric,
+      "'; choose from ('RMSE', 'MGE', 'MAE', 'NSE', 'R2').")
+  }
+  if (length(n_repeats) != 1L || is.na(n_repeats) || n_repeats < 1) {
+    stop("`n_repeats` must be >= 1.")
+  }
+  if (length(block_size) != 1L || is.na(block_size) || block_size < 1) {
+    stop("`block_size` must be >= 1.")
+  }
+  if (!back_transform %in% c("arithmetic", "smearing", "geometric")) {
+    stop("`back_transform` must be 'arithmetic', 'smearing', or 'geometric', got '",
+      back_transform, "'.")
+  }
+  sf <- as.numeric(smearing_factor)[1]
+  if (!is.finite(sf) || sf <= 0) {
+    stop("`smearing_factor` must be a positive finite float.")
+  }
+  if (!target %in% names(df)) {
+    stop("Target column '", target, "' not found in DataFrame.")
+  }
+
+  eval_vars <- if (is.null(covariates)) {
+    nm_model_feature_names(model)
+  } else {
+    as.character(covariates)
+  }
+  eval_vars <- eval_vars[eval_vars %in% names(df)]
+  if (length(eval_vars) == 0L) {
+    stop("No evaluation covariates found in `df`.")
+  }
+
+  work <- as.data.frame(df)
+  if ("set" %in% names(work) && !is.null(subset) && !identical(subset, "all")) {
+    sub_df <- work[work$set == subset, , drop = FALSE]
+    if (nrow(sub_df) > 0L) work <- sub_df
+  }
+  if ("date" %in% names(work) &&
+    (inherits(work$date, "Date") || inherits(work$date, "POSIXt"))) {
+    work <- work[order(as.numeric(work$date), method = "radix"), , drop = FALSE]
+  }
+  rownames(work) <- NULL
+
+  y_raw <- suppressWarnings(as.numeric(work[[target]]))
+  y_true <- if (log_transform) expm1(y_raw) else y_raw
+
+  predict_orig <- function(frame) {
+    yhat <- as.numeric(nm_predict(model, frame))
+    if (!log_transform) {
+      return(yhat)
+    }
+    if (identical(back_transform, "smearing")) {
+      return(pmax(sf * exp(yhat) - 1, 0))
+    }
+    pmax(expm1(yhat), 0)
+  }
+
+  base_score <- .nm_eval_metric_score(predict_orig(work), y_true, metric_key)
+  higher_is_better <- metric_key %in% c("NSE", "R2")
+
+  n <- nrow(work)
+  b_len <- as.integer(block_size)
+  repeats <- as.integer(n_repeats)
+  blocks <- if (b_len > 1L) {
+    split(seq_len(n), (seq_len(n) - 1L) %/% b_len)
+  } else {
+    list()
+  }
+
+  old_seed <- if (exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)) {
+    get(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
+  } else {
+    NULL
+  }
+  set.seed(seed)
+  on.exit(
+    {
+      if (is.null(old_seed)) {
+        if (exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)) {
+          rm(".Random.seed", envir = .GlobalEnv)
+        }
+      } else {
+        assign(".Random.seed", old_seed, envir = .GlobalEnv)
+      }
+    },
+    add = TRUE
+  )
+
+  rows <- vector("list", length(eval_vars))
+  for (j in seq_along(eval_vars)) {
+    col <- eval_vars[j]
+    diffs <- numeric(repeats)
+    col_vals <- work[[col]]
+    x_perm <- work
+    for (r in seq_len(repeats)) {
+      if (b_len == 1L || length(blocks) <= 1L) {
+        perm_idx <- sample.int(n, n, replace = FALSE)
+      } else {
+        b_order <- sample.int(length(blocks))
+        perm_idx <- unlist(blocks[b_order], use.names = FALSE)
+      }
+      x_perm[[col]] <- col_vals[perm_idx]
+      perm_score <- .nm_eval_metric_score(predict_orig(x_perm), y_true, metric_key)
+      diffs[r] <- if (higher_is_better) base_score - perm_score else perm_score - base_score
+    }
+    imp_std <- if (repeats > 1L) stats::sd(diffs, na.rm = TRUE) else 0
+    rows[[j]] <- data.frame(
+      variable = col,
+      importance_mean = mean(diffs, na.rm = TRUE),
+      importance_std = imp_std,
+      baseline_score = base_score,
+      metric = metric,
+      stringsAsFactors = FALSE
+    )
+  }
+  out <- do.call(rbind, rows)
+  out <- out[order(-out$importance_mean, method = "radix"), , drop = FALSE]
+  rownames(out) <- NULL
+  out
+}

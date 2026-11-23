@@ -34,7 +34,30 @@
 #' @return \code{data.frame(variable, value, pdp_mean, pdp_std)}, or NULL for
 #'   a flat/unusable variable.
 #' @noRd
-.nm_pdp_grid_predict <- function(var, X_df, model, quantile_range, grid_points) {
+.nm_validate_back_transform <- function(back_transform, smearing_factor) {
+  if (!back_transform %in% c("arithmetic", "smearing", "geometric")) {
+    stop("`back_transform` must be 'arithmetic', 'smearing', or 'geometric'.")
+  }
+  sf <- suppressWarnings(as.numeric(smearing_factor))[1]
+  if (is.na(sf) || !is.finite(sf) || sf <= 0) {
+    stop("`smearing_factor` must be a positive finite number.")
+  }
+  sf
+}
+
+.nm_back_transform_preds <- function(yhat, log_transform, back_transform, smearing_factor) {
+  if (!isTRUE(log_transform)) return(yhat)
+  if (back_transform == "smearing") {
+    pmax(smearing_factor * exp(yhat) - 1, 0)
+  } else {
+    pmax(expm1(yhat), 0)
+  }
+}
+
+.nm_pdp_grid_predict <- function(var, X_df, model, quantile_range, grid_points,
+                                  log_transform = FALSE,
+                                  back_transform = "geometric",
+                                  smearing_factor = 1) {
   x <- X_df[[var]]
   lv <- levels(x)
   grid <- if (is.null(lv)) .create_pdp_grid(x, quantile_range, grid_points) else seq_along(lv)
@@ -51,13 +74,29 @@
     } else {
       factor(rep(lv[g], each = n), levels = lv)
     }
-    yhat <- nm_predict(model, X_stack, verbose = FALSE)
+    yhat <- as.numeric(nm_predict(model, X_stack, verbose = FALSE))
+    if (isTRUE(log_transform) && back_transform != "geometric") {
+      yhat <- .nm_back_transform_preds(
+        yhat, log_transform = TRUE, back_transform = back_transform,
+        smearing_factor = smearing_factor
+      )
+    }
     mat <- matrix(yhat, nrow = n)
-    data.frame(
-      value = g,
-      pdp_mean = vapply(seq_along(g), function(j) mean(mat[, j], na.rm = TRUE), numeric(1)),
-      pdp_std = vapply(seq_along(g), function(j) stats::sd(mat[, j], na.rm = TRUE), numeric(1))
-    )
+    if (isTRUE(log_transform) && back_transform == "geometric") {
+      mean_z <- apply(mat, 2L, mean, na.rm = TRUE)
+      std_z <- apply(mat, 2L, stats::sd, na.rm = TRUE)
+      data.frame(
+        value = g,
+        pdp_mean = pmax(expm1(mean_z), 0),
+        pdp_std = exp(mean_z) * std_z
+      )
+    } else {
+      data.frame(
+        value = g,
+        pdp_mean = apply(mat, 2L, mean, na.rm = TRUE),
+        pdp_std = apply(mat, 2L, stats::sd, na.rm = TRUE)
+      )
+    }
   })
   pts <- do.call(rbind, per_point)
 
@@ -125,10 +164,14 @@ nm_pdp <- function(df, model, var_list = NULL, verbose = TRUE, ...) {
 #' Suppresses H2O's internal progress bars to prevent console flooding.
 #'
 #' @keywords internal
-nm_pdp_h2o <- function(df, model, var_list = NULL, training_only = TRUE, verbose = TRUE) {
+nm_pdp_h2o <- function(df, model, var_list = NULL, training_only = TRUE, verbose = TRUE,
+                       grid_points = 50, quantile_range = c(0.01, 0.99),
+                       log_transform = FALSE, back_transform = "geometric",
+                       smearing_factor = 1) {
 
   log <- nm_get_logger("analysis.pdp.h2o")
   nm_require("h2o", hint = "install.packages('h2o')")
+  sf <- .nm_validate_back_transform(back_transform, smearing_factor)
 
   # --- OPTIMIZATION: Suppress H2O internal progress bars ---
   # This prevents the " |==========| 100%" spam in the console.
@@ -174,11 +217,24 @@ nm_pdp_h2o <- function(df, model, var_list = NULL, training_only = TRUE, verbose
         # Standardize output format: a factor's levels as their codes (weekday:
         # 1 = Mon ... 7 = Sun), as the generic backend gives them
         lv <- levels(df[[var]])
+        mean_resp <- as.numeric(fr$mean_response)
+        std_resp <- as.numeric(fr$stddev_response)
+        if (isTRUE(log_transform)) {
+          if (back_transform == "geometric") {
+            std_resp <- exp(mean_resp) * std_resp
+            mean_resp <- pmax(expm1(mean_resp), 0)
+          } else {
+            mean_resp <- .nm_back_transform_preds(
+              mean_resp, log_transform = TRUE, back_transform = back_transform,
+              smearing_factor = sf
+            )
+          }
+        }
         out_df <- data.frame(
           variable = var,
           value = if (is.null(lv)) as.numeric(as.character(fr[[var]])) else match(as.character(fr[[var]]), lv),
-          pdp_mean = fr$mean_response,
-          pdp_std = fr$stddev_response
+          pdp_mean = mean_resp,
+          pdp_std = std_resp
         )
 
         pieces[[var]] <- out_df
@@ -203,9 +259,12 @@ nm_pdp_h2o <- function(df, model, var_list = NULL, training_only = TRUE, verbose
 #'
 #' @keywords internal
 nm_pdp_generic <- function(df, model, var_list = NULL, training_only = TRUE, n_cores = NULL,
-                           grid_points = 50, quantile_range = c(0.01, 0.99), verbose = TRUE) {
+                           grid_points = 50, quantile_range = c(0.01, 0.99), verbose = TRUE,
+                           log_transform = FALSE, back_transform = "geometric",
+                           smearing_factor = 1) {
 
   log <- nm_get_logger("analysis.pdp.generic")
+  sf <- .nm_validate_back_transform(back_transform, smearing_factor)
   feature_names <- nm_extract_features(model)
   vars_for_pdp <- if (is.null(var_list)) feature_names else intersect(var_list, feature_names)
 
@@ -262,12 +321,18 @@ nm_pdp_generic <- function(df, model, var_list = NULL, training_only = TRUE, n_c
       # Explicitly export necessary internal functions and objects to workers
       .export = c(".LOGGER_NAME", "nm_get_logger", "nm_require", "%||%", "nm_predict", "nm_predict_h2o",
         "nm_predict_lgb", "nm_auto_target_mb", "nm_extract_features",
-        "nm_extract_features_h2o", ".create_pdp_grid", ".nm_pdp_grid_predict"),
+        "nm_extract_features_h2o", ".create_pdp_grid", ".nm_pdp_grid_predict",
+        ".nm_validate_back_transform", ".nm_back_transform_preds"),
       .packages = c("data.table", "lightgbm")
-    ) %dopar% .nm_pdp_grid_predict(var, X_df, model, quantile_range, grid_points)
+    ) %dopar% .nm_pdp_grid_predict(var, X_df, model, quantile_range, grid_points,
+                              log_transform = log_transform, back_transform = back_transform,
+                              smearing_factor = sf)
   } else {
     lapply(vars_for_pdp, function(var) {
-      out <- .nm_pdp_grid_predict(var, X_df, model, quantile_range, grid_points)
+      out <- .nm_pdp_grid_predict(var, X_df, model, quantile_range, grid_points,
+                                   log_transform = log_transform,
+                                   back_transform = back_transform,
+                                   smearing_factor = sf)
       if (verbose) pb$tick()
       out
     })
@@ -276,6 +341,161 @@ nm_pdp_generic <- function(df, model, var_list = NULL, training_only = TRUE, n_c
   return(dplyr::bind_rows(Filter(Negate(is.null), pieces)))
 }
 
+
+.nm_ale_one <- function(var, X_df, model, n_bins, quantile_range,
+                         log_transform, back_transform, smearing_factor) {
+  empty <- data.frame(
+    variable = character(0), value = numeric(0), ale = numeric(0),
+    bin_low = numeric(0), bin_high = numeric(0), n_bin = integer(0),
+    stringsAsFactors = FALSE
+  )
+  if (!is.numeric(X_df[[var]])) return(empty)
+  s <- as.numeric(X_df[[var]])
+  valid <- is.finite(s)
+  if (sum(valid) < 2) return(empty)
+  s_valid <- s[valid]
+  q_lo <- quantile_range[1]
+  q_hi <- quantile_range[2]
+  edges <- unique(as.numeric(stats::quantile(
+    s_valid, probs = seq(q_lo, q_hi, length.out = n_bins + 1L), na.rm = TRUE
+  )))
+  if (length(edges) < 2) return(empty)
+
+  in_range <- valid & s >= edges[1] & s <= edges[length(edges)]
+  X_in <- X_df[in_range, , drop = FALSE]
+  x_in <- s[in_range]
+  if (nrow(X_in) == 0) return(empty)
+
+  n_intervals <- length(edges) - 1L
+  bin0 <- findInterval(x_in, edges, rightmost.closed = TRUE) - 1L
+  bin0 <- pmin(pmax(bin0, 0L), n_intervals - 1L)
+
+  X_lo <- X_in
+  X_hi <- X_in
+  X_lo[[var]] <- edges[bin0 + 1L]
+  X_hi[[var]] <- edges[bin0 + 2L]
+
+  n_in <- nrow(X_in)
+  per_chunk <- 500000L
+  diffs <- numeric(0)
+  for (start in seq.int(1L, max(n_in, 1L), by = per_chunk)) {
+    end <- min(n_in, start + per_chunk - 1L)
+    if (start > n_in) break
+    X_pair <- rbind(X_lo[start:end, , drop = FALSE], X_hi[start:end, , drop = FALSE])
+    yhat <- as.numeric(nm_predict(model, X_pair, verbose = FALSE))
+    yhat <- .nm_back_transform_preds(
+      yhat, log_transform = log_transform, back_transform = back_transform,
+      smearing_factor = smearing_factor
+    )
+    m <- end - start + 1L
+    diffs <- c(diffs, yhat[(m + 1L):(2L * m)] - yhat[seq_len(m)])
+  }
+
+  deltas <- numeric(0)
+  bin_lows <- numeric(0)
+  bin_highs <- numeric(0)
+  values <- numeric(0)
+  n_bin <- integer(0)
+  for (k in seq_len(n_intervals)) {
+    mask <- bin0 == (k - 1L)
+    n_k <- sum(mask)
+    if (n_k == 0) next
+    d_k <- diffs[mask]
+    d_k <- d_k[is.finite(d_k)]
+    if (length(d_k) == 0) next
+    deltas <- c(deltas, mean(d_k))
+    bin_lows <- c(bin_lows, edges[k])
+    bin_highs <- c(bin_highs, edges[k + 1L])
+    values <- c(values, 0.5 * (edges[k] + edges[k + 1L]))
+    n_bin <- c(n_bin, n_k)
+  }
+  if (length(deltas) == 0) return(empty)
+
+  f_edge <- c(0, cumsum(deltas))
+  ale_raw <- 0.5 * (f_edge[-length(f_edge)] + f_edge[-1L])
+  ale_centered <- ale_raw - sum(n_bin * ale_raw) / sum(n_bin)
+
+  data.frame(
+    variable = var, value = values, ale = ale_centered,
+    bin_low = bin_lows, bin_high = bin_highs, n_bin = as.integer(n_bin)
+  )
+}
+
+#' Accumulated Local Effects (ALE)
+#'
+#' @description
+#' First-order Accumulated Local Effects (Apley & Zhu 2020). Unlike
+#' [nm_pdp()], ALE integrates local conditional finite differences within
+#' empirical quantile bins, so correlated meteorological covariates are
+#' evaluated on-manifold rather than extrapolated into unrealistic
+#' combinations.
+#'
+#' @param df Data frame containing the features (and optionally a
+#'        `set == "training"` column).
+#' @param model Trained model supported by [nm_predict()].
+#' @param var_list Features to evaluate; defaults to all model features
+#'        present in `df`.
+#' @param training_only If TRUE (default) and `df` has a `set` column, use
+#'        only the training rows.
+#' @param n_bins Target number of quantile bins. Default 20.
+#' @param quantile_range Lower and upper quantiles defining the evaluation
+#'        domain. Default `c(0.01, 0.99)`.
+#' @param log_transform If TRUE, the model predicts `log1p(y)` and
+#'        predictions are inverted before local effects are differenced.
+#' @param back_transform One of `"geometric"` (default), `"arithmetic"`, or
+#'        `"smearing"`; see [nm_pdp()].
+#' @param smearing_factor Duan (1983) smearing factor for
+#'        `back_transform = "smearing"`.
+#' @param n_cores Accepted for API symmetry; the R implementation runs
+#'        serially.
+#' @param verbose Emit informational messages when a feature is skipped.
+#'
+#' @return A data frame with columns `variable`, `value`, `ale`, `bin_low`,
+#'   `bin_high`, and `n_bin`, centred so the bin-count-weighted mean of
+#'   `ale` per variable is zero.
+#'
+#' @export
+nm_ale <- function(df, model, var_list = NULL, training_only = TRUE, n_bins = 20,
+                   quantile_range = c(0.01, 0.99), log_transform = FALSE,
+                   back_transform = "geometric", smearing_factor = 1,
+                   n_cores = NULL, verbose = TRUE) {
+  sf <- .nm_validate_back_transform(back_transform, smearing_factor)
+  nb <- suppressWarnings(as.integer(n_bins))[1]
+  if (is.na(nb) || nb < 1) stop("`n_bins` must be a positive integer.")
+  if (length(quantile_range) != 2 || any(!is.finite(quantile_range)) ||
+      quantile_range[1] < 0 || quantile_range[2] > 1 ||
+      !(quantile_range[1] < quantile_range[2])) {
+    stop("`quantile_range` must satisfy 0 <= lo < hi <= 1.")
+  }
+
+  feature_names <- nm_extract_features(model)
+  vars_for_ale <- if (is.null(var_list)) feature_names else intersect(var_list, feature_names)
+  X_df <- as.data.frame(df)
+  if (!"date_unix" %in% colnames(X_df) &&
+      any(c("date_unix", "day_julian", "weekday", "hour") %in% feature_names)) {
+    X_df <- .nm_add_date_vars_df(nm_process_date(X_df, verbose = FALSE))
+  }
+  X_df <- if ("set" %in% colnames(X_df) && training_only) {
+    X_df[X_df$set == "training", feature_names, drop = FALSE]
+  } else {
+    X_df[, feature_names, drop = FALSE]
+  }
+
+  pieces <- lapply(vars_for_ale, function(var) {
+    .nm_ale_one(var, X_df, model, nb, quantile_range, log_transform,
+                back_transform, sf)
+  })
+  pieces <- Filter(function(p) nrow(p) > 0, pieces)
+  empty <- data.frame(
+    variable = character(0), value = numeric(0), ale = numeric(0),
+    bin_low = numeric(0), bin_high = numeric(0), n_bin = integer(0),
+    stringsAsFactors = FALSE
+  )
+  if (length(pieces) == 0) return(empty)
+  out <- do.call(rbind, pieces)
+  row.names(out) <- NULL
+  out
+}
 
 #' Plot Partial Dependence Results (Smart Sort & Formatted)
 #'

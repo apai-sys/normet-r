@@ -16,9 +16,13 @@ utils::globalVariables(c(
   "synthetic", "synthetic_low", "synthetic_high",
   "effect_low", "effect_high", "contribution", "pdp_std", "theta_rad", "r",
   "weight", "donor", "site", ".x", "theta", "bin", "series", "low", "high",
-  "rolling_mean", "band_low", "band_high",
+  "rolling_mean", "rolling_std", "n_windows", "band_low", "band_high",
   # the embedding diagnostics' scatter and silhouette curve (aes() bindings)
   "x", "y", "group", "k", "silhouette",
+  # normalise v2: data.table columns and per-date accumulators
+  ".SD", "factual", "weather_effect", "paired", "mc_se", "z", "v",
+  # decomposition v2: names bound in the PSOCK coalition worker's environment
+  "norm_log_flag", "is_mult", "dates",
   # the SCM event-study plot (aes() binding)
   "period"
 ))

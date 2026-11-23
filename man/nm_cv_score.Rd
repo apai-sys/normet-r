@@ -2,19 +2,28 @@
 % Please edit documentation in R/nm_utils_cv.r
 \name{nm_cv_score}
 \alias{nm_cv_score}
-\title{Cross-Validate a Model with Walk-Forward Splits}
+\title{Train and evaluate the configured backend across temporal CV folds}
 \usage{
 nm_cv_score(
   df,
   target = "value",
   covariates = NULL,
   backend = "lightgbm",
+  strategy = "walk_forward",
   n_splits = 5,
   gap = 0,
+  embargo = 0,
   test_size = NULL,
   max_train_size = NULL,
   statistic = NULL,
   model_config = NULL,
+  impute = "none",
+  max_gap = 6,
+  circular_cols = NULL,
+  log_transform = FALSE,
+  back_transform = "arithmetic",
+  include_pooled = FALSE,
+  return_oof = FALSE,
   seed = 7654321,
   verbose = FALSE,
   date_col = "date"
@@ -29,9 +38,15 @@ nm_cv_score(
 
 \item{backend}{Character. Model backend. Default \code{"lightgbm"} (or \code{"h2o"}).}
 
+\item{strategy}{\code{"walk_forward"} (default, forward-chaining) or
+\code{"blocked"} (contiguous blocks covering the full record).}
+
 \item{n_splits}{Integer. Number of CV folds. Default 5.}
 
-\item{gap}{Integer. Gap between train/test. Default 0.}
+\item{gap}{Integer. Gap between train/test for the walk-forward splitter.}
+
+\item{embargo}{Integer. Rows purged around each validation block for
+\code{strategy = "blocked"}; when 0, \code{gap} is used instead.}
 
 \item{test_size}{Integer. Test size per fold. NULL auto-calculates.}
 
@@ -41,6 +56,26 @@ nm_cv_score(
 
 \item{model_config}{List. Backend training configuration.}
 
+\item{impute}{\code{"none"} (default), \code{"median"}, \code{"train_median"}
+or \code{"time_interp"}: predictor imputation fitted within each fold's
+training rows only. The target is never imputed.}
+
+\item{max_gap}{Maximum gap length for \code{"time_interp"}. Default 6.}
+
+\item{circular_cols}{Optional columns interpolated on the circle (degrees).}
+
+\item{log_transform}{Fit each fold on \code{log1p(target)} and score the
+original units after inversion.}
+
+\item{back_transform}{\code{"arithmetic"} (default), \code{"smearing"} or
+\code{"geometric"} inversion rule when \code{log_transform = TRUE}.}
+
+\item{include_pooled}{Append a \code{fold = "pooled"} row scored over all
+concatenated out-of-fold predictions.}
+
+\item{return_oof}{Return \code{list(cv = <table>, oof = <frame>)} with the
+out-of-fold \code{date}, \code{observed}, \code{predicted} and \code{fold}.}
+
 \item{seed}{Integer. Random seed. Default 7654321.}
 
 \item{verbose}{Logical. Print progress.}
@@ -48,8 +83,9 @@ nm_cv_score(
 \item{date_col}{Character. Date column name. Default \code{"date"}.}
 }
 \value{
-A data frame with one row per fold, containing metrics and metadata.
+A data frame with one row per fold, or a list with the CV table
+and the OOF frame when \code{return_oof = TRUE}.
 }
 \description{
-Train and evaluate the configured backend across walk-forward CV folds.
+Train and evaluate the configured backend across temporal CV folds
 }

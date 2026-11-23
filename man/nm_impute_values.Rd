@@ -4,9 +4,31 @@
 \alias{nm_impute_values}
 \title{Impute Missing Values (data.table version)}
 \usage{
-nm_impute_values(dt, dropna)
+nm_impute_values(
+  dt,
+  dropna = TRUE,
+  strategy = c("median", "train_median", "time_interp", "none"),
+  max_gap = 6,
+  circular_cols = NULL,
+  within_split = TRUE
+)
 }
 \description{
-\code{nm_impute_values} imputes or removes missing values using data.table.
+\code{nm_impute_values} handles missing values in a prepared frame. With
+\code{dropna = TRUE} it drops rows whose target (\code{value}) is missing;
+predictor gaps are handled by \code{strategy}:
+\itemize{
+\item \code{"median"} (default) fills numeric gaps from the full-frame
+median and categorical gaps from the full-frame mode;
+\item \code{"train_median"} fits the same statistics on the
+\code{"training"} rows only, so held-out rows never leak into the fills;
+\item \code{"time_interp"} interpolates short interior gaps
+(\code{max_gap}) along the date-ordered series -- per contiguous run of
+one \code{set} label when \code{within_split = TRUE}, on the circle via
+\code{sin}/\code{cos} for \code{circular_cols} -- then fills whatever
+remains with training medians;
+\item \code{"none"} leaves predictor gaps intact for tree backends with
+native missing-value routing.
+}
 }
 \keyword{internal}

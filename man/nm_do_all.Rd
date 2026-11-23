@@ -22,6 +22,23 @@ nm_do_all(
   memory_save = TRUE,
   verbose = TRUE,
   log_transform = FALSE,
+  impute = "median",
+  max_gap = 6,
+  embargo = NULL,
+  cross_fit = FALSE,
+  cv_folds = 5,
+  back_transform = "geometric",
+  smearing_factor = NULL,
+  paired = FALSE,
+  paired_floor = 1e-06,
+  return_quantiles = NULL,
+  return_mc_se = FALSE,
+  stratify_by = NULL,
+  conditional_k = NULL,
+  conditional_on = NULL,
+  resample_pools = NULL,
+  sampling = "iid",
+  block_hours = NULL,
   cache_dir = NULL,
   ...
 )
@@ -66,6 +83,61 @@ every result column (observed, normalised, quantiles) is back-transformed
 through \code{expm1}, so the output is in the original units and non-negative
 by construction. The \code{df_prep} returned is the frame the model was trained
 on (the log1p target). See \code{\link{nm_log1p_target}}.}
+
+\item{impute}{Predictor imputation strategy passed to
+\code{\link{nm_prepare_data}}: \code{"median"} (default),
+\code{"train_median"}, \code{"time_interp"} or \code{"none"}.}
+
+\item{max_gap}{Maximum interior gap length filled by \code{"time_interp"}.
+Default 6.}
+
+\item{embargo}{Rows purged around contiguous testing blocks in the
+ordinary split. \code{NULL} (default) means 0 there and 24 for
+cross-fitting.}
+
+\item{cross_fit}{Logical. If TRUE, run temporally blocked, embargoed
+out-of-fold normalisation via \code{\link{nm_crossfit_normalise}}
+and return its result as \code{model} (class
+\code{"nm_crossfit_result"}) alongside the normalised frame.
+Default FALSE.}
+
+\item{cv_folds}{Number of contiguous blocks for \code{cross_fit = TRUE}.
+Default 5.}
+
+\item{back_transform}{Passed to \code{\link{nm_normalise}}:
+\code{"geometric"} (default), \code{"arithmetic"} or \code{"smearing"}.}
+
+\item{smearing_factor}{Optional fixed Duan smearing factor for
+\code{back_transform = "smearing"}; computed from the training
+residuals when \code{NULL}.}
+
+\item{paired}{Logical or \code{"additive"}/\code{"ratio"}/\code{"log_ratio"}.
+Also produce a paired anomaly-preserving series. Default FALSE.}
+
+\item{paired_floor}{Near-zero denominator floor for \code{paired = "ratio"}.
+Default 1e-6.}
+
+\item{return_quantiles}{Optional quantile levels (e.g. \code{c(0.1, 0.9)})
+to return per-timestamp uncertainty columns.}
+
+\item{return_mc_se}{Logical. Return the Monte-Carlo standard error of the
+normalised mean. Default FALSE.}
+
+\item{stratify_by}{Optional stratification key(s) for the resampling pool.}
+
+\item{conditional_k}{Integer. Number of nearest-neighbour pool rows
+considered for conditional resampling.}
+
+\item{conditional_on}{Named list of column/value filters applied to the
+resampling pool.}
+
+\item{resample_pools}{Named list of external resampling pools, keyed by a
+pool column (see \code{\link{nm_normalise}}).}
+
+\item{sampling}{Resampling scheme: \code{"iid"} (default),
+\code{"block"} or \code{"conditional"}.}
+
+\item{block_hours}{Block length in hours for \code{sampling = "block"}.}
 
 \item{cache_dir}{Character. Directory for on-disk result caching. If NULL (default),
 caching is disabled. When set, a hit on a matching cache key skips training

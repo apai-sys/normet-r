@@ -10,12 +10,23 @@ nm_generate_resampled(
   replace,
   seed,
   resample_df,
-  resample_pools = NULL
+  resample_pools = NULL,
+  df_strata = NULL,
+  pool_strata_map = NULL,
+  knn_map = NULL,
+  sampling = "iid",
+  block_hours = NULL,
+  base_seed = NULL,
+  sample_pos = 0L
 )
 }
 \description{
 Variables that are columns of a \code{resample_pools} pool are drawn from that
 pool (whole rows, independently of \code{resample_df}); the rest from
 \code{resample_df}. See \code{\link{nm_normalise_lgb}}'s \code{resample_pools}.
+}
+\details{
+The optional arguments select the v2 sampling schemes; their defaults
+reproduce the historical iid draw bit for bit.
 }
 \keyword{internal}

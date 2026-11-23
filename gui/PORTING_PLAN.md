@@ -1071,6 +1071,284 @@ as a single block.
   inversion on the bundled example tdumps). No walk or PDF rebuild: the branch
   changes no manual text or figure.
 
+## R-own port of normet-py feature/prep-model-eval-v2, Phase 1: normalise v2
+
+- Source: normet-py `feature/prep-model-eval-v2` at `d20b836` (the normalise,
+  diagnostics and cross-fit sources last moved at `58a79db`/`9a9ec19`; the
+  blocked-CV source at `29dfefa`). Phase 1 changes no vendored file: the
+  vendored tree still matches the `74af4e0` sync below. The branch has since
+  advanced to `d20b836`, whose GUI-side changes (the per-receptor tdump
+  work-directory fix, the `physics` flag in `nm/io/trajectory.py`, the causal
+  modules and one new transport test) are a separate sync; the live
+  `vendor_py_gui.py --check` therefore reports **6 of 104** files would change
+  until that sync is recorded.
+- `R/nm_norm_normalise_v2.r` (new) holds the shared engine and its
+  building blocks: pool-stream hashing, stratified/kNN/block draws,
+  iid/balanced sampling, the three back-transform modes with Duan's factor,
+  paired estimation, quantiles and per-date MC standard errors.
+  `R/nm_norm_crossfit.r` (new) adds `nm_crossfit_normalise()` with its
+  fold-local imputation; `R/nm_norm_diagnostics.r` (new) adds
+  `nm_diagnose_normalisation()` and `nm_support_audit()`.
+  `R/nm_utils_cv.r` gains `nm_blocked_time_cv()`. The public backends
+  (`nm_normalise_lgb`, `nm_normalise_h2o`, `nm_normalise_auto`) forward the
+  new options; `nm_generate_resampled()` gains the draw schemes while its
+  default iid draws stay bit-identical to the legacy code. `FNN` is added to
+  Suggests for the kNN paths, with a brute-force fallback.
+- Numeric comparison against the Python branch, on matched fixtures and
+  deterministic stand-in models: the no-resample engine agrees to
+  ~2.2e-16 on `observed`, `normalised`, quantiles, `mc_se`, `factual`,
+  `weather_effect` and `paired` in geometric, arithmetic and smearing modes
+  and all three paired modes (the paired helper itself: 0, 0, 2.2e-16).
+  Duan's phi matches exactly (1.064078). `nm_blocked_time_cv()` reproduces
+  numpy `array_split` + embargo fold-for-fold (233/233 rows on the
+  comparison fixture). `nm_support_audit()` now matches scipy on marginal
+  support, per-column fractions, extrapolation rate and the kNN threshold to
+  ~1e-15; the FNN pool-internal query uses `k` (FNN excludes self, while
+  scipy's `k+1` query counts the zero self-distance).
+- Tests: `tests/testthat/test-normalise-v2.r` (new, 212 expectations)
+  covers back-transform/Duan/paired helpers, Jensen ordering, balanced full
+  cycles and variance reduction, conditional-kNN cycles, block contiguity,
+  batch/memory path parity with duplicate dates, pool isolation and
+  `conditional_on`, strata derivation and stratified draws, blocked CV,
+  support audit, diagnostics (clean vs leaky/shifted) and cross-fit fold
+  coverage/smearing. Full R suite: **1415 passed, 0 failed, 0 skipped**
+  (19 optional-package warnings, unchanged).
+- Check: `R CMD build .` and `R CMD check --as-cran normet_0.3.1.tar.gz`
+  give **0 ERROR, 0 WARNING, 3 NOTEs** — the new-submission note, the
+  unverifiable local clock (future file timestamps) and local HTML Tidy, as
+  in `cran-comments.md`. GUI suite: **261 passed, 1 skipped** (unchanged;
+  nothing vendored moved).
+- R package version moves to 0.3.1 (development after the submitted 0.3.0);
+  `DESCRIPTION`, `CITATION.cff` and `NEWS.md` agree.
+
+## R-own port of normet-py feature/prep-model-eval-v2, Phase 2: decomposition, PDP/ALE and rolling v2
+
+- Source: normet-py `feature/prep-model-eval-v2` at `d20b836`. The
+  decomposition sources last moved at `768ab1e` (with the review fixes at
+  `d875dc9`); the PDP/ALE and rolling sources at `9a9ec19`/`58a79db`.
+  Phase 2 changes no vendored file, so the live `vendor_py_gui.py --check`
+  stays at **6 of 104** files (the separate GUI sync still pending).
+- `R/nm_norm_decom_v2.r` (new) holds the shared v2 engine: calendar-aware
+  stage strata, analytic base, LMDI/output-scale finalisation, the exact and
+  antithetic-sampled coalition core, diagnostics/uncertainty result
+  assembly, physical-group suggestion, event Shapley, TreeSHAP,
+  attribution comparison, second-order Shapley interactions, cross-fitting
+  and ALE. `R/nm_norm_decom.r` rewires `nm_decompose()`, `nm_decom_emi()`
+  and `nm_decom_met()` onto it; `R/nm_model_pdp.r` adds the log-space
+  back-transforms and `nm_ale()`; `R/nm_norm_rolling.r` is rewritten with
+  floor-day windows, window-local pools, forwarded v2 sampling options,
+  per-window refits and summary columns.
+- Numeric comparison against the Python branch on one shared fixture, with
+  a LightGBM model trained in Python and loaded by both sides (lightgbm
+  4.6.0 on each): predictions agree to **2.8e-13**; `observed`,
+  `predicted` and `residual` to 2.3e-13; the analytic `emi_base` is
+  **identical** and both sides' `emi_noise` is exactly 0. Over 600
+  resamples, the Monte Carlo columns agree within sampling error — the
+  largest |z| of `diff / sqrt(se_R^2 + se_py^2)` is 2.73 across
+  `emi_total`, `ws`, `t2m` and `blh` (mean |z| 0.70–0.88), and the
+  emission components differ by at most 1.68 against a column SD of
+  23.05. Both implementations close exactly:
+  `predicted = emi_total + met_explained`,
+  `met_noise = met_total - met_base - met_explained`, and
+  `emi_base + components + emi_noise = emi_total`.
+- Tests: `tests/testthat/test-decomposition-v2.r` (new, 94
+  expectations) covers group suggestion and QC exclusion, calendar strata
+  activation, exact base, diagnostics, multiplicative LMDI met/emi closure,
+  paired uncertainty with preserved point estimates, exact Shapley
+  interactions, event Shapley, historical emission column order,
+  zero-resample quantile parity, TreeSHAP with groups,
+  `nm_compare_attributions()`, cross-fit stitching and training-only
+  imputation, ALE, PDP log back-transform and rolling option forwarding.
+  Full R suite: **1509 passed, 0 failed, 0 skipped** (19 optional-package
+  warnings, unchanged).
+- Check: `R CMD build .` and `R CMD check --as-cran normet_0.3.1.tar.gz`
+  give **0 ERROR, 0 WARNING, 3 NOTEs** (the new-submission, future
+  timestamps and local HTML Tidy notes). The new exports are documented
+  and in `NAMESPACE`; `MET_PHYSICAL_GROUPS` ships as a documented
+  exported object. GUI suite: **261 passed, 1 skipped** (unchanged).
+
+## R-own port of normet-py feature/prep-model-eval-v2, Phase 3: metrics, CV and probabilistic verification
+
+- Source: normet-py `feature/prep-model-eval-v2` at `d20b836` (the metrics,
+  CV and verification commit is `aea1da9`, with the review fixes at
+  `29dfefa`). No vendored file changes; `vendor_py_gui.py --check` remains
+  at **6 of 104**.
+- `R/nm_utils_metrics.r` carries the extended statistics
+  (`NSE`/`R2_oos`, `KGE`, `NRMSE`, `FB`/`FE`, `MG`/`VG`, `Spearman`,
+  `slope`/`intercept`), the `effective_n` adjustment and the rewritten
+  grouped/log-aware `nm_modStats()`. `R/nm_utils_metrics_v2.r` (new) adds
+  `nm_exceedance_stats()` and `nm_compare_models()`.
+  `R/nm_utils_metrics_ext.r` keeps `nm_modStats_grouped()` and gains the
+  `weekday_start` label rule. `R/nm_utils_cv.r` rewires `nm_cv_score()`
+  onto the blocked splitter with embargo, fold-local imputation, log
+  fitting, pooled scoring and OOF output. `R/nm_verification.r` adds
+  `nm_fair_crps_from_samples()`, `nm_crps_skill_score()`,
+  `nm_interval_score()`, `nm_interval_coverage()`,
+  `nm_pit_diagnostics()` and `nm_calibration_curve()`.
+- Numeric comparison against the Python branch on one deterministic
+  fixture: every requested statistic agrees to **7.1e-15** or better (most
+  exactly); `effective_n` gives an identical `r`, p-value and star
+  rating. The contingency table agrees to **5.6e-16**. `compare_models`'s
+  scores, difference, DM statistic and p-value are **identical** to
+  5.1e-15 (the bootstrap interval differs by design, R RNG vs numpy).
+  Fair CRPS agrees to **1.7e-16**; the skill score, interval score and
+  coverage are exact. The randomized PIT differs in its random draw
+  (mean 0.5033 vs 0.5026, KS 0.2439 vs 0.2460) but reaches the same
+  diagnosis; the calibration curve's bins and columns agree to
+  **3.6e-15**.
+- Tests: `tests/testthat/test-metrics-v2.r` (new, 72 expectations)
+  covers the extended scores, the AR(1) effective-n effect, weekday and
+  log-smearing `nm_modStats()`, exceedance contingency, the
+  block-bootstrap/DM comparison, explicit truth scales, blocked CV with
+  fold-local imputation and OOF output, the untouched validation target,
+  and the Fair-CRPS/interval/PIT/calibration suite. Full R suite:
+  **1568 passed, 0 failed, 0 skipped** (25 warnings: the 19 baseline
+  optional-package warnings plus six `RhpcBLASctl` notices from the two
+  CV tests' models).
+- Check: `R CMD build .` and `R CMD check --as-cran normet_0.3.1.tar.gz`
+  give **0 ERROR, 0 WARNING, 3 NOTEs** once the one WARNING this check
+  surfaced was fixed: an Rd cross-reference to a `'0, 1'` range in
+  `nm_pit_diagnostics()`'s `n_bins` documentation (the parameter text was
+  reworded and the Rd regenerated). The same three NOTEs as before. GUI
+  suite unchanged at **261 passed, 1 skipped**; nothing vendored moved.
+
+## R-own port of normet-py feature/prep-model-eval-v2, Phase 4: preparation, feature engineering, model evaluation and pipelines
+
+- Source: normet-py `feature/prep-model-eval-v2` at `d20b836`, merged to
+  main as `e5199e9`: `27deaec` (preparation and feature engineering),
+  `e2b3cb3` (model evaluation), `80b1197` (exports and the v2 test
+  suite), `29dfefa` (review fixes), `32b8191` (pipeline wiring) and
+  `d20b836` (the `build_model` imputation default). No vendored file
+  changes; `vendor_py_gui.py --check` remains at **6 of 104**.
+- `R/nm_utils_prepare.r` carries the v2 data layer: dedup modes, strict
+  covariates, split-local imputation (`train_median`, `time_interp` with
+  `max_gap` and circular degrees), the blocked split with embargo, and
+  UTC/local calendar features. `R/nm_utils_featureeng.r` adds the freq
+  grid for lags, rolling windows and lag diagnostics, pairwise ACF/PACF,
+  met physics features and AQ screening; `R/nm_utils_features.r` adds
+  `nm_model_feature_names()` and `nm_permutation_importance()`;
+  `R/nm_model_io.r` adds the JSON metadata sidecar;
+  `R/nm_model_predict.r` adds `strict_features`;
+  `R/nm_backend_lightgbm.r` adds objectives, blocked CV, sample weights
+  and native NaN; `R/nm_model_train.r` forwards the new options;
+  `R/nm_pipeline_do_all.r` adds `cross_fit` and the block-bootstrap /
+  cross-fit uncertainty modes; `R/nm_pipeline_multisite.r` adds
+  `reference_pool` and `on_error`.
+- Numeric comparison against the Python branch on one deterministic
+  fixture (60 hourly rows with a gap): dedup first/last/mean values,
+  split-local `time_interp`, UTC/local calendar features and gap-aware
+  lag features are **identical**; rolling means agree to **1.3e-15**;
+  ACF to **4.4e-16**, PACF to **5.1e-12**, raw CCF to **6.1e-16**; met
+  physics to **4.6e-13**; AQ screening's cleaned target and
+  meteorological column and all six flags are identical, globally and per
+  station. The pre-whitened CCF first diverged because R's `stats::ar`
+  (Yule–Walker) chose a different order on the gappy grid;
+  `.nm_prewhiten()` now selects the order with the same OLS/AIC search
+  as statsmodels' `ar_select_order(glob = FALSE)` (one shared hold-back
+  window, AIC on the Gaussian likelihood) and agrees to **8.4e-7**, with
+  the same peak lag (12). Feature order and strict prediction, the
+  metadata round-trip, permutation importance, the LightGBM objective /
+  weight / native-NaN paths, `do_all(cross_fit = TRUE)`,
+  `do_all_unc()`'s block bootstrap and cross-fit ensemble (both CI
+  methods, the seed-keyed weights) and the multisite pooled reference
+  pool were exercised in the tests.
+- Tests: `tests/testthat/test-prep-model-eval-v2.r` (new, 105
+  expectations) covers dedup modes, strict covariates, split-local
+  interpolation and max-gap fallback, UTC/local calendar features,
+  gap-spaced lags/rolling/lag diagnostics, screening with and without a
+  group column, Celsius/Kelvin met physics, feature order and strict
+  prediction, block permutation importance, LightGBM objectives,
+  weights, native NaN and config validation, the metadata sidecar
+  round-trip, `cross_fit`, prep forwarding, block bootstrap with both CI
+  methods and uniform weighting, the cross-fit ensemble's weight column,
+  and the multisite pooled pool with its `on_error`/`reference_pool`
+  validation. Full R suite: **1673 passed, 0 failed, 0 skipped** (43
+  warnings: the optional-package `RhpcBLASctl` notices from each
+  LightGBM fit, one data.table shallow-copy notice, and the baseline).
+- Check: `R CMD build .` and `R CMD check --as-cran normet_0.3.1.tar.gz`
+  give **0 ERROR, 0 WARNING, 3 NOTEs** (the same three as before). GUI
+  suite unchanged at **261 passed, 1 skipped**; nothing vendored moved.
+
+## Sync with normet-py main at e5199e9 (Transport Studio physics and per-receptor tdumps)
+
+- Vendored from normet-py `e5199e9` (the merge of `feature/prep-model-eval-v2`
+  at `d20b836`). Gate: **0 of 104 file(s)** would change. Six vendored files:
+  `trajectory_window.py` (pass `physics=True` to the build and the run; one
+  work directory per receptor, because timestamp-named tdumps overwrote each
+  other across sites; recursive `rglob` feeds every site's tdump to the
+  Layer-2 analyses), `nm/io/trajectory.py` (the `physics` opt-in gate on the
+  Layer-1 columns and their horizon slices), `nm/causal/prediagnostics.py`
+  (`se_type` defaults to `"ols"`), `nm/causal/inference.py` (`zeta_omega`
+  `None` handling), `nm/causal/bands.py` (small-pool block days) and
+  `tests/test_gui_transport.py` (the per-receptor tdump regression test).
+- R-own bridge and feature plumbing to match: `gui/normet_r_gui/nm/_r.py`
+  accepts and forwards `physics` in `build_trajectory_features()` and
+  `run_back_trajectories()`; `R/nm_io_trajectory.r` gives
+  `nm_trajectory_features()`, `nm_build_trajectory_features()` and
+  `nm_run_back_trajectories()` a `physics = TRUE` argument, omitting
+  straightness, the inflow/mean-bearing sine/cosine pair, `rain_mm`,
+  `blh_contact_frac`, `footprint_<name>` and the per-horizon
+  `rain_mm_*`/`footprint_*` columns when `FALSE`, and keying the endpoint
+  dedupe on the whole trajectory (start coordinates and id, not just the
+  arrival time and release height) so two receptors' timestamp-named files
+  both survive.
+- GUI suite: **262 passed, 1 skipped** (261 before; the added test is
+  `test_each_receptor_keeps_its_own_tdumps`). Full R suite: **1818 passed,
+  0 failed, 0 skipped**. No walk or PDF rebuild: the sync changes no manual
+  text or figure, and the manual's number-patched captions are untouched.
+
+## R-own port of normet-py feature/prep-model-eval-v2, Phase 5: donor screening, honest DiD, conformal and harmonic counterfactuals, transport plots
+
+- Source: normet-py `feature/prep-model-eval-v2` at `d20b836`, merged to
+  main as `e5199e9` (the parity worktree is at `e5199e9`). No further
+  vendored file changes; `vendor_py_gui.py --check` stays at **0 of 104**.
+- `R/nm_analysis_transport.r` gains `nm_screen_donor_transport()` (the
+  `"donor_back"` spillover and `"treated_back"` upwind screens against
+  BLH-coupled trajectories) and `nm_is_trajectory_qc_column()` /
+  `TRAJ_QC_SUFFIXES`. `R/nm_causal_spatial.r` gains `nm_screen_donors()`
+  (donut distance band, compass sectors, transport screen, with kept/dropped
+  donors and reasons) and `nm_donut_hole_sensitivity()` (refits the chosen
+  SCM backend by radius and for the transport-screened pool, retaining the
+  fits). `R/nm_causal_pre_trend.r` gains `se_type = "hac"` with Newey-West
+  mean and slope standard errors, `nm_honest_did_bounds()` (Rambachan-Roth
+  relative-magnitude, level-magnitude and smoothness bounds, Imbens-Manski
+  uniform intervals, exact breakdown values). `R/nm_causal_inference.r` gains
+  `nm_conformal_inference()` (refitting conformal p-values and intervals for
+  a panel intervention, mean or L_q statistic, circular or iid permutations).
+  `R/nm_counterfactual_harmonic.r` (new) carries
+  `nm_harmonic_counterfactual()`, `nm_harmonic_fit()`,
+  `nm_harmonic_predict()` and `nm_harmonic_evaluate()` (168-cell
+  day-of-week x hour calendar model, trend, Fourier harmonics, holiday
+  indicator and standardised/quadratic covariates; time-blocked Ridge CV;
+  parametric or moving-block bootstrap bounds; HAC net-impact SE).
+  `R/nm_plotting.r` adds `nm_plot_receptor_grid()`,
+  `nm_plot_trajectory_clusters()`, `nm_plot_footprint_inversion()`,
+  `nm_plot_shapley_interactions()` and `nm_plot_honest_did()`.
+- Numeric comparison against the Python branch on deterministic fixtures:
+  the transport donor screen and `screen_donors()` agree exactly; the donut
+  sensitivity's ATT agrees to **6.9e-4** (the ASCM backend's tolerance) and
+  its donor counts and specifications match; the honest-DiD bounds, intervals
+  and breakdown values agree to **3.6e-15**; the harmonic counterfactual's
+  coefficients, baseline and impact agree to **1.74e-12**; conformal
+  inference's ATT agrees to ~**1e-4**, its p-value is identical, and its
+  interval ends agree to ~**2e-3**.
+- Tests: `tests/testthat/test-transport-causal-v2.r` (new, 135
+  expectations) covers the QC-column test and both transport screens, the
+  donut and combined-donor specifications and reasons, honest-DiD nesting
+  and null breakdowns, HAC pre-trend, conformal bracketing/pointwise bands
+  and permuted-null p-values, the harmonic model's step recovery, BAU
+  equality, covariate scaling/quadratics and block bootstrap, and the five
+  plotting helpers. `test-trajectory.r` adds the `physics = FALSE`
+  column-set test and the two-receptor endpoint regression; `test-pre-trend.r`
+  expects the new `se_slope`/`se_type`/`hac_lags` fields. Full R suite:
+  **1818 passed, 0 failed, 0 skipped** (43 warnings: the optional-package
+  `RhpcBLASctl` notices, one data.table shallow-copy notice and the
+  baseline).
+- Check: `R CMD build .` and `R CMD check --as-cran normet_0.3.1.tar.gz`
+  give **0 ERROR, 0 WARNING, 3 NOTEs** (the same new-submission, future
+  timestamps and local HTML Tidy notes). GUI suite: **262 passed,
+  1 skipped**.
+
 ## Local setup used here
 - R 4.3 + normet installed from this repo (`R CMD INSTALL .`), lightgbm R package
   built from GitHub source (`Rscript build_r.R` in microsoft/LightGBM).

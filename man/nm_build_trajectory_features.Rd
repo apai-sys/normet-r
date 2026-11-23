@@ -16,7 +16,8 @@ nm_build_trajectory_features(
   fallback_height_m = 1500,
   decay_hours = NULL,
   scavenging_coeff = NULL,
-  horizons_h = NULL
+  horizons_h = NULL,
+  physics = TRUE
 )
 }
 \arguments{
@@ -38,6 +39,10 @@ output, so it joins straight onto a date-keyed panel. Default \code{"date"}.}
 \item{horizons_h}{Optional list of backward age windows \code{c(h_start, h_end)}
 forwarded to \code{\link{nm_trajectory_features}} for multi-scale
 slices.}
+
+\item{physics}{Logical. Emit the Layer-1 physical descriptors (see
+\code{\link{nm_trajectory_features}}). Default \code{TRUE}; set \code{FALSE} for
+the smaller path/height/residence predictor set.}
 }
 \value{
 A data.frame with a \code{date_col} column (receptor timestamp) and one

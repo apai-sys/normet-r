@@ -17,7 +17,19 @@ nm_normalise_lgb(
   verbose = TRUE,
   n_cores = NULL,
   return_quantiles = NULL,
-  resample_pools = NULL
+  resample_pools = NULL,
+  conditional_on = NULL,
+  conditional_k = NULL,
+  stratify_by = NULL,
+  back_transform = "geometric",
+  smearing_factor = NULL,
+  return_mc_se = FALSE,
+  paired = FALSE,
+  paired_floor = 1e-06,
+  sampling = "iid",
+  block_hours = NULL,
+  log_transform = FALSE,
+  batch_size = NULL
 )
 }
 \arguments{
@@ -79,10 +91,68 @@ the expectation over the \emph{average} conditions in it -- with
 trajectory features among the variables, over the average air mass.
 \code{list(transport = clean_hours[, traj_cols])} sets a reference air
 mass instead while the local weather is still drawn from the whole record.}
+
+\item{conditional_on}{Named list, or NULL (default). Filter the resampling
+pool to rows matching \code{{column: condition}}, where a condition is a
+scalar, a vector of allowed values, or a function returning a logical
+vector. The filter applies to \code{resample_df} only, never to the
+extra pools.}
+
+\item{conditional_k}{Positive integer, or NULL (default). kNN
+on-manifold resampling: each row draws from the \code{k} nearest pool
+rows in the fixed numerical covariates (those not resampled), so
+combinations physically inconsistent with the held-fixed conditions are
+never synthesised. Combines with \code{stratify_by} to search within the
+same stratum.}
+
+\item{stratify_by}{Character vector, or NULL (default). Stratum column(s)
+constraining each row to resample only from pool rows sharing its
+stratum, e.g. \code{"month"}, \code{"season"}, \code{"hour"},
+\code{"weekday"} (derived from \code{date} when absent) or a column such
+as \code{"traj_cluster"}.}
+
+\item{back_transform}{Retransformation mode when \code{log_transform=TRUE}:
+\code{"geometric"} (default; average in log1p space and invert once),
+\code{"arithmetic"} (invert every draw before averaging), or
+\code{"smearing"} (arithmetic with Duan's correction factor).}
+
+\item{smearing_factor}{Positive number, or NULL (default). Explicit Duan
+factor for \code{back_transform="smearing"}; when NULL it is estimated
+from the held-out (or else training) residuals.}
+
+\item{return_mc_se}{Logical. If TRUE and \code{aggregate=TRUE}, append a
+per-date \code{mc_se} column: the Monte Carlo standard error
+\code{sd(draws)/sqrt(n_samples)} of \code{normalised}.}
+
+\item{paired}{FALSE (default), TRUE, or one of \code{"additive"},
+\code{"ratio"}, \code{"log_ratio"}. Appends \code{factual},
+\code{weather_effect} and \code{paired} columns; the paired series
+preserves short-term anomalies while removing the meteorological level.
+Requires \code{aggregate=TRUE}.}
+
+\item{paired_floor}{Positive denominator guard for \code{paired="ratio"}.}
+
+\item{sampling}{\code{"iid"} (default) or \code{"balanced"} (cyclic
+balanced permutations, which remove duplicate-draw noise and give exact
+population means on a full cycle).}
+
+\item{block_hours}{Positive integer, or NULL (default). When greater than
+1, draw contiguous weather blocks of this many rows instead of isolated
+timestamps, preserving the temporal coherence of lag/rolling features.}
+
+\item{log_transform}{Logical. \code{df} and the model are on the
+\code{log1p} scale; the result is returned in the original units by the
+selected \code{back_transform}.}
+
+\item{batch_size}{Integer, or NULL (default). Samples per batch; NULL
+derives it from the frame's footprint when \code{memory_save=TRUE} and
+uses one batch otherwise.}
 }
 \value{
 A data frame with normalised results. If \code{return_quantiles}
-is set, includes one \code{qXXX} column per requested quantile.
+is set, includes one \code{qXXX} column per requested quantile. If
+\code{paired} is set, includes \code{factual}, \code{weather_effect}
+and \code{paired}. If \code{return_mc_se} is set, includes \code{mc_se}.
 }
 \description{
 A lightweight normalisation path for lightgbm models. Unlike the H2O path,

@@ -4,7 +4,13 @@
 \alias{nm_Stats}
 \title{Compute Statistics from DataFrame Columns}
 \usage{
-nm_Stats(df, mod = "value_predict", obs = "value", statistic = NULL)
+nm_Stats(
+  df,
+  mod = "value_predict",
+  obs = "value",
+  statistic = NULL,
+  effective_n = FALSE
+)
 }
 \arguments{
 \item{df}{Input data frame containing columns with predictions and observations.}
@@ -14,6 +20,9 @@ nm_Stats(df, mod = "value_predict", obs = "value", statistic = NULL)
 \item{obs}{Column name with ground-truth observations. Default is "value".}
 
 \item{statistic}{A character vector of metrics to compute. If NULL, a default set is used.}
+
+\item{effective_n}{Logical. If TRUE, adjust the two-sided p-value of \code{r}
+for lag-1 serial autocorrelation using Bartlett's effective sample size.}
 }
 \value{
 A single-row data frame with the requested statistics.

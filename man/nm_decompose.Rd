@@ -28,7 +28,14 @@ nm_decompose(
   attribution = NULL,
   n_permutations = NULL,
   resample_pools = NULL,
-  conditional_on = NULL
+  conditional_on = NULL,
+  stratify_by = NULL,
+  conditional_k = NULL,
+  exact_base = FALSE,
+  include_diagnostics = FALSE,
+  return_uncertainty = FALSE,
+  scale = "additive",
+  log_transform = FALSE
 )
 }
 \arguments{
@@ -94,6 +101,14 @@ for \code{method = "emission"}).}
 
 \item{resample_pools, conditional_on}{Forwarded to
 \code{\link{nm_decom_met}} or \code{\link{nm_decom_emi}}.}
+
+\item{stratify_by, conditional_k}{Forwarded to
+\code{\link{nm_decom_met}} or \code{\link{nm_decom_emi}}; see
+\code{\link{nm_normalise}} for their meaning.}
+
+\item{exact_base, include_diagnostics, return_uncertainty, scale, log_transform}{Forwarded to \code{\link{nm_decom_met}} or
+\code{\link{nm_decom_emi}}; \code{exact_base} applies to
+\code{method = "emission"} only. See those functions.}
 }
 \value{
 A data frame with the decomposed components.

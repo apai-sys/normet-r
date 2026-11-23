@@ -10,7 +10,8 @@ nm_add_lag_features(
   lags,
   group_col = NULL,
   date_col = "date",
-  suffix = "_lag"
+  suffix = "_lag",
+  freq = NULL
 )
 }
 \arguments{
@@ -25,6 +26,12 @@ nm_add_lag_features(
 \item{date_col}{Character. Date column name. Default \code{"date"}.}
 
 \item{suffix}{Character. Suffix for new column names. Default \code{"_lag"}.}
+
+\item{freq}{Optional regular frequency (e.g. \code{"h"}, \code{"D"}, or a
+number of seconds). When set, lags shift along a uniform calendar grid
+\code{seq(min(date), max(date), by = freq)} instead of physical row
+positions, so a missing timestamp yields \code{NA} rather than shifting
+across the gap. Duplicate timestamps in \code{date} then raise an error.}
 }
 \value{
 A data frame with lag columns appended.

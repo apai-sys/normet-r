@@ -4,9 +4,16 @@
 \alias{nm_check_data}
 \title{Check Data Validity}
 \usage{
-nm_check_data(dt, covariates, target)
+nm_check_data(dt, covariates, target, strict_covariates = FALSE)
 }
 \description{
-Check Data Validity
+Validates the target and (optionally) the requested covariates, then
+restricts the table to \code{date}, the target (renamed \code{value}) and
+the covariates that are present. Covariates listed but absent from the
+table are dropped with a warning unless \code{strict_covariates = TRUE},
+which raises an error naming them; the four generated calendar features
+(\code{date_unix}, \code{day_julian}, \code{weekday}, \code{hour}) are
+exempt from that check because \code{\link{nm_add_date_variables}} adds
+them later.
 }
 \keyword{internal}

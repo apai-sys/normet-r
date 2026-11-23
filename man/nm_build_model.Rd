@@ -14,7 +14,17 @@ nm_build_model(
   model_config = NULL,
   seed = 7654321,
   verbose = TRUE,
-  cache_dir = NULL
+  cache_dir = NULL,
+  impute = "median",
+  max_gap = 6,
+  embargo = 0,
+  circular_cols = NULL,
+  deduplicate = NULL,
+  strict_covariates = FALSE,
+  log_transform = FALSE,
+  sample_weight = NULL,
+  native_nan = FALSE,
+  local_time = FALSE
 )
 }
 \arguments{
@@ -48,6 +58,39 @@ Examples: \code{list(max_runtime_secs = 60, include_algos = c("GBM"), nfolds = 5
 
 \item{cache_dir}{Character. Directory for on-disk model caching, forwarded
 to \code{\link{nm_train_model}}. If NULL (default), disabled.}
+
+\item{impute}{Passed to \code{\link{nm_prepare_data}}: predictor
+imputation strategy (\code{"median"}, \code{"train_median"},
+\code{"time_interp"} or \code{"none"}). Default \code{"median"}.}
+
+\item{max_gap}{Maximum interior gap length filled by \code{"time_interp"}.
+Default 6.}
+
+\item{embargo}{Rows purged around testing blocks when the split method
+produces contiguous blocks. Default 0.}
+
+\item{circular_cols}{Angular degree columns interpolated on the circle.}
+
+\item{deduplicate}{Passed to \code{\link{nm_prepare_data}}: how to handle
+duplicate timestamps (\code{"mean"}, \code{"first"}, \code{"last"},
+\code{"raise"}) or \code{NULL} to keep them with a warning.}
+
+\item{strict_covariates}{Logical; error when a requested non-builtin
+covariate is absent instead of warning and dropping it.}
+
+\item{log_transform}{Logical. Fit on \code{log1p(target)} (see
+\code{\link{nm_log1p_target}}); predictions must be back-transformed
+by the caller. Default \code{FALSE}.}
+
+\item{sample_weight}{Optional case weights: a column name in \code{df} or a
+numeric vector matching its rows. Kept aligned with the prepared
+rows and forwarded to the backend (lightgbm only).}
+
+\item{native_nan}{Logical. lightgbm only: pass missing/infinite
+predictors as \code{NA} (default \code{FALSE}, fill with 0).}
+
+\item{local_time}{Logical. Compute calendar features in the timestamp's
+own timezone instead of UTC. Default \code{FALSE}.}
 }
 \value{
 A list containing \code{df_prep} (the processed data) and \code{model} (the trained model object).

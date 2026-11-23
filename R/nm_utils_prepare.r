@@ -20,8 +20,12 @@
 nm_process_date <- function(df, prefer = NULL, verbose = TRUE) {
   # 1. Check if 'date' already exists and is valid
   if ("date" %in% names(df) && inherits(df$date, c("POSIXct", "Date"))) {
-    # Force UTC to prevent DST issues
-    df$date <- as.POSIXct(df$date, tz = "UTC")
+    # Keep a POSIXct column's own time zone (an absolute instant either way;
+    # the label decides whether nm_add_date_variables(local_time = TRUE) has
+    # a civil clock to read). Date columns and untagged times are UTC.
+    tz <- attr(df$date, "tzone")
+    if (inherits(df$date, "Date") || length(tz) == 0L || !nzchar(tz[1])) tz <- "UTC"
+    df$date <- as.POSIXct(df$date, tz = tz)
     return(df)
   }
 
@@ -65,15 +69,27 @@ nm_process_date <- function(df, prefer = NULL, verbose = TRUE) {
 
   # 5. Select based on preference
   chosen <- if (!is.null(prefer) && prefer %in% time_columns) prefer else time_columns[1]
-  df$date <- as.POSIXct(df[[chosen]], tz = "UTC")
+  tz <- attr(df[[chosen]], "tzone")
+  if (inherits(df[[chosen]], "Date") || length(tz) == 0L || !nzchar(tz[1])) tz <- "UTC"
+  df$date <- as.POSIXct(df[[chosen]], tz = tz)
 
   return(df)
 }
 
 
 #' Check Data Validity
+#'
+#' Validates the target and (optionally) the requested covariates, then
+#' restricts the table to \code{date}, the target (renamed \code{value}) and
+#' the covariates that are present. Covariates listed but absent from the
+#' table are dropped with a warning unless \code{strict_covariates = TRUE},
+#' which raises an error naming them; the four generated calendar features
+#' (\code{date_unix}, \code{day_julian}, \code{weekday}, \code{hour}) are
+#' exempt from that check because \code{\link{nm_add_date_variables}} adds
+#' them later.
+#'
 #' @keywords internal
-nm_check_data <- function(dt, covariates, target) {
+nm_check_data <- function(dt, covariates, target, strict_covariates = FALSE) {
   log <- nm_get_logger("data.prepare.check")
 
   if (!data.table::is.data.table(dt)) data.table::setDT(dt)
@@ -84,17 +100,35 @@ nm_check_data <- function(dt, covariates, target) {
     stop("Target variable not found.")
   }
 
-  # 2. Check covariates
-  missing_vars <- setdiff(covariates, names(dt))
-  if (length(missing_vars) > 0) {
-    log$error("Missing covariates: %s", paste(missing_vars, collapse = ", "))
-    stop("Missing covariates.")
+  # 2. Check covariates. The generated calendar features are checked after
+  #    preparation, not here: they do not exist in the raw table yet.
+  if (isTRUE(strict_covariates)) {
+    builtin_time <- c("date_unix", "day_julian", "weekday", "hour")
+    missing_cov <- setdiff(setdiff(covariates, builtin_time), names(dt))
+    if (length(missing_cov) > 0) {
+      log$error("Requested covariate(s) not found: %s", paste(missing_cov, collapse = ", "))
+      stop("Requested covariate(s) not found in data: ",
+        paste(missing_cov, collapse = ", "),
+        call. = FALSE
+      )
+    }
+  } else {
+    missing_vars <- setdiff(covariates, names(dt))
+    if (length(missing_vars) > 0) {
+      log$warn("Missing covariates excluded: %s", paste(missing_vars, collapse = ", "))
+    }
+  }
+  present_covariates <- intersect(covariates, names(dt))
+  if (length(present_covariates) == 0) {
+    log$warn("No requested covariates found; proceeding with 'date' + target only.")
   }
 
   # 3. Select relevant columns (Safe Unique Selection)
-  # Prevent error if 'date' is accidentally included in covariates
-  selected_columns <- unique(c("date", target, covariates))
-  dt <- dt[, selected_columns, with = FALSE]
+  # Prevent error if 'date' or the target is accidentally included in
+  # covariates. Parenthesise the variable: with a single column and
+  # `with = FALSE`, data.table would otherwise read the symbol as a column name.
+  selected_columns <- unique(c("date", target, present_covariates))
+  dt <- dt[, (selected_columns), with = FALSE]
 
   # 4. Rename target to 'value'
   if (target != "value") {
@@ -118,34 +152,120 @@ nm_check_data <- function(dt, covariates, target) {
 }
 
 
+# Median of the finite values of `x`, falling back to the finite values of
+# `all_x` when the reference has none, and NULL when neither has any.
+.nm_reference_median <- function(x, all_x) {
+  fin <- x[is.finite(x)]
+  if (length(fin) == 0L) fin <- all_x[is.finite(all_x)]
+  if (length(fin) == 0L) NULL else stats::median(fin)
+}
+
+
 #' Impute Missing Values (data.table version)
 #'
-#' \code{nm_impute_values} imputes or removes missing values using data.table.
+#' \code{nm_impute_values} handles missing values in a prepared frame. With
+#' \code{dropna = TRUE} it drops rows whose target (\code{value}) is missing;
+#' predictor gaps are handled by \code{strategy}:
+#' \itemize{
+#'   \item \code{"median"} (default) fills numeric gaps from the full-frame
+#'     median and categorical gaps from the full-frame mode;
+#'   \item \code{"train_median"} fits the same statistics on the
+#'     \code{"training"} rows only, so held-out rows never leak into the fills;
+#'   \item \code{"time_interp"} interpolates short interior gaps
+#'     (\code{max_gap}) along the date-ordered series -- per contiguous run of
+#'     one \code{set} label when \code{within_split = TRUE}, on the circle via
+#'     \code{sin}/\code{cos} for \code{circular_cols} -- then fills whatever
+#'     remains with training medians;
+#'   \item \code{"none"} leaves predictor gaps intact for tree backends with
+#'     native missing-value routing.
+#' }
 #'
 #' @keywords internal
-nm_impute_values <- function(dt, dropna) {
-  if (dropna) {
-    # Efficiently remove rows with any NA
-    dt <- na.omit(dt)
-  } else {
-    # Impute numeric columns with median
-    numeric_cols <- names(dt)[sapply(dt, is.numeric)]
-    for (col in numeric_cols) {
-      if (any(is.na(dt[[col]]))) {
-        median_val <- stats::median(dt[[col]], na.rm = TRUE)
-        dt[is.na(get(col)), (col) := median_val]
+nm_impute_values <- function(dt, dropna = TRUE,
+                             strategy = c("median", "train_median", "time_interp", "none"),
+                             max_gap = 6, circular_cols = NULL,
+                             within_split = TRUE) {
+  strategy <- match.arg(strategy)
+  if (!is.null(max_gap) && (!is.numeric(max_gap) || length(max_gap) != 1L || max_gap < 0)) {
+    stop("`max_gap` must be a non-negative number or NULL.", call. = FALSE)
+  }
+  was_dt <- data.table::is.data.table(dt)
+  out <- as.data.frame(dt)
+
+  if (isTRUE(dropna) && "value" %in% names(out)) {
+    out <- out[!is.na(out$value), , drop = FALSE]
+    row.names(out) <- NULL
+  }
+  if (strategy == "none" || nrow(out) == 0L) {
+    return(if (was_dt) data.table::as.data.table(out) else out)
+  }
+
+  has_train <- "set" %in% names(out) && any(out$set == "training")
+  use_train <- has_train && strategy %in% c("train_median", "time_interp")
+  ref_mask <- if (use_train) out$set == "training" else rep(TRUE, nrow(out))
+  exclude_interp <- c("value", "date_unix", "day_julian", "hour")
+  circular_set <- as.character(circular_cols %||% character(0))
+  numeric_cols <- names(out)[vapply(out, is.numeric, logical(1))]
+
+  if (strategy == "time_interp") {
+    limit_val <- if (is.null(max_gap)) NULL else as.integer(max_gap)
+    if (is.null(limit_val) || limit_val > 0) {
+      ord <- order(out$date, method = "radix")
+      n <- nrow(out)
+      if (has_train && isTRUE(within_split)) {
+        # Contiguous runs of one split label: a testing value can never fill
+        # a training gap (or vice versa).
+        labels <- as.character(out$set[ord])
+        segments <- list()
+        for (lab in unique(labels)) {
+          segments <- c(segments, .nm_contiguous_runs(labels == lab))
+        }
+      } else {
+        segments <- list(c(1L, n))
       }
-    }
-    # Impute character/factor columns with mode
-    other_cols <- names(dt)[sapply(dt, function(x) is.character(x) || is.factor(x))]
-    for (col in other_cols) {
-      if (any(is.na(dt[[col]]))) {
-        mode_val <- nm_getmode(dt[[col]])
-        dt[is.na(get(col)), (col) := mode_val]
+      for (col in numeric_cols) {
+        if (col %in% exclude_interp || !anyNA(out[[col]])) next
+        vals <- as.numeric(out[[col]][ord])
+        is_circ <- col %in% circular_set
+        for (seg in segments) {
+          a <- seg[1]
+          b <- seg[2]
+          if (b - a + 1L >= 3L) {
+            vals[a:b] <- .nm_interp_segment(vals[a:b], limit_val, is_circ)
+          }
+        }
+        out[[col]][ord] <- vals
       }
     }
   }
-  return(dt)
+
+  for (col in numeric_cols) {
+    if (!anyNA(out[[col]])) next
+    med <- .nm_reference_median(as.numeric(out[[col]][ref_mask]), as.numeric(out[[col]]))
+    if (is.null(med)) next
+    if (is.integer(out[[col]]) && med != trunc(med)) {
+      out[[col]] <- as.numeric(out[[col]])
+    }
+    out[[col]][is.na(out[[col]])] <- med
+  }
+
+  other_cols <- names(out)[vapply(
+    out, function(x) is.character(x) || is.factor(x), logical(1)
+  )]
+  for (col in setdiff(other_cols, c("date", "set"))) {
+    if (!anyNA(out[[col]])) next
+    ref <- out[[col]][ref_mask]
+    ref <- ref[!is.na(ref)]
+    mode_val <- if (length(ref) > 0L) {
+      nm_getmode(ref)
+    } else {
+      nm_getmode(out[[col]])
+    }
+    if (length(mode_val) == 0L || (length(mode_val) == 1L && is.na(mode_val))) next
+    out[[col]][is.na(out[[col]])] <- mode_val
+  }
+
+  if (was_dt) data.table::as.data.table(out) else out
 }
 
 
@@ -166,16 +286,32 @@ nm_impute_values <- function(dt, dropna) {
 #' automatically, producing a component only for whichever time variables
 #' actually ended up in the model.
 #'
+#' @param dt A data.table (or data.frame) with a \code{date} column.
+#' @param local_time Logical. If \code{FALSE} (default), \code{day_julian},
+#'   \code{weekday} and \code{hour} are derived from UTC, so they agree with
+#'   \code{date_unix}. If \code{TRUE}, they are derived from the column's
+#'   own time zone (local civil time) while \code{date_unix} stays the
+#'   absolute UTC epoch.
+#'
 #' @keywords internal
-nm_add_date_variables <- function(dt) {
+nm_add_date_variables <- function(dt, local_time = FALSE) {
+  if (!data.table::is.data.table(dt)) data.table::setDT(dt)
+
+  tz <- "UTC"
+  if (isTRUE(local_time)) {
+    tz_attr <- attr(dt$date, "tzone")
+    if (length(tz_attr) >= 1L && nzchar(tz_attr[1])) tz <- tz_attr[1]
+  }
+  d_cal <- lubridate::with_tz(dt$date, tzone = tz)
+
   dt[, `:=`(
     date_unix = as.numeric(as.POSIXct(date)),
-    day_julian = lubridate::yday(date),
+    day_julian = lubridate::yday(d_cal),
 
     # week_start = 1 ensures Monday=1, Sunday=7.
-    weekday = factor(lubridate::wday(date, label = TRUE, week_start = 1), ordered = FALSE),
+    weekday = factor(lubridate::wday(d_cal, label = TRUE, week_start = 1), ordered = FALSE),
 
-    hour = lubridate::hour(date)
+    hour = lubridate::hour(d_cal)
   )]
   return(dt)
 }
@@ -205,7 +341,7 @@ nm_convert_ordered_to_factor <- function(dt) {
 #'
 #' @param dt A data.table containing a column named `date`.
 #' @param split_method Character string, one of
-#' \code{c("random", "ts", "month_ts", "season_ts")}.
+#' \code{c("random", "ts", "month_ts", "season_ts", "blocked")}.
 #' **Note on 'season_ts'**: Uses Northern Hemisphere meteorological
 #' seasons (Dec-Feb=DJF); December is grouped with the *following* year's
 #' DJF block. **'month_ts'/'season_ts'** split *chronologically* within each
@@ -217,7 +353,9 @@ nm_convert_ordered_to_factor <- function(dt) {
 #' rows from the same days) with full-record coverage (every block, across
 #' every year, contributes training rows) -- avoiding the extrapolation
 #' failure a single global "ts" cutoff causes for monotonic features such
-#' as a Unix-time trend.
+#' as a Unix-time trend. **'blocked'** partitions the date-ordered record
+#' into contiguous temporal blocks and holds out a seeded subset of whole
+#' blocks as testing.
 #'
 #' **Note:** before this random-position placement, 'month_ts'/'season_ts'
 #' held out a block at a *fixed relative position* within every period --
@@ -241,11 +379,19 @@ nm_convert_ordered_to_factor <- function(dt) {
 #' training.
 #' @param train_fraction Numeric fraction (0–1) of rows per group to assign to training.
 #' @param seed Integer random seed for reproducibility.
+#' @param embargo Integer. When \code{> 0}, up to \code{embargo} training
+#'   rows immediately before and after every contiguous testing block are
+#'   relabelled \code{"embargo"}, so adjacent autocorrelated timestamps never
+#'   straddle the train/test boundary.
 #'
-#' @return The input data.table with an added column `set` ("training" or "testing").
+#' @return The input data.table with an added column `set` ("training",
+#'   "testing", or "embargo").
 #' @keywords internal
-nm_split_into_sets <- function(dt, split_method = c("random", "ts", "month_ts", "season_ts"), train_fraction = 0.75, seed = 123) {
+nm_split_into_sets <- function(dt, split_method = c("random", "ts", "month_ts", "season_ts", "blocked"),
+                               train_fraction = 0.75, seed = 123, embargo = 0) {
   split_method <- match.arg(split_method)
+  emb <- as.integer(embargo %||% 0)
+  if (is.na(emb) || emb < 0L) stop("`embargo` must be >= 0.", call. = FALSE)
   set.seed(seed)
 
   data.table::setorder(dt, date)
@@ -306,6 +452,56 @@ nm_split_into_sets <- function(dt, split_method = c("random", "ts", "month_ts", 
       mark_random_window_training(dt, idx)
     }
     dt[, c("season_temp", "season_year_temp", "sy_key_temp") := NULL]
+
+  } else if (split_method == "blocked") {
+    # Whole contiguous temporal blocks: the record is cut into roughly equal
+    # pieces and a seeded subset of the blocks is held out. Mirrors
+    # split_into_sets(..., "blocked") in normet-py.
+    n <- nrow(dt)
+    if (n <= 1L || train_fraction >= 1.0) {
+      dt[, set := "training"]
+    } else if (train_fraction <= 0.0) {
+      dt[, set := "testing"]
+    } else {
+      n_blocks <- min(n, max(4L, min(10L, n %/% 24L)))
+      sizes <- rep(n %/% n_blocks, n_blocks)
+      sizes[seq_len(n %% n_blocks)] <- sizes[seq_len(n %% n_blocks)] + 1L
+      blocks <- split(seq_len(n), rep(seq_len(n_blocks), sizes))
+      n_test <- max(1L, min(n_blocks - 1L,
+        as.integer(round((1 - train_fraction) * n_blocks))
+      ))
+      test_ids <- sample.int(n_blocks, n_test) - 1L
+      labels <- rep("training", n)
+      for (bid in test_ids) labels[blocks[[bid + 1L]]] <- "testing"
+      dt[, set := labels]
+    }
+  }
+
+  if (emb > 0L && nrow(dt) > 0L) {
+    labels <- as.character(dt$set)
+    n <- length(labels)
+    is_test <- labels == "testing"
+    i <- 1L
+    while (i <= n) {
+      if (!is_test[i]) {
+        i <- i + 1L
+        next
+      }
+      start <- i
+      while (i <= n && is_test[i]) i <- i + 1L
+      stop_at <- i
+      before <- if (start > 1L) max(1L, start - emb):(start - 1L) else integer(0)
+      after <- if (stop_at <= n) stop_at:min(n, stop_at + emb - 1L) else integer(0)
+      for (k in c(before, after)) {
+        if (labels[k] == "training") labels[k] <- "embargo"
+      }
+    }
+    if (!any(labels == "training")) {
+      stop(sprintf(
+        "`embargo=%d` excludes all training rows across %d samples.", emb, n
+      ), call. = FALSE)
+    }
+    dt[, set := labels]
   }
 
   return(dt)
@@ -325,7 +521,8 @@ nm_split_into_sets <- function(dt, split_method = c("random", "ts", "month_ts", 
 #' @param covariates A character vector of external predictor columns (e.g., meteorological variables).
 #'   \strong{Note:} Do NOT include time variables (e.g., "weekday", "day_julian") here, as they are
 #'   automatically generated and added by this function.
-#' @param dropna If TRUE, rows with NA values are removed. If FALSE, they are imputed.
+#' @param dropna If TRUE, rows whose target is missing are dropped before
+#'   splitting. Predictor gaps are handled by \code{impute}.
 #' @param split_method A string for the data splitting strategy (e.g., "random").
 #'   See \code{\link{nm_split_into_sets}} for the exact mechanics -- in
 #'   particular, \code{"month_ts"}/\code{"season_ts"} hold out a contiguous
@@ -336,6 +533,33 @@ nm_split_into_sets <- function(dt, split_method = c("random", "ts", "month_ts", 
 #' @param train_fraction A numeric value for the training fraction of the split (default 0.75).
 #' @param seed An integer for the random seed to ensure reproducibility.
 #' @param verbose Should the function print log messages?
+#' @param impute Missing-value strategy for predictors, applied after the
+#'   split: \code{"median"} (full-frame median/mode, the default and the
+#'   historical behaviour), \code{"train_median"} (training rows only),
+#'   \code{"time_interp"} (short interior gaps interpolated along the
+#'   date-ordered series, then training medians) or \code{"none"} (leave
+#'   gaps for a tree backend's native missing-value routing). See
+#'   \code{\link{nm_impute_values}}.
+#' @param max_gap Maximum consecutive missing steps filled by
+#'   \code{impute = "time_interp"}; longer gaps fall back to training medians.
+#'   \code{NULL} removes the limit.
+#' @param embargo Integer. Adjacent training rows marked \code{"embargo"}
+#'   around each contiguous testing block (useful for autocorrelated hourly
+#'   series). Default 0.
+#' @param circular_cols Angular degree columns (e.g. \code{"wd"})
+#'   interpolated through \code{sin}/\code{cos} when
+#'   \code{impute = "time_interp"}.
+#' @param deduplicate How to handle duplicate timestamps in \code{date} after
+#'   dropping missing targets: \code{NULL} (default) keeps them and warns;
+#'   \code{"raise"} errors; \code{"first"}/\code{"last"} keeps one row;
+#'   \code{"mean"} averages numeric columns and keeps the first non-missing
+#'   value of the others per timestamp.
+#' @param strict_covariates If TRUE, error when a requested non-calendar
+#'   covariate is absent from \code{df}; otherwise missing covariates are
+#'   dropped with a warning.
+#' @param local_time If TRUE, derive \code{day_julian}/\code{weekday}/\code{hour}
+#'   from the date column's local civil time instead of UTC; \code{date_unix}
+#'   is always the absolute UTC epoch.
 #'
 #' @return A prepared data frame ready for model training, including the new time features and a 'set' column.
 #'
@@ -350,38 +574,122 @@ nm_split_into_sets <- function(dt, split_method = c("random", "ts", "month_ts", 
 #' @export
 nm_prepare_data <- function(df, target, covariates, dropna = TRUE,
                             split_method = "random", train_fraction = 0.75,
-                            seed = 7654321, verbose = FALSE) {
+                            seed = 7654321, verbose = FALSE,
+                            impute = c("median", "train_median", "time_interp", "none"),
+                            max_gap = 6, embargo = 0, circular_cols = NULL,
+                            deduplicate = NULL, strict_covariates = FALSE,
+                            local_time = FALSE) {
 
   log <- nm_get_logger("data.prepare")
   nm_require("data.table", hint = "install.packages('data.table')")
   nm_require("lubridate", hint = "install.packages('lubridate')")
+  impute <- match.arg(impute)
+  if (!is.null(deduplicate) &&
+    !deduplicate %in% c("mean", "first", "last", "raise")) {
+    stop("Unknown `deduplicate` mode ", sQuote(deduplicate),
+      "; expected NULL or 'mean'/'first'/'last'/'raise'.",
+      call. = FALSE
+    )
+  }
 
   if (verbose) log$info("Starting data preparation pipeline...")
 
-  # 1. Standardize date (UTC forced)
+  # 1. Standardize date
   df_processed_date <- nm_process_date(df, verbose = verbose)
   dt <- data.table::as.data.table(df_processed_date)
 
   # 2. Check and clean columns
-  dt <- nm_check_data(dt, covariates = covariates, target = target)
+  dt <- nm_check_data(
+    dt, covariates = covariates, target = target,
+    strict_covariates = strict_covariates
+  )
 
-  # 3. Impute
-  dt <- nm_impute_values(dt, dropna = dropna)
+  # 3. Drop rows with a missing target (the predictors are imputed below)
+  if (isTRUE(dropna) && "value" %in% names(dt)) {
+    before <- nrow(dt)
+    dt <- dt[!is.na(value)]
+    dropped <- before - nrow(dt)
+    if (dropped > 0 && verbose) log$info("Dropped %d rows with NA in target.", dropped)
+  }
 
-  # 4. Add Features
-  dt <- nm_add_date_variables(dt)
+  # 4. Duplicate timestamps
+  if (nrow(dt) > 0 && anyDuplicated(dt$date) > 0L) {
+    n_dup <- sum(duplicated(dt$date))
+    if (identical(deduplicate, "raise")) {
+      stop(sprintf("Found %d duplicate timestamp(s) in `date`.", n_dup), call. = FALSE)
+    }
+    if (identical(deduplicate, "first")) {
+      dt <- dt[!duplicated(date)]
+    } else if (identical(deduplicate, "last")) {
+      dt <- dt[!duplicated(date, fromLast = TRUE)]
+    } else if (identical(deduplicate, "mean")) {
+      dt <- .nm_deduplicate_mean(dt)
+    } else {
+      log$warn(
+        "Detected %d duplicate timestamp(s) in `date`; consider passing `deduplicate='mean'`.",
+        n_dup
+      )
+    }
+    if (verbose) log$info("Deduplicated `date` (%s).", deduplicate %||% "kept")
+  }
+
+  # 5. Date features
+  dt <- nm_add_date_variables(dt, local_time = local_time)
   dt <- nm_convert_ordered_to_factor(dt)
 
-  # 5. Split (With fixed season logic)
-  dt <- nm_split_into_sets(dt, split_method = split_method, train_fraction = train_fraction, seed = seed)
+  # 6. Split, then impute within the split
+  dt <- nm_split_into_sets(
+    dt,
+    split_method = split_method, train_fraction = train_fraction,
+    seed = seed, embargo = embargo
+  )
+  dt <- nm_impute_values(
+    dt, dropna = FALSE, strategy = impute, max_gap = max_gap,
+    circular_cols = circular_cols,
+    within_split = split_method != "random"
+  )
 
   if (verbose) {
     n_train <- dt[set == "training", .N]
     n_test <- dt[set == "testing", .N]
-    log$info("Data prep complete: %d rows (%d training, %d testing).", nrow(dt), n_train, n_test)
+    n_emb <- dt[set == "embargo", .N]
+    log$info(
+      "Data prep complete: %d rows (%d training, %d testing, %d embargo).",
+      nrow(dt), n_train, n_test, n_emb
+    )
   }
 
   return(as.data.frame(dt))
+}
+
+
+# Collapse duplicate timestamps: numeric columns averaged, other columns
+# keep their first non-missing value per timestamp (pandas groupby.agg
+# semantics with deduplicate="mean").
+.nm_deduplicate_mean <- function(dt) {
+  dv <- as.data.frame(dt)
+  dates_u <- sort(unique(dv$date))
+  grp <- match(dv$date, dates_u)
+  first_pos <- match(dates_u, dv$date)
+  out <- dv[first_pos, , drop = FALSE]
+  row.names(out) <- NULL
+  numeric_cols <- names(dv)[vapply(dv, is.numeric, logical(1))]
+  numeric_cols <- setdiff(numeric_cols, "date")
+  for (col in numeric_cols) {
+    means <- vapply(split(as.numeric(dv[[col]]), grp), function(x) {
+      mean(x, na.rm = TRUE)
+    }, numeric(1))
+    out[[col]] <- as.numeric(means)
+  }
+  other_cols <- setdiff(names(dv), c("date", numeric_cols))
+  for (col in other_cols) {
+    picked <- lapply(split(dv[[col]], grp), function(x) {
+      j <- which(!is.na(x))
+      if (length(j) > 0L) x[j[1L]] else x[NA_integer_]
+    })
+    out[[col]] <- do.call(c, unname(picked))
+  }
+  data.table::as.data.table(out[, names(dv), drop = FALSE])
 }
 
 

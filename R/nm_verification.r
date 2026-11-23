@@ -344,3 +344,382 @@ nm_crps_observed <- function(y_pred, y_true) {
   }
   .NM_POINT_MASS_FACTOR * mean(abs(o[mask] - p[mask]))
 }
+
+# ---------------------------------------------------------------------------
+# Ensemble diagnostics: Fair CRPS, skill score, interval scores/coverage,
+# randomized PIT and reliability curves (normet-py analysis/verification.py).
+# ---------------------------------------------------------------------------
+
+#' Validate an ensemble and align its finite rows with the observation.
+#' @noRd
+.nm_sample_matrix_and_obs <- function(samples, obs) {
+  s <- if (is.data.frame(samples) || data.table::is.data.table(samples)) {
+    as.matrix(as.data.frame(samples))
+  } else {
+    as.matrix(samples)
+  }
+  if (is.null(dim(s))) s <- matrix(s, ncol = 1L)
+  if (length(dim(s)) != 2L) {
+    stop("The ensemble needs a shape (rows, samples).", call. = FALSE)
+  }
+  if (ncol(s) < 2L) {
+    stop("Ensemble diagnostics require at least 2 samples per row.", call. = FALSE)
+  }
+  storage.mode(s) <- "double"
+  o <- .nm_obs_array(obs)
+  if (nrow(s) != length(o)) {
+    stop(sprintf("The samples have %d rows and the observation %d.", nrow(s), length(o)),
+      call. = FALSE
+    )
+  }
+  mask <- rowSums(is.finite(s)) == ncol(s) & is.finite(o)
+  if (!any(mask)) {
+    stop("Nothing to score: no finite sample-observation row.", call. = FALSE)
+  }
+  list(s = s[mask, , drop = FALSE], o = o[mask])
+}
+
+#' Unbiased (Fair) CRPS of Ensemble Samples
+#'
+#' The finite-ensemble-size correction of Ferro (2014): the within-ensemble
+#' spread uses `1 / (K * (K - 1))` instead of the biased empirical `1 / K^2`,
+#' so ensembles with different member counts can be compared directly.
+#'
+#' @param samples The ensemble, one value per sample and per row: a data frame
+#'   or a (rows, K) matrix with at least two samples.
+#' @param obs The observation, one per row.
+#' @return The mean Fair CRPS over the finite rows, in the data's units.
+#' @export
+nm_fair_crps_from_samples <- function(samples, obs) {
+  so <- .nm_sample_matrix_and_obs(samples, obs)
+  s <- so$s
+  o <- so$o
+  k <- ncol(s)
+  s_sorted <- t(apply(s, 1L, sort, method = "radix"))
+  term_obs <- rowMeans(abs(s_sorted - o))
+  weights <- 2.0 * seq_len(k) - k - 1.0
+  term_pair <- rowSums(sweep(s_sorted, 2L, weights, "*")) / (k * (k - 1.0))
+  mean(term_obs - term_pair)
+}
+
+#' Continuous Ranked Probability Skill Score
+#'
+#' `1 - CRPS_model / CRPS_reference`: positive when the model beats the
+#' reference (climatology, persistence or another forecast).
+#'
+#' @param crps_model,crps_reference Finite CRPS values; the reference must
+#'   be strictly positive.
+#' @return The skill score.
+#' @export
+nm_crps_skill_score <- function(crps_model, crps_reference) {
+  cm <- as.numeric(crps_model)[1]
+  cr <- as.numeric(crps_reference)[1]
+  if (!is.finite(cm) || !is.finite(cr)) {
+    stop("Both `crps_model` and `crps_reference` must be finite floats.", call. = FALSE)
+  }
+  if (cr <= 0) {
+    stop(sprintf("`crps_reference` must be strictly positive, got %s.", format(cr)),
+      call. = FALSE
+    )
+  }
+  1.0 - cm / cr
+}
+
+#' Winkler / Gneiting-Raftery Interval Score
+#'
+#' The proper score for a central `(1 - alpha)` prediction interval: the
+#' interval width plus `2 / alpha` times the distance of observations that
+#' fall outside it. Missing rows are dropped.
+#'
+#' @param lower,upper The interval bounds; one value per row.
+#' @param obs The observation; one per row.
+#' @param alpha The tail probability, in (0, 1). Default 0.1 (a 90 % interval).
+#' @return The mean interval score.
+#' @export
+nm_interval_score <- function(lower, upper, obs, alpha = 0.1) {
+  level <- .nm_quantile_level(alpha, "alpha")
+  lo <- .nm_single_column(lower, "The interval's lower bound")
+  hi <- .nm_single_column(upper, "The interval's upper bound")
+  o <- .nm_obs_array(obs)
+  if (!(length(lo) == length(hi) && length(lo) == length(o))) {
+    stop(sprintf(
+      "Length mismatch among lower (%d), upper (%d), and obs (%d).",
+      length(lo), length(hi), length(o)
+    ), call. = FALSE)
+  }
+  mask <- is.finite(lo) & is.finite(hi) & is.finite(o)
+  if (!any(mask)) {
+    stop("Nothing to score: no finite interval-observation row.", call. = FALSE)
+  }
+  lm <- lo[mask]
+  hm <- hi[mask]
+  om <- o[mask]
+  if (any(lm > hm)) stop("Lower interval bound exceeds upper bound.", call. = FALSE)
+  penalty <- (2.0 / level) * (pmax(lm - om, 0.0) + pmax(om - hm, 0.0))
+  mean((hm - lm) + penalty)
+}
+
+#' Prediction Interval Coverage, Sharpness and Interval Score
+#'
+#' Evaluates one or more central prediction intervals: empirical coverage
+#' against nominal, mean and median width, and the Winkler interval score.
+#' Intervals come from explicit `lower`/`upper` arrays, from a prediction
+#' frame's symmetric `qNNN` columns (paired automatically), or from explicit
+#' `pairs`.
+#'
+#' @param preds A frame of quantile predictions with `qNNN` columns, or NULL
+#'   when `lower`/`upper` are given.
+#' @param obs The observation; one per row.
+#' @param lower,upper Explicit interval bounds (with `alpha`).
+#' @param alpha Tail probability for explicit bounds.
+#' @param pairs A list of `c(lower_col, upper_col, alpha)` triples, or a
+#'   three-column matrix/data frame, when `preds`'s columns are not `qNNN`.
+#' @return A data frame with `interval`, `nominal_coverage`,
+#'   `empirical_coverage`, `coverage_error`, `mean_width`, `median_width`,
+#'   `interval_score` and `n`, one row per interval.
+#' @export
+nm_interval_coverage <- function(preds = NULL, obs = NULL, lower = NULL,
+                                 upper = NULL, alpha = NULL, pairs = NULL) {
+  if (is.null(obs)) stop("`obs` must be provided.", call. = FALSE)
+  o <- .nm_obs_array(obs)
+  rows <- list()
+
+  eval_one <- function(name, lo_arr, hi_arr, a_val) {
+    mask <- is.finite(lo_arr) & is.finite(hi_arr) & is.finite(o)
+    if (!any(mask)) {
+      stop(sprintf("Interval '%s' has no finite rows to evaluate.", name), call. = FALSE)
+    }
+    lm <- lo_arr[mask]
+    hm <- hi_arr[mask]
+    om <- o[mask]
+    if (any(lm > hm)) {
+      stop(sprintf("Lower bound exceeds upper bound in interval '%s'.", name),
+        call. = FALSE
+      )
+    }
+    emp <- mean(om >= lm & om <= hm)
+    widths <- hm - lm
+    if (is.null(a_val)) {
+      nom <- NA_real_
+      cov_err <- NA_real_
+      iscore <- NA_real_
+    } else {
+      nom <- 1.0 - as.numeric(a_val)
+      cov_err <- emp - nom
+      iscore <- nm_interval_score(lm, hm, om, alpha = a_val)
+    }
+    data.frame(
+      interval = name, nominal_coverage = nom, empirical_coverage = emp,
+      coverage_error = cov_err, mean_width = mean(widths),
+      median_width = stats::median(widths), interval_score = iscore,
+      n = as.integer(sum(mask))
+    )
+  }
+
+  if (!is.null(lower) && !is.null(upper)) {
+    lo_a <- .nm_single_column(lower, "The interval's lower bound")
+    hi_a <- .nm_single_column(upper, "The interval's upper bound")
+    if (length(lo_a) != length(o) || length(hi_a) != length(o)) {
+      stop("`lower`, `upper`, and `obs` must have the same length.", call. = FALSE)
+    }
+    if (!is.null(alpha)) .nm_quantile_level(alpha, "alpha")
+    rows[[1L]] <- eval_one("custom", lo_a, hi_a, alpha)
+  } else {
+    if (is.null(preds) || !(is.data.frame(preds) || data.table::is.data.table(preds))) {
+      stop("Pass a DataFrame to `preds` or explicit `lower`/`upper` arrays.",
+        call. = FALSE
+      )
+    }
+    if (nrow(preds) != length(o)) {
+      stop(sprintf("`preds` has %d rows and `obs` has %d.", nrow(preds), length(o)),
+        call. = FALSE
+      )
+    }
+    spec_pairs <- list()
+    if (!is.null(pairs)) {
+      if (is.data.frame(pairs) || is.matrix(pairs)) {
+        spec_pairs <- lapply(seq_len(nrow(pairs)), function(i) {
+          list(as.character(pairs[i, 1L]), as.character(pairs[i, 2L]),
+               .nm_quantile_level(pairs[i, 3L], "alpha"))
+        })
+      } else {
+        spec_pairs <- lapply(pairs, function(p) {
+          list(as.character(p[1L]), as.character(p[2L]),
+               .nm_quantile_level(p[3L], "alpha"))
+        })
+      }
+    } else {
+      q_cols <- grep("^q[0-9]+$", names(preds), value = TRUE)
+      info <- data.frame(
+        level = vapply(q_cols, .nm_column_level, numeric(1)),
+        col = q_cols, stringsAsFactors = FALSE
+      )
+      info <- info[order(info$level, method = "radix"), , drop = FALSE]
+      by_level <- stats::setNames(info$col, as.character(round(info$level, 6)))
+      used <- character(0)
+      for (i in seq_len(nrow(info))) {
+        lvl <- info$level[i]
+        lo_col <- info$col[i]
+        if (lo_col %in% used || lvl >= 0.5) next
+        mate <- as.character(round(1.0 - lvl, 6))
+        hi_col <- if (mate %in% names(by_level)) by_level[[mate]] else NULL
+        if (!is.null(hi_col) && !identical(hi_col, lo_col)) {
+          used <- c(used, lo_col, hi_col)
+          spec_pairs[[length(spec_pairs) + 1L]] <- list(lo_col, hi_col, 2.0 * lvl)
+        }
+      }
+    }
+    if (length(spec_pairs) == 0) {
+      stop("No symmetric quantile pairs or interval bounds found to evaluate.",
+        call. = FALSE
+      )
+    }
+    for (spec in spec_pairs) {
+      lo_col <- spec[[1L]]
+      hi_col <- spec[[2L]]
+      a_val <- spec[[3L]]
+      for (col in c(lo_col, hi_col)) {
+        if (!col %in% names(preds)) {
+          stop(sprintf("Column '%s' not found in `preds`.", col), call. = FALSE)
+        }
+      }
+      lo_v <- .nm_numeric_column(preds[[lo_col]])
+      hi_v <- .nm_numeric_column(preds[[hi_col]])
+      rows[[length(rows) + 1L]] <- eval_one(
+        paste0(lo_col, "..", hi_col), lo_v, hi_v, a_val
+      )
+    }
+  }
+  dplyr::bind_rows(rows)
+}
+
+#' Randomized PIT Uniformity Diagnostics
+#'
+#' The randomized Probability Integral Transform of a sample ensemble should
+#' be uniform when the ensemble is calibrated. The returned histogram,
+#' moments, Kolmogorov-Smirnov test and a discrete diagnosis
+#' (`"well_calibrated"`, `"biased"`, `"under_dispersed"`,
+#' `"over_dispersed"`) describe where it departs from uniformity.
+#'
+#' @param samples The ensemble, one value per sample and per row.
+#' @param obs The observation, one per row.
+#' @param n_bins Histogram bins over the unit interval. Default 10.
+#' @param seed Seed for the randomized transform. The caller's RNG state is
+#'   restored afterwards.
+#' @return A list with `pit`, `counts`, `edges`, `mean`, `std`, `ks_stat`,
+#'   `ks_pvalue` and `diagnosis`.
+#' @export
+nm_pit_diagnostics <- function(samples, obs, n_bins = 10L, seed = 7654321) {
+  nb <- as.integer(n_bins)[1]
+  if (is.na(nb) || nb < 2L) stop("`n_bins` must be at least 2.", call. = FALSE)
+  so <- .nm_sample_matrix_and_obs(samples, obs)
+  s <- so$s
+  o <- so$o
+  n <- nrow(s)
+  k <- ncol(s)
+
+  c_lt <- rowSums(s < o)
+  c_eq <- rowSums(s == o)
+  u <- .nm_with_local_seed(seed, function() stats::runif(n))
+  pit_vals <- pmin(pmax((c_lt + u * (c_eq + 1.0)) / (k + 1.0), 0.0), 1.0)
+
+  edges <- seq(0.0, 1.0, length.out = nb + 1L)
+  counts <- graphics::hist(pit_vals, breaks = edges, plot = FALSE,
+                           include.lowest = TRUE)$counts
+  mean_p <- mean(pit_vals)
+  std_p <- if (n > 1L) stats::sd(pit_vals) else 0.0
+  ks_res <- suppressWarnings(stats::ks.test(pit_vals, "punif"))
+  ks_stat <- as.numeric(ks_res$statistic)
+  ks_pval <- as.numeric(ks_res$p.value)
+
+  uniform_std <- 1.0 / sqrt(12.0)
+  diag <- if (abs(mean_p - 0.5) > 0.08) {
+    "biased"
+  } else if (std_p > uniform_std + 0.035 && ks_pval < 0.05) {
+    "under_dispersed"
+  } else if (std_p < uniform_std - 0.035 && ks_pval < 0.05) {
+    "over_dispersed"
+  } else if (ks_pval >= 0.05 ||
+             (abs(mean_p - 0.5) <= 0.05 && abs(std_p - uniform_std) <= 0.03)) {
+    "well_calibrated"
+  } else if (std_p > uniform_std) {
+    "under_dispersed"
+  } else {
+    "over_dispersed"
+  }
+
+  list(
+    pit = pit_vals, counts = counts, edges = edges, mean = mean_p,
+    std = std_p, ks_stat = ks_stat, ks_pvalue = ks_pval, diagnosis = diag
+  )
+}
+
+#' Binned Prediction Reliability and Conditional Bias
+#'
+#' Bins point predictions by quantile (default) or fixed-width value ranges
+#' and reports each bin's observed mean, bias, RMSE and the 10th/90th
+#' percentiles of the corresponding observations.
+#'
+#' @param y_pred The point forecast; one value per row.
+#' @param y_true The observation; one per row.
+#' @param n_bins Bins. Default 10 (at least 2).
+#' @param strategy `"quantile"` (default) or `"uniform"` bin edges.
+#' @return A data frame with `bin`, `n`, `pred_mean`, `obs_mean`, `bias`,
+#'   `rmse`, `obs_p10` and `obs_p90`.
+#' @export
+nm_calibration_curve <- function(y_pred, y_true, n_bins = 10L,
+                                 strategy = "quantile") {
+  nb <- as.integer(n_bins)[1]
+  if (is.na(nb) || nb < 2L) stop("`n_bins` must be at least 2.", call. = FALSE)
+  if (!strategy %in% c("quantile", "uniform")) {
+    stop(sprintf("`strategy` must be 'quantile' or 'uniform', got '%s'.", strategy),
+      call. = FALSE
+    )
+  }
+  p <- .nm_single_column(y_pred, "The forecast")
+  o <- .nm_obs_array(y_true)
+  if (length(p) != length(o)) {
+    stop(sprintf("The forecast has %d rows and the observation %d.", length(p), length(o)),
+      call. = FALSE
+    )
+  }
+  mask <- is.finite(p) & is.finite(o)
+  if (!any(mask)) {
+    stop("Nothing to score: no finite forecast-observation row.", call. = FALSE)
+  }
+  pm <- p[mask]
+  om <- o[mask]
+
+  edges <- if (strategy == "quantile") {
+    unique(stats::quantile(pm, probs = seq(0.0, 1.0, length.out = nb + 1L),
+                           type = 7, names = FALSE))
+  } else {
+    unique(seq(min(pm), max(pm), length.out = nb + 1L))
+  }
+
+  one_row <- function(bin, p_b, o_b) {
+    data.frame(
+      bin = as.integer(bin), n = as.integer(length(p_b)),
+      pred_mean = mean(p_b), obs_mean = mean(o_b), bias = mean(p_b - o_b),
+      rmse = sqrt(mean((p_b - o_b)^2)),
+      obs_p10 = as.numeric(stats::quantile(o_b, 0.1, type = 7, names = FALSE)),
+      obs_p90 = as.numeric(stats::quantile(o_b, 0.9, type = 7, names = FALSE))
+    )
+  }
+
+  if (length(edges) < 2L) {
+    return(one_row(0L, pm, om))
+  }
+
+  bin_idx <- pmin(
+    pmax(findInterval(pm, edges, left.open = TRUE) - 1L, 0L),
+    length(edges) - 2L
+  )
+  rows <- list()
+  for (k in 0L:(length(edges) - 2L)) {
+    sel <- bin_idx == k
+    if (!any(sel)) next
+    rows[[length(rows) + 1L]] <- one_row(k, pm[sel], om[sel])
+  }
+  dplyr::bind_rows(rows)
+}

@@ -24,13 +24,29 @@
 #' @param window_days Width of the rolling window in days.
 #' @param rolling_every Step size for the rolling window in days.
 #' @param seed Random seed.
-#' @param n_cores Number of CPU cores to use for **H2O Initialization**.
+#' @param n_cores Number of CPU cores for H2O initialisation.
 #' @param max_mem_size Maximum memory for H2O (e.g., "16G"). If NULL, auto-detected.
 #' @param memory_save Save memory during normalisation?
 #' @param verbose Print progress?
+#' @param log_transform Fit and normalise on the `log1p` scale.
+#' @param back_transform `"geometric"` (default), `"arithmetic"`, or
+#'   `"smearing"`; see \code{\link{nm_normalise_lgb}}.
+#' @param smearing_factor Optional Duan smearing factor for
+#'   `back_transform = "smearing"`.
+#' @param stratify_by,conditional_k,conditional_on,resample_pools,sampling,block_hours,paired
+#'   Forwarded to every \code{\link{nm_normalise}} call.
+#' @param cache_dir Optional on-disk cache directory for normalisation.
+#' @param include_summary If TRUE, add `rolling_mean`, `rolling_std`, and
+#'   `n_windows` across the window columns.
+#' @param refit_per_window If TRUE, refit a model inside every window that
+#'   has at least `max(20, min_pool_rows)` rows, instead of using the
+#'   full-record model.
+#' @param min_pool_rows Windows with fewer rows than this are counted and a
+#'   warning reports how many of them there were. Default 30.
 #'
 #' @return A data frame with one row per timestamp and one column per rolling
 #'   window, containing the normalised (de-weathered) values for that window.
+#'   With `include_summary = TRUE`, also includes the three summary columns.
 #'
 #' @examples
 #' \donttest{
@@ -71,19 +87,32 @@ nm_rolling <- function(df,
                        n_cores = NULL,
                        max_mem_size = NULL,
                        memory_save = FALSE,
-                       verbose = TRUE) {
+                       verbose = TRUE,
+                       log_transform = FALSE,
+                       back_transform = "geometric",
+                       smearing_factor = NULL,
+                       stratify_by = NULL,
+                       conditional_k = NULL,
+                       conditional_on = NULL,
+                       resample_pools = NULL,
+                       sampling = "iid",
+                       block_hours = NULL,
+                       paired = FALSE,
+                       cache_dir = NULL,
+                       include_summary = FALSE,
+                       refit_per_window = FALSE,
+                       min_pool_rows = 30) {
 
   log <- nm_get_logger("analysis.rolling")
   nm_require("data.table")
 
   # --- 1. Setup & Validation ---
-  df <- data.table::as.data.table(df)
+  df <- data.table::as.data.table(nm_process_date(df))
   if (!"date" %in% names(df)) stop("Input `df` must contain a 'date' column.")
-
-  # Ensure date is standard Date/POSIXct type
-  if (!inherits(df$date, "Date") && !inherits(df$date, "POSIXt")) {
-    df[, date := as.POSIXct(date)]
-  }
+  if (!target %in% names(df)) stop(sprintf("`df` does not contain the target column '%s'.", target))
+  df <- df[!is.na(date)]
+  data.table::setorder(df, date)
+  if (target != "value") df[, value := get(target)]
 
   # Default resample pool: window-local (drawn exclusively from each
   # window's own date range), matching nm_rolling's documented design --
@@ -94,26 +123,29 @@ nm_rolling <- function(df,
   # intercomparison), that pool is used globally across all windows instead.
   use_local_resample_pool <- is.null(resample_df)
   if (!use_local_resample_pool) {
-    resample_df <- data.table::as.data.table(resample_df)
+    resample_df <- data.table::as.data.table(nm_process_date(resample_df))
   }
 
   set.seed(seed)
+  df_work <- data.table::copy(df)
+  if (isTRUE(log_transform)) {
+    df_work <- data.table::as.data.table(nm_log1p_target(df_work, "value"))
+  }
 
   # Initialize Backend (Resource Management)
   if (backend == "h2o") {
-    # Pass both cores and memory settings
     nm_init_h2o(n_cores = n_cores, max_mem_size = max_mem_size, verbose = verbose)
   }
 
   # --- 2. Model Training (Auto-Train) ---
   if (is.null(model)) {
+    if (is.null(covariates) || length(covariates) == 0) {
+      stop("When `model` is NULL you must provide `covariates` for training.")
+    }
     if (verbose) log$info("No model provided. Training new model on full dataset...")
-
-    # Pass 'covariates' to nm_build_model
-    # Note: Removed n_cores from this call as per new design
     build_results <- nm_build_model(
-      df = df,
-      target = target,
+      df = df_work,
+      target = "value",
       backend = backend,
       covariates = covariates,
       split_method = split_method,
@@ -122,19 +154,36 @@ nm_rolling <- function(df,
       seed = seed,
       verbose = verbose
     )
-
-    df <- data.table::as.data.table(build_results$df_prep)
+    df_work <- data.table::as.data.table(build_results$df_prep)
     model <- build_results$model
   }
 
+  covariates_resolved <- covariates
+  if (is.null(covariates_resolved)) {
+    covariates_resolved <- tryCatch(nm_extract_features(model), error = function(e) NULL)
+    if (is.null(covariates_resolved)) {
+      stop("`covariates` must be provided, or the model must expose features.")
+    }
+  }
+  resample_vars_resolved <- resample_vars
+  if (is.null(resample_vars_resolved)) {
+    resample_vars_resolved <- covariates_resolved[
+      !vapply(covariates_resolved, .nm_is_time_feature, logical(1))
+    ]
+  }
+
   # --- 3. Rolling Window Calculation ---
-  date_min <- min(df$date, na.rm = TRUE)
-  date_max <- max(df$date, na.rm = TRUE)
+  day_floor <- lubridate::floor_date(df_work$date, "day")
+  min_day <- min(day_floor, na.rm = TRUE)
+  max_day <- max(day_floor, na.rm = TRUE)
+  last_start <- max_day - lubridate::days(window_days - 1)
+  if (last_start < min_day) {
+    stop("Window is larger than the entire time span of `df`.")
+  }
+  start_days <- seq(from = min_day, to = last_start,
+                     by = paste(rolling_every, "days"))
 
-  # Generate start dates
-  start_dates <- seq(from = date_min, to = date_max - lubridate::days(window_days), by = paste(rolling_every, "days"))
-
-  if (length(start_dates) == 0) {
+  if (length(start_days) == 0) {
     log$warn("Dataset is too short for the requested window_days.")
     return(data.frame())
   }
@@ -142,60 +191,90 @@ nm_rolling <- function(df,
   # --- Calculate Zero-Padding Width ---
   # Two digits at least, as normet-py names them (window_01, ...); wider where the
   # count needs it (150 windows: window_001, window_010, ...), so the names sort in order.
-  pad_width <- max(2L, nchar(as.character(length(start_dates))))
-  # Create a dynamic format string like "window_%03d"
+  pad_width <- max(2L, nchar(as.character(length(start_days))))
   id_fmt <- paste0("window_%0", pad_width, "d")
 
   if (verbose) {
-    log$info("Processing %d rolling windows (Window: %d days, Step: %d days).", length(start_dates), window_days, rolling_every)
+    log$info("Processing %d rolling windows (Window: %d days, Step: %d days).",
+             length(start_days), window_days, rolling_every)
     pb <- progress::progress_bar$new(
       format = "  Rolling [:bar] :percent | Window :current/:total | ETA: :eta",
-      total = length(start_dates), clear = FALSE, width = 80
+      total = length(start_days), clear = FALSE, width = 80
     )
   }
 
-  rolling_results_list <- vector("list", length(start_dates))
-  data.table::setkey(df, date)
+  rolling_results_list <- vector("list", length(start_days))
+  data.table::setkey(df_work, date)
+  small_pools <- 0L
 
-  for (i in seq_along(start_dates)) {
-    .nm_progress_report(i - 1, length(start_dates))
-    ds <- start_dates[i]
+  for (i in seq_along(start_days)) {
+    .nm_progress_report(i - 1, length(start_days))
+    ds <- start_days[i]
     de <- ds + lubridate::days(window_days)
-
-    # Fast subset
-    dfa <- df[date >= ds & date < de]
-
-    if (nrow(dfa) > 0) {
-      tryCatch(
-        {
-          # Normalise
-          # Note: Resource args are NOT passed here (handled internally)
-          dfar <- .nm_progress_part(i - 1, length(start_dates), nm_normalise(
-            df = dfa,
-            model = model,
-            resample_vars = resample_vars,
-            resample_df = if (use_local_resample_pool) dfa else resample_df,
-            n_samples = n_samples,
-            replace = TRUE,
-            aggregate = TRUE,
-            seed = seed + i,
-            memory_save = memory_save,
-            verbose = FALSE
-          ))
-
-          res_dt <- data.table::as.data.table(dfar)
-
-          # --- Use sprintf for sorted IDs ---
-          window_id_str <- sprintf(id_fmt, i)
-
-          rolling_results_list[[i]] <- res_dt[, .(date, normalised, window_id = window_id_str)]
-
-        },
-        error = function(e) {
-          log$warn("Window %d (%s) failed: %s", i, as.character(ds), e$message)
-        })
+    dfa <- df_work[date >= ds & date < de]
+    if (nrow(dfa) < 2) {
+      if (verbose) log$info("window %d skipped (not enough rows).", i)
+      if (verbose && exists("pb")) pb$tick()
+      next
     }
+    if (nrow(dfa) < min_pool_rows) small_pools <- small_pools + 1L
+
+    tryCatch(
+      {
+        win_model <- model
+        if (isTRUE(refit_per_window) && nrow(dfa) >= max(20, min_pool_rows)) {
+          win_model <- nm_build_model(
+            df = as.data.frame(dfa), target = "value",
+            backend = backend, covariates = covariates_resolved,
+            split_method = split_method, train_fraction = train_fraction,
+            model_config = model_config, seed = seed + i * 997,
+            verbose = FALSE
+          )$model
+        }
+
+        dfar <- .nm_progress_part(i - 1, length(start_days), nm_normalise(
+          df = dfa,
+          model = win_model,
+          resample_vars = resample_vars_resolved,
+          resample_df = if (use_local_resample_pool) dfa else resample_df,
+          resample_pools = resample_pools,
+          conditional_on = conditional_on,
+          stratify_by = stratify_by,
+          conditional_k = conditional_k,
+          n_samples = n_samples,
+          replace = TRUE,
+          aggregate = TRUE,
+          seed = seed + i,
+          memory_save = memory_save,
+          verbose = FALSE,
+          log_transform = log_transform,
+          back_transform = back_transform,
+          smearing_factor = smearing_factor,
+          sampling = sampling,
+          block_hours = block_hours,
+          paired = paired,
+          cache_dir = cache_dir
+        ))
+
+        res_dt <- data.table::as.data.table(dfar)
+        pick <- if (!is.null(paired) && !identical(paired, FALSE) &&
+                    "paired" %in% names(res_dt)) "paired" else "normalised"
+        window_id_str <- sprintf(id_fmt, i)
+        rolling_results_list[[i]] <- data.table::data.table(
+          date = res_dt$date, value = res_dt[[pick]],
+          window_id = window_id_str
+        )
+      },
+      error = function(e) {
+        log$warn("Window %d (%s) failed: %s", i, as.character(ds), e$message)
+      })
     if (verbose && exists("pb")) pb$tick()
+  }
+
+  if (small_pools > 0) {
+    log$warn(paste0("%d/%d rolling window(s) had fewer than min_pool_rows=%d rows ",
+                     "in their local resample pool."),
+             small_pools, length(start_days), as.integer(min_pool_rows))
   }
 
   # --- 4. Aggregation ---
@@ -207,19 +286,23 @@ nm_rolling <- function(df,
   }
 
   if (verbose) log$info("Aggregating results into wide format...")
-
   combined_long <- data.table::rbindlist(rolling_results_list)
-
-  # Pivot to wide format
-  # Because window_id is now "window_001", "window_002", dcast will sort them correctly by default.
-  combined_wide <- data.table::dcast(
-    combined_long,
-    date ~ window_id,
-    value.var = "normalised"
-  )
-
+  combined_wide <- data.table::dcast(combined_long, date ~ window_id, value.var = "value")
   data.table::setorder(combined_wide, date)
 
+  if (isTRUE(include_summary)) {
+    win_cols <- setdiff(names(combined_wide), "date")
+    if (length(win_cols) > 0) {
+      vals <- as.matrix(combined_wide[, win_cols, with = FALSE])
+      combined_wide[, rolling_mean := rowMeans(vals, na.rm = TRUE)]
+      combined_wide[, rolling_std := apply(vals, 1L, stats::sd, na.rm = TRUE)]
+      combined_wide[, n_windows := as.integer(rowSums(!is.na(vals)))]
+    } else {
+      combined_wide[, `:=`(rolling_mean = NA_real_, rolling_std = NA_real_,
+                            n_windows = 0L)]
+    }
+  }
+
   data.table::setDF(combined_wide)
-  return(combined_wide)
+  combined_wide
 }

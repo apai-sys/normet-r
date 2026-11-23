@@ -73,26 +73,56 @@ nm_wind_to_uv <- function(speed, direction_deg, convention = "meteorological") {
 #' @param group_col Character. Optional column name for within-group lags.
 #' @param date_col Character. Date column name. Default \code{"date"}.
 #' @param suffix Character. Suffix for new column names. Default \code{"_lag"}.
+#' @param freq Optional regular frequency (e.g. \code{"h"}, \code{"D"}, or a
+#'   number of seconds). When set, lags shift along a uniform calendar grid
+#'   \code{seq(min(date), max(date), by = freq)} instead of physical row
+#'   positions, so a missing timestamp yields \code{NA} rather than shifting
+#'   across the gap. Duplicate timestamps in \code{date} then raise an error.
 #'
 #' @return A data frame with lag columns appended.
 #' @export
 nm_add_lag_features <- function(df, cols, lags, group_col = NULL,
-                                date_col = "date", suffix = "_lag") {
+                                date_col = "date", suffix = "_lag",
+                                freq = NULL) {
   if (length(cols) == 0 || length(lags) == 0) return(as.data.frame(df))
   if (any(lags <= 0)) stop("`lags` must contain positive integers.")
 
   out <- df[order(df[[date_col]]), , drop = FALSE]
-  for (c in cols) {
-    for (k in lags) {
-      name <- paste0(c, suffix, k)
-      if (!is.null(group_col)) {
-        out[[name]] <- unlist(stats::ave(seq_len(nrow(out)), out[[group_col]],
-          FUN = function(idx) {
-            x <- out[[c]][idx]
-            c(rep(NA, k), x[seq_len(length(x) - k)])
-          }))
-      } else {
-        out[[name]] <- c(rep(NA, k), out[[c]][seq_len(nrow(out) - k)])
+  if (is.null(freq)) {
+    for (c in cols) {
+      for (k in lags) {
+        name <- paste0(c, suffix, k)
+        if (!is.null(group_col)) {
+          out[[name]] <- unlist(stats::ave(seq_len(nrow(out)), out[[group_col]],
+            FUN = function(idx) {
+              x <- out[[c]][idx]
+              c(rep(NA, k), x[seq_len(length(x) - k)])
+            }))
+        } else {
+          out[[name]] <- c(rep(NA, k), out[[c]][seq_len(nrow(out) - k)])
+        }
+      }
+    }
+    return(out)
+  }
+
+  col_list <- unique(cols)
+  for (k in lags) {
+    for (c in col_list) out[[paste0(c, suffix, k)]] <- NA_real_
+  }
+  for (sub in .nm_date_slices(out, group_col)) {
+    if (length(sub) == 0L) next
+    grid <- .nm_date_grid(out[[date_col]][sub], freq, date_col)
+    pos <- .nm_grid_positions(out[[date_col]][sub], grid, freq, date_col)
+    n_grid <- length(grid)
+    for (c in col_list) {
+      gv <- rep(NA_real_, n_grid)
+      gv[pos] <- as.numeric(out[[c]][sub])
+      for (k in lags) {
+        shifted <- if (k < n_grid) c(rep(NA_real_, k), gv[seq_len(n_grid - k)]) else {
+          rep(NA_real_, n_grid)
+        }
+        out[[paste0(c, suffix, k)]][sub] <- shifted[pos]
       }
     }
   }
@@ -106,53 +136,160 @@ nm_add_lag_features <- function(df, cols, lags, group_col = NULL,
 #'
 #' @param df A data frame with a datetime \code{date} column.
 #' @param cols Character vector. Columns to compute rolling stats for.
-#' @param windows Integer vector. Window sizes in rows.
+#' @param windows Integer vector. Window sizes in rows (or \code{freq} steps
+#'        when \code{freq} is set).
 #' @param aggs Character vector. Aggregation functions.
-#'        One or more of \code{"mean"}, \code{"sd"}, \code{"min"}, \code{"max"},
-#'        \code{"median"}, \code{"sum"}.
+#'        One or more of \code{"mean"}, \code{"sd"} (alias \code{"std"}),
+#'        \code{"min"}, \code{"max"}, \code{"median"}, \code{"sum"}.
 #' @param min_periods Integer. Minimum periods for rolling window (defaults to window size).
 #' @param group_col Character. Optional column name for within-group rolling stats.
 #' @param date_col Character. Date column name.
 #' @param suffix Character. Suffix for new columns. Default \code{"_roll"}.
 #' @param causal Logical. If TRUE (default), use trailing windows (no look-ahead).
 #'        If FALSE, use centred windows.
+#' @param freq Optional regular frequency (e.g. \code{"h"}, \code{"D"}, or a
+#'        number of seconds). When set, each series is reindexed onto a
+#'        uniform calendar grid before rolling, so missing intervals count as
+#'        \code{NA} steps rather than being skipped.
 #'
 #' @return A data frame with rolling statistic columns appended.
 #' @export
 nm_add_rolling_features <- function(df, cols, windows, aggs = "mean",
                                     min_periods = NULL, group_col = NULL,
                                     date_col = "date", suffix = "_roll",
-                                    causal = TRUE) {
+                                    causal = TRUE, freq = NULL) {
+  aggs <- ifelse(aggs == "std", "sd", aggs)
   allowed <- c("mean", "sd", "min", "max", "median", "sum")
   bad_aggs <- setdiff(aggs, allowed)
   if (length(bad_aggs) > 0) stop("Unsupported aggs: ", paste(bad_aggs, collapse = ", "))
   if (any(windows <= 0)) stop("`windows` must contain positive integers.")
 
   out <- df[order(df[[date_col]]), , drop = FALSE]
+  if (is.null(freq)) {
+    for (c in cols) {
+      for (w in windows) {
+        mp <- if (is.null(min_periods)) w else min_periods
+        for (agg in aggs) {
+          name <- paste0(c, suffix, w, "_", agg)
+          vals <- rep(NA_real_, nrow(out))
 
-  for (c in cols) {
-    for (w in windows) {
-      mp <- if (is.null(min_periods)) w else min_periods
-      for (agg in aggs) {
-        name <- paste0(c, suffix, w, "_", agg)
-        vals <- rep(NA_real_, nrow(out))
-
-        if (!is.null(group_col)) {
-          for (grp in unique(out[[group_col]])) {
-            idx <- which(out[[group_col]] == grp)
-            if (length(idx) == 0) next
-            x <- out[[c]][idx]
-            rolled <- .roll_apply(x, w, mp, agg, causal)
-            vals[idx] <- rolled
+          if (!is.null(group_col)) {
+            for (grp in unique(out[[group_col]])) {
+              idx <- which(out[[group_col]] == grp)
+              if (length(idx) == 0) next
+              x <- out[[c]][idx]
+              rolled <- .roll_apply(x, w, mp, agg, causal)
+              vals[idx] <- rolled
+            }
+          } else {
+            vals <- .roll_apply(out[[c]], w, mp, agg, causal)
           }
-        } else {
-          vals <- .roll_apply(out[[c]], w, mp, agg, causal)
+          out[[name]] <- vals
         }
-        out[[name]] <- vals
+      }
+    }
+    return(out)
+  }
+
+  col_list <- unique(cols)
+  for (c in col_list) {
+    for (w in windows) {
+      for (agg in aggs) out[[paste0(c, suffix, w, "_", agg)]] <- NA_real_
+    }
+  }
+  for (sub in .nm_date_slices(out, group_col)) {
+    if (length(sub) == 0L) next
+    grid <- .nm_date_grid(out[[date_col]][sub], freq, date_col)
+    pos <- .nm_grid_positions(out[[date_col]][sub], grid, freq, date_col)
+    n_grid <- length(grid)
+    for (c in col_list) {
+      gv <- rep(NA_real_, n_grid)
+      gv[pos] <- as.numeric(out[[c]][sub])
+      for (w in windows) {
+        mp <- if (is.null(min_periods)) w else min_periods
+        for (agg in aggs) {
+          name <- paste0(c, suffix, w, "_", agg)
+          out[[name]][sub] <- .roll_apply(gv, w, mp, agg, causal)[pos]
+        }
       }
     }
   }
   out
+}
+
+# Row indices of each group (or the whole frame), in the frame's date order.
+.nm_date_slices <- function(out, group_col = NULL) {
+  if (is.null(group_col)) {
+    return(list(seq_len(nrow(out))))
+  }
+  unname(split(seq_len(nrow(out)), out[[group_col]]))
+}
+
+# Parse a frequency specification into a `seq()` step: a number of seconds,
+# or a number of months for month-based steps.
+.nm_freq_spec <- function(freq) {
+  if (is.numeric(freq)) {
+    if (length(freq) != 1L || !is.finite(freq) || freq <= 0) {
+      stop("`freq` must be a positive number of seconds.", call. = FALSE)
+    }
+    return(list(seconds = freq, months = NULL))
+  }
+  f <- tolower(trimws(as.character(freq)[1]))
+  m <- regmatches(f, regexec(
+    "^(\\d*)\\s*(s|sec|secs|second|seconds|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|week|weeks|month|months)$",
+    f
+  ))[[1]]
+  if (length(m) == 0L) {
+    stop("Unsupported `freq` ", sQuote(freq),
+      "; use a number of seconds or one of 's', 'min', 'h', 'D', 'W', 'month'.",
+      call. = FALSE
+    )
+  }
+  n <- if (nzchar(m[2])) as.numeric(m[2]) else 1
+  unit <- m[3]
+  if (unit %in% c("month", "months")) {
+    return(list(seconds = NULL, months = n))
+  }
+  secs <- switch(unit,
+    s = 1, sec = 1, secs = 1, second = 1, seconds = 1,
+    min = 60, mins = 60, minute = 60, minutes = 60,
+    h = 3600, hr = 3600, hrs = 3600, hour = 3600, hours = 3600,
+    d = 86400, day = 86400, days = 86400,
+    w = 604800, week = 604800, weeks = 604800
+  )
+  list(seconds = n * secs, months = NULL)
+}
+
+# Uniform calendar grid spanning the slice's date range.
+.nm_date_grid <- function(dates, freq, date_col = "date") {
+  spec <- .nm_freq_spec(freq)
+  if (!is.null(spec$months)) {
+    seq(as.POSIXct(min(dates), tz = "UTC"),
+      as.POSIXct(max(dates), tz = "UTC"),
+      by = paste(spec$months, "months")
+    )
+  } else {
+    seq(as.POSIXct(min(dates), tz = "UTC"),
+      as.POSIXct(max(dates), tz = "UTC"),
+      by = spec$seconds
+    )
+  }
+}
+
+# Positions of the slice's timestamps on `grid`; duplicate timestamps
+# cannot be aligned uniquely and raise an error.
+.nm_grid_positions <- function(dates, grid, freq, date_col = "date") {
+  if (anyDuplicated(dates) > 0L) {
+    stop(sprintf(
+      "Duplicate timestamps in `%s` cannot be uniquely aligned to `freq=%s`.",
+      date_col, as.character(freq)[1]
+    ), call. = FALSE)
+  }
+  pos <- match(round(as.numeric(dates), 6), round(as.numeric(grid), 6))
+  if (anyNA(pos)) {
+    stop("Timestamps do not fall on the `freq` grid (off-grid seconds).", call. = FALSE)
+  }
+  pos
 }
 
 .roll_apply <- function(x, window, min_periods, agg, causal) {
@@ -213,12 +350,33 @@ nm_add_rolling_features <- function(df, cols, windows, aggs = "mean",
 # Box-Jenkins pre-whitening: fit an AR(p) to the driver (AIC up to max_ar), take
 # its innovations as the white driver, and filter the centred target with the
 # same AR polynomial. Returns aligned, full-length vectors plus the order p.
+# With gaps in the driver, the AR fit uses an interior-interpolated copy while
+# the filter runs on the original grid positions, so a missing step stays
+# missing instead of compressing the series.
 .nm_prewhiten <- function(driver, target, max_ar) {
-  fit <- stats::ar(
-    stats::na.omit(driver),
-    order.max = max(1L, as.integer(max_ar)), aic = TRUE
-  )
-  phi <- as.numeric(fit$ar)
+  if (anyNA(driver)) {
+    d_interp <- .nm_interp_series(driver)
+    d_fit <- d_interp[is.finite(d_interp)]
+    if (length(d_fit) < 3L) return(list(driver = driver, target = target, p = 0L))
+    eff_max <- min(max(1L, as.integer(max_ar)), max(1L, length(d_fit) %/% 3L))
+    fit <- .nm_ar_select_ols(d_fit, eff_max)
+    phi <- fit$phi
+    p <- fit$order
+    dc <- driver - mean(driver, na.rm = TRUE)
+    yc <- target - mean(target, na.rm = TRUE)
+    if (p < 1L || length(phi) == 0L) {
+      return(list(driver = dc, target = yc, p = 0L))
+    }
+    filt <- c(1, -phi)
+    dw <- as.numeric(stats::filter(dc, filt, method = "convolution", sides = 1))
+    yf <- as.numeric(stats::filter(yc, filt, method = "convolution", sides = 1))
+    dw[seq_len(p)] <- NA_real_
+    yf[seq_len(p)] <- NA_real_
+    return(list(driver = dw, target = yf, p = p))
+  }
+
+  fit <- .nm_ar_select_ols(driver, max(1L, as.integer(max_ar)))
+  phi <- fit$phi
   dc <- driver - mean(driver, na.rm = TRUE)
   yc <- target - mean(target, na.rm = TRUE)
   if (fit$order < 1L || length(phi) == 0L) {
@@ -233,6 +391,107 @@ nm_add_rolling_features <- function(df, cols, windows, aggs = "mean",
   )
 }
 
+# AR order selection for the pre-whitening filter, matching normet-py's
+# statsmodels call: candidates AR(0..max_ar) are fitted by OLS on one shared
+# hold-back window (statsmodels' ar_select_order(glob = FALSE)), scored by
+# AIC = -2 llf + 2 * (parameters), and the selected order is refitted on every
+# row for the filter coefficients.
+.nm_ar_select_ols <- function(x, max_ar) {
+  x <- as.numeric(x)
+  x <- x[is.finite(x)]
+  n <- length(x)
+  if (n < 3L) return(list(order = 0L, phi = numeric(0)))
+  maxlag <- max(1L, min(as.integer(max_ar), n - 1L))
+  if (n - maxlag < 2L) maxlag <- max(1L, n %/% 2L)
+  m <- n - maxlag
+  yy <- x[(maxlag + 1L):n]
+  lag_cols <- lapply(seq_len(maxlag), function(k) x[(maxlag + 1L - k):(n - k)])
+
+  aic_for <- function(i) {
+    rss <- if (i == 0L) {
+      sum((yy - mean(yy))^2)
+    } else {
+      x_mat <- cbind(1, do.call(cbind, lag_cols[seq_len(i)]))
+      sum(stats::lm.fit(x_mat, yy)$residuals^2)
+    }
+    sigma2 <- rss / m
+    if (!is.finite(sigma2) || sigma2 <= 0) return(Inf)
+    m * (log(2 * pi * sigma2) + 1) + 2 * (i + 1L)
+  }
+
+  aics <- vapply(0L:maxlag, aic_for, numeric(1))
+  p <- which.min(aics) - 1L
+  if (p < 1L) return(list(order = 0L, phi = numeric(0)))
+  tt <- (p + 1L):n
+  x_mat <- cbind(1, do.call(cbind, lapply(seq_len(p), function(k) x[tt - k])))
+  fit <- stats::lm.fit(x_mat, x[tt])
+  list(order = p, phi = as.numeric(fit$coefficients[-1]))
+}
+
+# Fill every strictly-interior gap of a numeric vector by linear
+# interpolation between the flanking finite values (leading/trailing gaps
+# stay NA).
+.nm_interp_series <- function(vals) {
+  out <- as.numeric(vals)
+  valid <- which(is.finite(out))
+  if (length(valid) < 2L) return(out)
+  fill_idx <- which(!is.finite(out) & seq_along(out) > valid[1] &
+    seq_along(out) < valid[length(valid)])
+  if (length(fill_idx) == 0L) return(out)
+  out[fill_idx] <- stats::approx(valid, out[valid], xout = fill_idx, rule = 1)$y
+  out
+}
+
+# Gap-preserving ACF and Yule-Walker PACF for a series on a regular grid
+# (pairwise-complete correlations; lags with fewer than three pairs stay NA).
+.nm_pairwise_acf_pacf <- function(y, nlags) {
+  arr <- as.numeric(y)
+  n <- length(arr)
+  acf <- rep(NA_real_, nlags + 1L)
+  acf[1] <- 1
+  for (k in seq_len(nlags)) {
+    if (k >= n) break
+    a <- arr[seq_len(n - k)]
+    b <- arr[(k + 1L):n]
+    ok <- is.finite(a) & is.finite(b)
+    if (sum(ok) < 3L) next
+    if (stats::sd(a[ok]) > 1e-12 && stats::sd(b[ok]) > 1e-12) {
+      acf[k + 1L] <- stats::cor(a[ok], b[ok])
+    }
+  }
+  pacf_lags <- min(nlags, max(1L, sum(is.finite(arr)) %/% 2L - 1L))
+  pacf <- rep(NA_real_, pacf_lags + 1L)
+  pacf[1] <- 1
+  for (k in seq_len(pacf_lags)) {
+    sub_r <- acf[seq_len(k + 1L)]
+    if (any(!is.finite(sub_r))) break
+    mat <- outer(seq_len(k) - 1L, seq_len(k) - 1L, function(i, j) {
+      sub_r[abs(i - j) + 1L]
+    })
+    phi <- tryCatch(
+      solve(mat + 1e-12 * diag(k), sub_r[2:(k + 1L)]),
+      error = function(e) NULL
+    )
+    if (is.null(phi)) break
+    pacf[k + 1L] <- min(1, max(-1, phi[k]))
+  }
+  list(acf = acf, pacf = pacf)
+}
+
+# Values of `cols` reindexed onto a uniform `freq` grid: missing steps are
+# NA, so ACF/PACF/CCF keep the true temporal spacing across gaps.
+.nm_grid_extract <- function(df, cols, freq, date_col) {
+  grid <- .nm_date_grid(df[[date_col]], freq, date_col)
+  pos <- .nm_grid_positions(df[[date_col]], grid, freq, date_col)
+  out <- list(.grid = grid)
+  for (c in cols) {
+    v <- rep(NA_real_, length(grid))
+    v[pos] <- as.numeric(df[[c]])
+    out[[c]] <- v
+  }
+  out
+}
+
 #' Diagnose Lag Structure (ACF / PACF / Pre-whitened CCF)
 #'
 #' Compute a target's autocorrelation (ACF) and partial autocorrelation (PACF)
@@ -242,9 +501,12 @@ nm_add_rolling_features <- function(df, cols, windows, aggs = "mean",
 #' shared seasonality / autocorrelation does not produce spurious peaks
 #' (Box-Jenkins pre-whitening).
 #'
-#' The series is sorted by \code{date_col} and assumed to be regularly spaced;
-#' non-finite values are dropped pairwise. For multi-site panels, call this once
-#' per site (pass a single-site slice).
+#' The series is sorted by \code{date_col}. With \code{freq = NULL} it is
+#' assumed to be regularly spaced and rows are the lag unit; when \code{freq}
+#' is given (e.g. \code{"hour"}) the timestamps are reindexed onto that
+#' regular grid first, so a gap keeps its true temporal spacing and the lags
+#' count grid steps. Non-finite values are dropped pairwise. For multi-site
+#' panels, call this once per site (pass a single-site slice).
 #'
 #' @param df A data frame with a datetime column.
 #' @param target Character. Response column (e.g. the pollutant).
@@ -260,6 +522,9 @@ nm_add_rolling_features <- function(df, cols, windows, aggs = "mean",
 #'        (AIC-selected). Default 24.
 #' @param alpha Numeric. Two-sided significance level for the white-noise bands.
 #'        Default 0.05.
+#' @param freq Character. Optional regular frequency (e.g. \code{"hour"}) to
+#'        reindex the timestamps onto before computing ACF/PACF/CCF, so gaps
+#'        keep their true temporal spacing. Default \code{NULL} (row steps).
 #' @param x An \code{"nm_lag_diagnostics"} object (the \code{print} and
 #'        \code{plot} methods).
 #' @param ... Passed on to other methods.
@@ -273,26 +538,53 @@ nm_add_rolling_features <- function(df, cols, windows, aggs = "mean",
 #' @export
 nm_analyze_lag <- function(df, target, driver = NULL, max_lag = 48L,
                            date_col = "date", prewhiten = TRUE,
-                           max_ar = 24L, alpha = 0.05) {
+                           max_ar = 24L, alpha = 0.05, freq = NULL) {
   if (max_lag < 1L) stop("`max_lag` must be >= 1.")
   if (!target %in% colnames(df)) stop("Column '", target, "' not found in df.")
+  if (!is.null(driver) && !driver %in% colnames(df)) {
+    stop("Column '", driver, "' not found in df.")
+  }
 
   out <- df[order(df[[date_col]]), , drop = FALSE]
-  y <- as.numeric(out[[target]])
+  if (!is.null(freq)) {
+    g <- .nm_grid_extract(out, unique(c(target, driver)), freq, date_col)
+    y <- as.numeric(g[[target]])
+    x <- if (is.null(driver)) NULL else as.numeric(g[[driver]])
+  } else {
+    y <- as.numeric(out[[target]])
+    x <- if (is.null(driver)) NULL else as.numeric(out[[driver]])
+  }
+  y[!is.finite(y)] <- NA_real_
+  if (!is.null(x)) x[!is.finite(x)] <- NA_real_
   z <- stats::qnorm(1 - alpha / 2)
 
   n_target <- sum(is.finite(y))
-  nlags <- min(as.integer(max_lag), max(1L, n_target - 2L))
+  if (n_target < 3L) {
+    stop(
+      "`", target, "` has ", n_target,
+      " finite observation(s); at least 3 are needed."
+    )
+  }
 
-  na_pass <- stats::na.pass
-  a <- stats::acf(y, lag.max = nlags, plot = FALSE, na.action = na_pass)
-  pa <- stats::pacf(y, lag.max = nlags, plot = FALSE, na.action = na_pass)
-  acf_df <- data.frame(
-    lag = as.integer(a$lag[, , 1]), value = as.numeric(a$acf[, , 1])
-  )
-  pacf_df <- data.frame(
-    lag = as.integer(pa$lag[, , 1]), value = as.numeric(pa$acf[, , 1])
-  )
+  if (!is.null(freq) && anyNA(y)) {
+    nlags <- min(as.integer(max_lag), max(1L, length(y) - 2L))
+    pp <- .nm_pairwise_acf_pacf(y, nlags)
+    acf_df <- data.frame(lag = seq.int(0L, nlags), value = pp$acf)
+    pacf_df <- data.frame(
+      lag = seq.int(0L, length(pp$pacf) - 1L), value = pp$pacf
+    )
+  } else {
+    nlags <- min(as.integer(max_lag), max(1L, n_target - 2L))
+    na_pass <- stats::na.pass
+    a <- stats::acf(y, lag.max = nlags, plot = FALSE, na.action = na_pass)
+    pa <- stats::pacf(y, lag.max = nlags, plot = FALSE, na.action = na_pass)
+    acf_df <- data.frame(
+      lag = as.integer(a$lag[, , 1]), value = as.numeric(a$acf[, , 1])
+    )
+    pacf_df <- data.frame(
+      lag = as.integer(pa$lag[, , 1]), value = as.numeric(pa$acf[, , 1])
+    )
+  }
 
   band <- z / sqrt(max(n_target, 1L))
   ar_sig <- pacf_df$lag >= 1L & is.finite(pacf_df$value) &
@@ -309,9 +601,7 @@ nm_analyze_lag <- function(df, target, driver = NULL, max_lag = 48L,
   if (is.null(driver)) {
     return(structure(result, class = "nm_lag_diagnostics"))
   }
-  if (!driver %in% colnames(df)) stop("Column '", driver, "' not found in df.")
 
-  x <- as.numeric(out[[driver]])
   prewhitened <- isTRUE(prewhiten)
   if (prewhitened) {
     pw <- tryCatch(.nm_prewhiten(x, y, max_ar), error = function(e) NULL)
@@ -408,4 +698,342 @@ plot.nm_lag_diagnostics <- function(x, ...) {
     )
   }
   invisible(x)
+}
+
+#' Default Meteorological Plausibility Bounds
+#'
+#' Absolute plausibility ranges for common meteorological columns, for use as
+#' the \code{bounds} argument of \code{\link{nm_screen_aq_data}}: wind
+#' direction (0--360 degrees), wind speed (0--100, in the column's own unit),
+#' relative humidity (0--100 \%), and boundary-layer height (0--10000 m).
+#'
+#' @format A named list of numeric vectors \code{c(low, high)}:
+#' \describe{
+#'   \item{wd}{Wind direction, degrees.}
+#'   \item{ws}{Wind speed.}
+#'   \item{rh}{Relative humidity, percent.}
+#'   \item{blh}{Boundary-layer height, metres.}
+#' }
+#' @export
+DEFAULT_MET_BOUNDS <- list(
+  wd = c(0, 360),
+  ws = c(0, 100),
+  rh = c(0, 100),
+  blh = c(0, 10000)
+)
+
+.nm_phys_numeric <- function(x) {
+  if (is.factor(x)) x <- as.character(x)
+  suppressWarnings(as.numeric(x))
+}
+
+# Saturation vapour pressure (kPa) via the Magnus formula for T in Celsius.
+.nm_magnus_es <- function(temp_c) {
+  denom <- temp_c + 237.3
+  safe <- ifelse(denom > 1, denom, NA_real_)
+  0.6108 * exp((17.27 * temp_c) / safe)
+}
+
+#' Derive Meteorological Physics Features
+#'
+#' Add physically meaningful boundary-layer and thermodynamic features from
+#' whichever input columns are available, without mutating \code{df}:
+#' \itemize{
+#'   \item \code{u_wind}, \code{v_wind} from wind speed and direction
+#'         (via \code{\link{nm_wind_to_uv}}, meteorological convention);
+#'   \item \code{ventilation_coef = ws * blh};
+#'   \item \code{vpd} (vapour pressure deficit, kPa) and
+#'         \code{dewpoint_depression} (degrees C), plus \code{rh_derived}
+#'         (percent) when a dewpoint column is present without an RH column.
+#' }
+#'
+#' @param df A data frame of observations.
+#' @param ws_col,wd_col,blh_col,temp_col,rh_col,dewpoint_col Character column
+#'        names, or \code{NULL} to skip that input. Defaults \code{"ws"},
+#'        \code{"wd"}, \code{"blh"}, \code{"t2m"}, \code{"rh"}, \code{"d2m"}.
+#' @param temp_unit Character. \code{"auto"}, \code{"C"} or \code{"K"}: the
+#'        unit of the temperature columns. \code{"auto"} treats values whose
+#'        median exceeds 150 as Kelvin. Default \code{"auto"}.
+#'
+#' @return A data frame with the derivable physics columns appended.
+#' @export
+nm_add_met_physics_features <- function(df, ws_col = "ws", wd_col = "wd",
+                                        blh_col = "blh", temp_col = "t2m",
+                                        rh_col = "rh", dewpoint_col = "d2m",
+                                        temp_unit = "auto") {
+  if (!temp_unit %in% c("auto", "C", "K")) {
+    stop("`temp_unit` must be 'auto', 'C', or 'K', got '", temp_unit, "'.")
+  }
+  out <- as.data.frame(df)
+
+  if (!is.null(ws_col) && !is.null(wd_col) &&
+    ws_col %in% names(out) && wd_col %in% names(out)) {
+    uv <- nm_wind_to_uv(
+      .nm_phys_numeric(out[[ws_col]]), .nm_phys_numeric(out[[wd_col]]),
+      convention = "meteorological"
+    )
+    out$u_wind <- uv$u
+    out$v_wind <- uv$v
+  }
+
+  if (!is.null(ws_col) && !is.null(blh_col) &&
+    ws_col %in% names(out) && blh_col %in% names(out)) {
+    out$ventilation_coef <- .nm_phys_numeric(out[[ws_col]]) *
+      .nm_phys_numeric(out[[blh_col]])
+  }
+
+  if (!is.null(temp_col) && temp_col %in% names(out)) {
+    t_raw <- .nm_phys_numeric(out[[temp_col]])
+    fin_t <- t_raw[is.finite(t_raw)]
+    is_k <- temp_unit == "K" ||
+      (temp_unit == "auto" && length(fin_t) > 0 && stats::median(fin_t) > 150)
+    t_c <- if (is_k) t_raw - 273.15 else t_raw
+    es_t <- .nm_magnus_es(t_c)
+
+    has_rh <- !is.null(rh_col) && rh_col %in% names(out)
+    has_td <- !is.null(dewpoint_col) && dewpoint_col %in% names(out)
+
+    if (has_rh) {
+      rh_vals <- pmin(pmax(.nm_phys_numeric(out[[rh_col]]), 0), 100)
+      out$vpd <- pmax(0, es_t * (1 - rh_vals / 100))
+      if (!has_td) {
+        rh_pos <- pmin(pmax(rh_vals, 1e-3), 100)
+        denom <- ifelse(t_c + 237.3 > 1, t_c + 237.3, NA_real_)
+        gamma <- log(rh_pos / 100) + (17.27 * t_c) / denom
+        gamma_denom <- ifelse(abs(17.27 - gamma) > 1e-6, 17.27 - gamma, NA_real_)
+        td_est <- (237.3 * gamma) / gamma_denom
+        out$dewpoint_depression <- pmax(0, t_c - td_est)
+      }
+    }
+
+    if (has_td) {
+      td_raw <- .nm_phys_numeric(out[[dewpoint_col]])
+      fin_td <- td_raw[is.finite(td_raw)]
+      is_td_k <- temp_unit == "K" ||
+        (temp_unit == "auto" && length(fin_td) > 0 && stats::median(fin_td) > 150)
+      td_c <- if (is_td_k) td_raw - 273.15 else td_raw
+      out$dewpoint_depression <- t_c - td_c
+      if (!has_rh) {
+        es_td <- .nm_magnus_es(td_c)
+        out$vpd <- pmax(0, es_t - es_td)
+        out$rh_derived <- 100 * pmin(pmax(es_td / pmax(es_t, 1e-12), 0), 1)
+      }
+    }
+  }
+
+  out
+}
+
+# Ordered row positions within one group: by date when available, else the
+# rows' own order.
+.nm_ordered_positions <- function(positions, date_values) {
+  if (is.null(date_values)) {
+    return(positions)
+  }
+  positions[order(as.numeric(date_values[positions]), method = "radix")]
+}
+
+# Flag positions of constant (tolerance 1e-12) finite runs of length >= w_min.
+.nm_flatline_flags <- function(pos_ord, vals, w_min) {
+  v_ord <- vals[pos_ord]
+  f_ord <- is.finite(v_ord)
+  n_ord <- length(pos_ord)
+  flat <- rep(FALSE, n_ord)
+  i <- 1L
+  while (i <= n_ord) {
+    if (!f_ord[i]) {
+      i <- i + 1L
+      next
+    }
+    j <- i + 1L
+    while (j <= n_ord && f_ord[j] && abs(v_ord[j] - v_ord[i]) <= 1e-12) {
+      j <- j + 1L
+    }
+    if (j - i >= w_min) flat[i:(j - 1L)] <- TRUE
+    i <- j
+  }
+  flat
+}
+
+#' Screen Air-Quality Observations and Meteorology
+#'
+#' Flag and clean common QA/QC anomalies: values below a validity floor
+#' (negatives), values above a ceiling, constant sensor plateaus
+#' (flatlines), robust Tukey IQR outliers, and out-of-range meteorological
+#' columns (see \code{\link{DEFAULT_MET_BOUNDS}}).
+#'
+#' Temporal ordering, flatline runs and IQR quartiles are computed within
+#' each \code{group_col} level when it is given, so a value from another
+#' site neither breaks a stuck-sensor run nor widens the IQR fence.
+#'
+#' @param df A data frame of observations, possibly several sites.
+#' @param target Character. Observation column to screen and clean.
+#' @param date_col Character. Datetime column establishing temporal order.
+#'        Default \code{"date"}.
+#' @param min_value,max_value Numeric or \code{NULL}. Fixed validity bounds
+#'        for \code{target}; \code{NULL} disables that check. Defaults
+#'        \code{0} and \code{NULL}.
+#' @param negative_action Character. What to do with below-\code{min_value}
+#'        values in the cleaned frame: \code{"nan"} (default), \code{"clip"},
+#'        \code{"drop"} or \code{"keep"}.
+#' @param flatline_window Integer or \code{NULL}. Minimum run length of a
+#'        constant value that counts as a stuck sensor. Default 6.
+#' @param bounds Named list, optional. Extra columns mapped to
+#'        \code{c(low, high)} plausibility bounds; out-of-range cells become
+#'        \code{NA} and are flagged. \code{NA} in a bound disables that side.
+#'        Bounds are absolute, so grouping does not affect them.
+#' @param iqr_multiplier Numeric or \code{NULL}. Tukey fence multiplier:
+#'        values outside \code{Q1 - m*IQR .. Q3 + m*IQR} (quartiles from the
+#'        group's own distribution) are flagged. Default \code{NULL}.
+#' @param group_col Character or \code{NULL}. Column identifying independent
+#'        series (typically a station id). Default \code{NULL} (one series).
+#' @param return_flags Logical. If \code{TRUE}, return a list with the
+#'        cleaned frame (\code{data}) and a per-row logical flag frame
+#'        (\code{flags}); otherwise just the cleaned frame. Default \code{FALSE}.
+#'
+#' @return A data frame, or when \code{return_flags = TRUE} a list with
+#'        \code{data} and \code{flags}. The flag frame has logical columns
+#'        \code{flag_negative}, \code{flag_above_max}, \code{flag_flatline},
+#'        \code{flag_iqr_outlier}, \code{flag_met_bounds} and \code{flag_any}.
+#' @export
+nm_screen_aq_data <- function(df, target, date_col = "date",
+                              min_value = 0, max_value = NULL,
+                              negative_action = "nan",
+                              flatline_window = 6L, bounds = NULL,
+                              iqr_multiplier = NULL, group_col = NULL,
+                              return_flags = FALSE) {
+  if (!target %in% names(df)) {
+    stop("Target column '", target, "' not found in DataFrame.")
+  }
+  if (!is.null(group_col) && !group_col %in% names(df)) {
+    stop("Group column '", group_col, "' not found in DataFrame.")
+  }
+  if (!negative_action %in% c("nan", "clip", "drop", "keep")) {
+    stop("`negative_action` must be 'nan', 'clip', 'drop', or 'keep', got '",
+      negative_action, "'.")
+  }
+  if (!is.null(flatline_window) &&
+    (is.logical(flatline_window) || as.integer(flatline_window) < 2L)) {
+    stop("`flatline_window` must be an integer >= 2 or NULL.")
+  }
+  if (!is.null(iqr_multiplier) && as.numeric(iqr_multiplier) <= 0) {
+    stop("`iqr_multiplier` must be positive or NULL.")
+  }
+
+  out <- as.data.frame(df)
+  n <- nrow(out)
+  flag_names <- c(
+    "flag_negative", "flag_above_max", "flag_flatline",
+    "flag_iqr_outlier", "flag_met_bounds", "flag_any"
+  )
+  if (n == 0L) {
+    flags_empty <- as.data.frame(
+      stats::setNames(replicate(length(flag_names), logical(0), simplify = FALSE),
+        flag_names)
+    )
+    return(if (return_flags) list(data = out, flags = flags_empty) else out)
+  }
+
+  date_values <- NULL
+  if (date_col %in% names(out) &&
+    (inherits(out[[date_col]], "Date") || inherits(out[[date_col]], "POSIXt"))) {
+    date_values <- out[[date_col]]
+  }
+
+  if (is.null(group_col)) {
+    group_positions <- list(seq_len(n))
+  } else {
+    grp <- as.character(out[[group_col]])
+    grp[is.na(grp)] <- "__normet_missing_group__"
+    u <- unique(grp)
+    codes <- match(grp, u)
+    group_positions <- lapply(seq_along(u), function(code) which(codes == code))
+  }
+
+  vals <- .nm_phys_numeric(out[[target]])
+  fin <- is.finite(vals)
+  flag_neg <- if (is.null(min_value)) {
+    rep(FALSE, n)
+  } else {
+    fin & vals < as.numeric(min_value)
+  }
+  flag_max <- if (is.null(max_value)) {
+    rep(FALSE, n)
+  } else {
+    fin & vals > as.numeric(max_value)
+  }
+
+  flag_flat <- rep(FALSE, n)
+  if (!is.null(flatline_window)) {
+    w_min <- as.integer(flatline_window)
+    for (positions in group_positions) {
+      if (length(positions) < w_min) next
+      pos_ord <- .nm_ordered_positions(positions, date_values)
+      flag_flat[pos_ord] <- .nm_flatline_flags(pos_ord, vals, w_min)
+    }
+  }
+
+  flag_iqr <- rep(FALSE, n)
+  if (!is.null(iqr_multiplier)) {
+    m <- as.numeric(iqr_multiplier)
+    for (positions in group_positions) {
+      base_valid <- positions[
+        fin[positions] & !flag_neg[positions] & !flag_max[positions]
+      ]
+      v_base <- vals[base_valid]
+      if (length(v_base) < 4L) next
+      qs <- stats::quantile(v_base, c(0.25, 0.75), names = FALSE, type = 7)
+      iqr <- qs[2] - qs[1]
+      if (iqr > 0) {
+        lo_t <- qs[1] - m * iqr
+        hi_t <- qs[2] + m * iqr
+        flag_iqr[positions] <- fin[positions] &
+          (vals[positions] < lo_t | vals[positions] > hi_t)
+      }
+    }
+  }
+
+  flag_bounds <- rep(FALSE, n)
+  if (!is.null(bounds)) {
+    for (col in names(bounds)) {
+      if (!col %in% names(out)) next
+      b <- bounds[[col]]
+      lo_b <- if (length(b) >= 1L && !is.na(b[1])) as.numeric(b[1]) else NULL
+      hi_b <- if (length(b) >= 2L && !is.na(b[2])) as.numeric(b[2]) else NULL
+      c_vals <- .nm_phys_numeric(out[[col]])
+      c_fin <- is.finite(c_vals)
+      bad <- rep(FALSE, n)
+      if (!is.null(lo_b)) bad <- bad | (c_fin & c_vals < lo_b)
+      if (!is.null(hi_b)) bad <- bad | (c_fin & c_vals > hi_b)
+      if (any(bad)) {
+        c_vals[bad] <- NA_real_
+        out[[col]] <- c_vals
+        flag_bounds <- flag_bounds | bad
+      }
+    }
+  }
+
+  t_clean <- vals
+  t_clean[flag_max | flag_flat | flag_iqr] <- NA_real_
+  if (identical(negative_action, "nan")) {
+    t_clean[flag_neg] <- NA_real_
+  } else if (identical(negative_action, "clip") && !is.null(min_value)) {
+    t_clean[flag_neg] <- as.numeric(min_value)
+  }
+  out[[target]] <- t_clean
+
+  if (identical(negative_action, "drop") && any(flag_neg)) {
+    out <- out[!flag_neg, , drop = FALSE]
+  }
+
+  flag_any <- flag_neg | flag_max | flag_flat | flag_iqr | flag_bounds
+  flags_df <- as.data.frame(stats::setNames(
+    list(flag_neg, flag_max, flag_flat, flag_iqr, flag_bounds, flag_any),
+    flag_names
+  ))
+  if (return_flags) {
+    list(data = out, flags = flags_df)
+  } else {
+    out
+  }
 }

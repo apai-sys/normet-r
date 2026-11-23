@@ -142,6 +142,29 @@ test_that("nm_trajectory_features adds the v2 transport descriptors", {
   expect_equal(f$traj_footprint_sw_box_1_2h, 2)
 })
 
+test_that("nm_trajectory_features omits the Layer-1 descriptors with physics = FALSE", {
+  tmp <- tempfile("traj_"); dir.create(tmp)
+  df <- nm_read_trajectory_tdump(write_tdump(tmp))
+  box <- list(sw_box = c(-3.0, 50.5, -1.5, 51.5))
+  f <- nm_trajectory_features(df, source_regions = box,
+                              horizons_h = list(c(0, 1), c(1, 2)),
+                              physics = FALSE)
+
+  physics_cols <- paste0("traj_", c(
+    "straightness", "inflow_sin", "inflow_cos",
+    "mean_bearing_sin", "mean_bearing_cos", "rain_mm", "blh_contact_frac",
+    "footprint_sw_box"
+  ))
+  expect_false(any(physics_cols %in% names(f)))
+  expect_false(any(grepl("_(footprint|rain_mm)_.*h$", names(f))))
+  # The non-physical descriptors are unchanged.
+  expect_equal(f$traj_rain_sum, 1.5)
+  expect_equal(f$traj_blh_mean, (800 + 600 + 500) / 3)
+  expect_equal(f$traj_resid_sw_box, 1 / 3)
+  expect_equal(f$traj_height_mean_1_2h, 500)
+  expect_true("traj_blh_mean_1_2h" %in% names(f))
+})
+
 test_that("nm_read_trajectory_endpoints returns every endpoint, sorted", {
   tmp <- tempfile("traj_"); dir.create(tmp)
   p <- write_tdump(tmp)
@@ -157,11 +180,26 @@ test_that("nm_read_trajectory_endpoints returns every endpoint, sorted", {
   expect_equal(ep$traj_id, rep(1, 3))
   expect_equal(ep$lat, c(51.52, 51.30, 51.00))
   # Several files are read together, and the end-point table deduplicates an
-  # exact (receptor_date, start_height, age_h) repeat keeping the last file.
+  # exact repeat keeping the last file.
   write_tdump(tmp, "tdump_2020100101")
   both <- nm_read_trajectory_endpoints(file.path(tmp, "tdump_*"))
   expect_equal(nrow(both), 3)
   expect_equal(nrow(nm_read_trajectory_endpoints(file.path(tmp, "tdump_*"), site = "MY1")), 3)
+})
+
+test_that("nm_read_trajectory_endpoints keeps two receptors' tdumps apart", {
+  # Each receptor's run writes a timestamp-named tdump; two receptors at the
+  # same release height and time must both survive the join.
+  tmp <- tempfile("traj_"); dir.create(tmp)
+  a <- write_tdump(tmp, "tdump_a")
+  other <- gsub("51.520   -0.130", "40.000   -0.130", TDUMP, fixed = TRUE)
+  b <- file.path(tmp, "tdump_b")
+  writeLines(other, b)
+
+  ep <- nm_read_trajectory_endpoints(c(a, b))
+  expect_equal(nrow(ep), 6)
+  expect_setequal(unique(ep$start_lat), c(51.52, 40.0))
+  expect_equal(as.integer(table(ep$start_lat)), c(3L, 3L))
 })
 
 test_that("a dateline-crossing bbox wraps, and the overlap check sees it", {

@@ -12,7 +12,14 @@ nm_prepare_data(
   split_method = "random",
   train_fraction = 0.75,
   seed = 7654321,
-  verbose = FALSE
+  verbose = FALSE,
+  impute = c("median", "train_median", "time_interp", "none"),
+  max_gap = 6,
+  embargo = 0,
+  circular_cols = NULL,
+  deduplicate = NULL,
+  strict_covariates = FALSE,
+  local_time = FALSE
 )
 }
 \arguments{
@@ -24,7 +31,8 @@ nm_prepare_data(
 \strong{Note:} Do NOT include time variables (e.g., "weekday", "day_julian") here, as they are
 automatically generated and added by this function.}
 
-\item{dropna}{If TRUE, rows with NA values are removed. If FALSE, they are imputed.}
+\item{dropna}{If TRUE, rows whose target is missing are dropped before
+splitting. Predictor gaps are handled by \code{impute}.}
 
 \item{split_method}{A string for the data splitting strategy (e.g., "random").
 See \code{\link{nm_split_into_sets}} for the exact mechanics -- in
@@ -39,6 +47,40 @@ that matters and its remaining caveats before choosing them over
 \item{seed}{An integer for the random seed to ensure reproducibility.}
 
 \item{verbose}{Should the function print log messages?}
+
+\item{impute}{Missing-value strategy for predictors, applied after the
+split: \code{"median"} (full-frame median/mode, the default and the
+historical behaviour), \code{"train_median"} (training rows only),
+\code{"time_interp"} (short interior gaps interpolated along the
+date-ordered series, then training medians) or \code{"none"} (leave
+gaps for a tree backend's native missing-value routing). See
+\code{\link{nm_impute_values}}.}
+
+\item{max_gap}{Maximum consecutive missing steps filled by
+\code{impute = "time_interp"}; longer gaps fall back to training medians.
+\code{NULL} removes the limit.}
+
+\item{embargo}{Integer. Adjacent training rows marked \code{"embargo"}
+around each contiguous testing block (useful for autocorrelated hourly
+series). Default 0.}
+
+\item{circular_cols}{Angular degree columns (e.g. \code{"wd"})
+interpolated through \code{sin}/\code{cos} when
+\code{impute = "time_interp"}.}
+
+\item{deduplicate}{How to handle duplicate timestamps in \code{date} after
+dropping missing targets: \code{NULL} (default) keeps them and warns;
+\code{"raise"} errors; \code{"first"}/\code{"last"} keeps one row;
+\code{"mean"} averages numeric columns and keeps the first non-missing
+value of the others per timestamp.}
+
+\item{strict_covariates}{If TRUE, error when a requested non-calendar
+covariate is absent from \code{df}; otherwise missing covariates are
+dropped with a warning.}
+
+\item{local_time}{If TRUE, derive \code{day_julian}/\code{weekday}/\code{hour}
+from the date column's local civil time instead of UTC; \code{date_unix}
+is always the absolute UTC epoch.}
 }
 \value{
 A prepared data frame ready for model training, including the new time features and a 'set' column.

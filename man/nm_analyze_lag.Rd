@@ -14,7 +14,8 @@ nm_analyze_lag(
   date_col = "date",
   prewhiten = TRUE,
   max_ar = 24L,
-  alpha = 0.05
+  alpha = 0.05,
+  freq = NULL
 )
 
 \method{print}{nm_lag_diagnostics}(x, ...)
@@ -44,6 +45,10 @@ autocorrelated, seasonal series). Ignored when \code{driver} is
 \item{alpha}{Numeric. Two-sided significance level for the white-noise bands.
 Default 0.05.}
 
+\item{freq}{Character. Optional regular frequency (e.g. \code{"hour"}) to
+reindex the timestamps onto before computing ACF/PACF/CCF, so gaps
+keep their true temporal spacing. Default \code{NULL} (row steps).}
+
 \item{x}{An \code{"nm_lag_diagnostics"} object (the \code{print} and
 \code{plot} methods).}
 
@@ -66,7 +71,10 @@ shared seasonality / autocorrelation does not produce spurious peaks
 (Box-Jenkins pre-whitening).
 }
 \details{
-The series is sorted by \code{date_col} and assumed to be regularly spaced;
-non-finite values are dropped pairwise. For multi-site panels, call this once
-per site (pass a single-site slice).
+The series is sorted by \code{date_col}. With \code{freq = NULL} it is
+assumed to be regularly spaced and rows are the lag unit; when \code{freq}
+is given (e.g. \code{"hour"}) the timestamps are reindexed onto that
+regular grid first, so a gap keeps its true temporal spacing and the lags
+count grid steps. Non-finite values are dropped pairwise. For multi-site
+panels, call this once per site (pass a single-site slice).
 }

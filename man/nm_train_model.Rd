@@ -12,7 +12,9 @@ nm_train_model(
   backend = "lightgbm",
   seed = 7654321,
   verbose = TRUE,
-  cache_dir = NULL
+  cache_dir = NULL,
+  sample_weight = NULL,
+  native_nan = FALSE
 )
 }
 \arguments{
@@ -36,8 +38,16 @@ Examples: \code{list(max_runtime_secs = 60, include_algos = c("GBM"), nfolds = 5
 \item{cache_dir}{Character. Directory for on-disk model caching (see
 \code{\link{nm_make_cache}}). If NULL (default), caching is
 disabled. Repeat calls with the same data (hashed on \code{covariates}
-+ \code{target} + any \code{set} column), \code{model_config}, \code{seed}, and
++ \code{target} + the \code{date}/\code{set} columns), \code{model_config}, \code{seed}, and
 \code{backend} are served from disk instead of retraining.}
+
+\item{sample_weight}{Optional case weights forwarded to the backend: a
+column name in \code{df} or a numeric vector matching its rows.
+The lightgbm backend supports them; the H2O backend does not.}
+
+\item{native_nan}{Logical. lightgbm only: pass missing/infinite
+predictors as \code{NA} so the trees learn a default direction
+(default \code{FALSE}, fill with 0).}
 }
 \value{
 The trained model object from the specified backend.

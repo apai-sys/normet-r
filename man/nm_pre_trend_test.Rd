@@ -4,7 +4,14 @@
 \alias{nm_pre_trend_test}
 \title{Pre-Trend Test for a Synthetic-Control Fit}
 \usage{
-nm_pre_trend_test(scm_result, cutoff_date, alpha = 0.05, min_periods = 5L)
+nm_pre_trend_test(
+  scm_result,
+  cutoff_date,
+  alpha = 0.05,
+  min_periods = 5L,
+  se_type = "ols",
+  maxlags = NULL
+)
 }
 \arguments{
 \item{scm_result}{List or data.frame. Output of \code{nm_scm} or any other
@@ -22,12 +29,23 @@ verdict. Default 0.05.}
 cannot support the test; the result is then all-missing with an
 \code{insufficient} verdict rather than a p-value computed from two
 degrees of freedom. Default 5.}
+
+\item{se_type}{Character. \code{"ols"} (default) uses the classical i.i.d.
+OLS standard error, preserving the p-values and verdicts of existing
+callers such as \code{\link{nm_scm_diagnostics}}; \code{"hac"} opts
+into Newey-West (1987) Bartlett-kernel HAC standard errors, which
+avoid inflated false positives when air-quality residuals are
+serially correlated.}
+
+\item{maxlags}{Integer. HAC truncation lag count; defaults to the
+Newey-West (1994) rule \code{floor(4 * (n / 100)^(2 / 9))}.}
 }
 \value{
 A list of class \code{nm_pre_trend} with \code{slope} (the OLS
 slope of the pre-period residuals, in outcome units per period),
 \code{p_slope} (its two-sided t-test p-value), \code{rmpe_drift},
-\code{n_periods} and \code{verdict}, a traffic light with its
+\code{n_periods}, \code{verdict}, \code{se_slope}, \code{se_type}
+and \code{hac_lags}. \code{verdict} is a traffic light with its
 numbers: \code{fail} when the slope is significant at the 1\\%
 level - a pre-period that is trending is not parallel, whatever
 the drift ratio says; \code{caution} when the slope is significant

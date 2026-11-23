@@ -4,7 +4,21 @@
 \alias{nm_modStats}
 \title{Predict with a Model and Compute Statistics}
 \usage{
-nm_modStats(df, model, subset = NULL, statistic = NULL, verbose = FALSE)
+nm_modStats(
+  df,
+  model,
+  subset = NULL,
+  statistic = NULL,
+  predictor = NULL,
+  by = NULL,
+  include_all = TRUE,
+  log_transform = FALSE,
+  back_transform = "arithmetic",
+  smearing_factor = NULL,
+  effective_n = FALSE,
+  weekday_start = 0,
+  verbose = FALSE
+)
 }
 \arguments{
 \item{df}{The prepared dataset. Must contain the target column "value".}
@@ -16,10 +30,36 @@ If NULL (default), computes stats for all available splits found in the "set" co
 
 \item{statistic}{A character vector of metrics to compute.}
 
+\item{predictor}{Optional prediction function \verb{function(model, df)} returning
+one value per row. Defaults to \code{\link{nm_predict}}.}
+
+\item{by}{Column name(s) to group results by, or the time tokens \code{"season"},
+\code{"month"}, \code{"hour"}, \code{"weekday"}, \code{"year"} and \code{"day_of_year"}. When
+given, the per-\code{set} aggregation is replaced by a per-group one.}
+
+\item{include_all}{When \code{by} is given, also append one row computed over
+all rows with group labels \code{"all"}. Default TRUE.}
+
+\item{log_transform}{If TRUE and \code{predictor} is NULL, the model predicts on
+the \code{log1p} scale; predictions are inverted before scoring and \code{value}
+is read as original units.}
+
+\item{back_transform}{\code{"arithmetic"} (default), \code{"smearing"} or
+\code{"geometric"} inversion rule when \code{log_transform = TRUE}.}
+
+\item{smearing_factor}{Optional Duan factor for \code{back_transform = "smearing"}; estimated from the \code{"training"} rows when NULL.}
+
+\item{effective_n}{Adjust the correlation p-value for lag-1 serial
+autocorrelation. Default FALSE.}
+
+\item{weekday_start}{\code{0} (default, Monday = 0 ... Sunday = 6) or \code{1}
+(Monday = 1 ... Sunday = 7) labels for \code{by = "weekday"}.}
+
 \item{verbose}{Should the function print log messages? Default is FALSE.}
 }
 \value{
-A tidy data frame of metrics with a "set" column indicating which slice was scored.
+A tidy data frame of metrics with a "set" column indicating which
+slice was scored, or one column per \code{by} key.
 }
 \description{
 \code{nm_modStats} makes predictions with a model on a data frame and computes statistics.

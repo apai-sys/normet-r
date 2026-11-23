@@ -17,8 +17,14 @@
 #' @param cache_dir Character. Directory for on-disk model caching (see
 #'        \code{\link{nm_make_cache}}). If NULL (default), caching is
 #'        disabled. Repeat calls with the same data (hashed on `covariates`
-#'        + `target` + any `set` column), `model_config`, `seed`, and
+#'        + `target` + the `date`/`set` columns), `model_config`, `seed`, and
 #'        `backend` are served from disk instead of retraining.
+#' @param sample_weight Optional case weights forwarded to the backend: a
+#'        column name in \code{df} or a numeric vector matching its rows.
+#'        The lightgbm backend supports them; the H2O backend does not.
+#' @param native_nan Logical. lightgbm only: pass missing/infinite
+#'        predictors as \code{NA} so the trees learn a default direction
+#'        (default \code{FALSE}, fill with 0).
 #'
 #' @return The trained model object from the specified backend.
 #'
@@ -44,7 +50,8 @@
 #' @export
 nm_train_model <- function(df, target = "value", covariates = NULL, model_config = NULL,
                            backend = "lightgbm", seed = 7654321, verbose = TRUE,
-                           cache_dir = NULL) {
+                           cache_dir = NULL, sample_weight = NULL,
+                           native_nan = FALSE) {
 
   log <- nm_get_logger("model.train")
 
@@ -60,12 +67,26 @@ nm_train_model <- function(df, target = "value", covariates = NULL, model_config
     stop("`covariates` vector contains NA values. Please check your variable names.")
   }
 
+  if (backend == "h2o" && !is.null(sample_weight)) {
+    stop("The H2O backend does not support `sample_weight`.")
+  }
+
   # --- 2. Optional Cache Check ---
   cache_key <- NULL
   if (!is.null(cache_dir)) {
-    key_cols <- intersect(unique(c(covariates, target, "set")), colnames(df))
+    extra_cols <- c("set", "date")
+    sw_col <- is.character(sample_weight) && length(sample_weight) == 1L &&
+      sample_weight %in% colnames(df)
+    if (sw_col) extra_cols <- c(extra_cols, sample_weight)
+    key_cols <- intersect(unique(c(covariates, target, extra_cols)), colnames(df))
+    sw_key <- if (!is.null(sample_weight)) {
+      if (sw_col) sample_weight else nm_config_hash(unname(as.numeric(sample_weight)))
+    } else {
+      NULL
+    }
     cache_key <- nm_config_hash(
-      backend, target, sort(covariates), model_config, seed,
+      backend, target, unique(covariates), model_config, seed, sw_key,
+      native_nan,
       nm_dataframe_hash(df, cols = key_cols, include_index = FALSE)
     )
     cached <- nm_cache_load(cache_dir, cache_key)
@@ -88,7 +109,8 @@ nm_train_model <- function(df, target = "value", covariates = NULL, model_config
   } else if (backend == "lightgbm") {
     model <- nm_train_lgb(
       df = df, target = target, covariates = covariates,
-      model_config = model_config, seed = seed, verbose = verbose
+      model_config = model_config, seed = seed, verbose = verbose,
+      native_nan = native_nan, sample_weight = sample_weight
     )
 
   } else {
@@ -135,6 +157,29 @@ nm_train_model <- function(df, target = "value", covariates = NULL, model_config
 #' @param verbose A logical value to enable logging messages. Default is TRUE.
 #' @param cache_dir Character. Directory for on-disk model caching, forwarded
 #'        to \code{\link{nm_train_model}}. If NULL (default), disabled.
+#' @param impute Passed to \code{\link{nm_prepare_data}}: predictor
+#'        imputation strategy (\code{"median"}, \code{"train_median"},
+#'        \code{"time_interp"} or \code{"none"}). Default \code{"median"}.
+#' @param max_gap Maximum interior gap length filled by \code{"time_interp"}.
+#'        Default 6.
+#' @param embargo Rows purged around testing blocks when the split method
+#'        produces contiguous blocks. Default 0.
+#' @param circular_cols Angular degree columns interpolated on the circle.
+#' @param deduplicate Passed to \code{\link{nm_prepare_data}}: how to handle
+#'        duplicate timestamps (\code{"mean"}, \code{"first"}, \code{"last"},
+#'        \code{"raise"}) or \code{NULL} to keep them with a warning.
+#' @param strict_covariates Logical; error when a requested non-builtin
+#'        covariate is absent instead of warning and dropping it.
+#' @param log_transform Logical. Fit on \code{log1p(target)} (see
+#'        \code{\link{nm_log1p_target}}); predictions must be back-transformed
+#'        by the caller. Default \code{FALSE}.
+#' @param sample_weight Optional case weights: a column name in \code{df} or a
+#'        numeric vector matching its rows. Kept aligned with the prepared
+#'        rows and forwarded to the backend (lightgbm only).
+#' @param native_nan Logical. lightgbm only: pass missing/infinite
+#'        predictors as \code{NA} (default \code{FALSE}, fill with 0).
+#' @param local_time Logical. Compute calendar features in the timestamp's
+#'        own timezone instead of UTC. Default \code{FALSE}.
 #'
 #' @return A list containing `df_prep` (the processed data) and `model` (the trained model object).
 #'
@@ -164,7 +209,17 @@ nm_build_model <- function(df,
                            model_config = NULL,
                            seed = 7654321,
                            verbose = TRUE,
-                           cache_dir = NULL) {
+                           cache_dir = NULL,
+                           impute = "median",
+                           max_gap = 6,
+                           embargo = 0,
+                           circular_cols = NULL,
+                           deduplicate = NULL,
+                           strict_covariates = FALSE,
+                           log_transform = FALSE,
+                           sample_weight = NULL,
+                           native_nan = FALSE,
+                           local_time = FALSE) {
 
   log <- nm_get_logger("model.build")
   backend <- match.arg(backend, choices = c("lightgbm", "h2o"))
@@ -186,6 +241,29 @@ nm_build_model <- function(df,
   # These are the columns we expect to find in the raw 'df'
   covariates_for_prep <- setdiff(covariates, known_time_vars)
 
+  # Track optional sample weights across prepare's row filtering, dedup and
+  # sorting. A named column must survive prepare as a column; a vector rides
+  # along in a temporary column and comes back as a vector.
+  sw_forward <- sample_weight
+  tmp_sw_col <- "__normet_sample_weight__"
+  if (is.character(sample_weight) && length(sample_weight) == 1L) {
+    if (!sample_weight %in% colnames(df)) {
+      stop("sample_weight column '", sample_weight, "' not found in DataFrame.")
+    }
+    covariates_for_prep <- unique(c(covariates_for_prep, sample_weight))
+  } else if (!is.null(sample_weight)) {
+    raw_sw <- suppressWarnings(as.numeric(sample_weight))
+    if (length(raw_sw) != nrow(df)) {
+      stop(
+        "sample_weight length (", length(raw_sw), ") must match input df (",
+        nrow(df), ")."
+      )
+    }
+    df <- as.data.frame(df)
+    df[[tmp_sw_col]] <- raw_sw
+    covariates_for_prep <- c(covariates_for_prep, tmp_sw_col)
+  }
+
   if (length(covariates_for_prep) == 0) {
     log$warn("No external covariates detected in `covariates`. Model will use time features only.")
   }
@@ -200,8 +278,20 @@ nm_build_model <- function(df,
     split_method = split_method,
     train_fraction = train_fraction,
     seed = seed,
-    verbose = verbose
+    verbose = verbose,
+    impute = impute,
+    max_gap = max_gap,
+    embargo = embargo,
+    circular_cols = circular_cols,
+    deduplicate = deduplicate,
+    strict_covariates = strict_covariates,
+    local_time = local_time
   )
+
+  if (tmp_sw_col %in% colnames(df_prep)) {
+    sw_forward <- suppressWarnings(as.numeric(df_prep[[tmp_sw_col]]))
+    df_prep[[tmp_sw_col]] <- NULL
+  }
 
   # --- 4. Validate Final Covariates ---
   # Ensure all requested covariates (both Met and Time) exist in the prepared data
@@ -213,9 +303,11 @@ nm_build_model <- function(df,
       paste(missing_preds, collapse = ", ")))
   }
 
-  # 5. Train Model
-  # We pass the EXACT list of covariates the user requested
+  # 5. Optional log-scale target
   target_col <- if ("value" %in% colnames(df_prep)) "value" else target
+  if (isTRUE(log_transform)) {
+    df_prep <- nm_log1p_target(df_prep, target_col)
+  }
 
   if (verbose) {
     log$info("Training model with %d covariates: %s", length(covariates), paste(covariates, collapse = ", "))
@@ -229,7 +321,9 @@ nm_build_model <- function(df,
     model_config = model_config,
     seed = seed,
     verbose = verbose,
-    cache_dir = cache_dir
+    cache_dir = cache_dir,
+    sample_weight = sw_forward,
+    native_nan = native_nan
   )
 
   if (verbose) log$info("Model training completed successfully.")

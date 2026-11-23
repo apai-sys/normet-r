@@ -6,16 +6,17 @@
 \usage{
 nm_split_into_sets(
   dt,
-  split_method = c("random", "ts", "month_ts", "season_ts"),
+  split_method = c("random", "ts", "month_ts", "season_ts", "blocked"),
   train_fraction = 0.75,
-  seed = 123
+  seed = 123,
+  embargo = 0
 )
 }
 \arguments{
 \item{dt}{A data.table containing a column named \code{date}.}
 
 \item{split_method}{Character string, one of
-\code{c("random", "ts", "month_ts", "season_ts")}.
+\code{c("random", "ts", "month_ts", "season_ts", "blocked")}.
 \strong{Note on 'season_ts'}: Uses Northern Hemisphere meteorological
 seasons (Dec-Feb=DJF); December is grouped with the \emph{following} year's
 DJF block. \strong{'month_ts'/'season_ts'} split \emph{chronologically} within each
@@ -27,7 +28,9 @@ contiguous block is held out, not randomly interleaved with training
 rows from the same days) with full-record coverage (every block, across
 every year, contributes training rows) -- avoiding the extrapolation
 failure a single global "ts" cutoff causes for monotonic features such
-as a Unix-time trend.
+as a Unix-time trend. \strong{'blocked'} partitions the date-ordered record
+into contiguous temporal blocks and holds out a seeded subset of whole
+blocks as testing.
 
 \strong{Note:} before this random-position placement, 'month_ts'/'season_ts'
 held out a block at a \emph{fixed relative position} within every period --
@@ -53,9 +56,15 @@ training.}
 \item{train_fraction}{Numeric fraction (0–1) of rows per group to assign to training.}
 
 \item{seed}{Integer random seed for reproducibility.}
+
+\item{embargo}{Integer. When \code{> 0}, up to \code{embargo} training
+rows immediately before and after every contiguous testing block are
+relabelled \code{"embargo"}, so adjacent autocorrelated timestamps never
+straddle the train/test boundary.}
 }
 \value{
-The input data.table with an added column \code{set} ("training" or "testing").
+The input data.table with an added column \code{set} ("training",
+"testing", or "embargo").
 }
 \description{
 \code{nm_split_into_sets} splits the data.table into training and testing sets.

@@ -238,8 +238,10 @@ test_that("nm_decom_emi forwards pools too", {
 # ----------------------------------------------------------- missing values
 
 test_that("a model trained here decomposes the rows it kept", {
-  # The reported crash: nm_build_model drops rows with a missing covariate, while
-  # `observed` was taken before training ("arguments imply differing number of rows").
+  # The reported crash: nm_build_model dropped rows while `observed` was taken
+  # before training ("arguments imply differing number of rows"). Missing
+  # covariates are now imputed (normet-py semantics) and only NA targets are
+  # dropped, so the decomposition covers every target row.
   skip_if_not_installed("lightgbm")
   set.seed(0)
   n <- 300
@@ -255,7 +257,7 @@ test_that("a model trained here decomposes the rows it kept", {
   emi <- nm_decom_emi(df, NULL, target = "pm", covariates = c("t2m", "blh"), model_config = cfg,
                       n_samples = 2, n_cores = 1, verbose = FALSE)
 
-  kept <- sum(!is.na(df$pm) & !is.na(df$blh))
+  kept <- sum(!is.na(df$pm))
   expect_equal(nrow(met), kept)
   expect_equal(nrow(emi), kept)
   expect_equal(met$met_total, met$observed - met$emi_total)
