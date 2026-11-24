@@ -1349,6 +1349,25 @@ as a single block.
   timestamps and local HTML Tidy notes). GUI suite: **262 passed,
   1 skipped**.
 
+## Sync with normet-py main at 535ff39 (PR #9: Chronos-2, stripped from this window)
+
+- Vendored from normet-py `535ff39` (the merge of PR #9,
+  `feature/chronos2-core-primitives`). Chronos-2 runs a PyTorch model with a
+  ~500 MB checkpoint, and the RPC bridge carries only lightgbm/H2O model
+  handles, so this window keeps no chronos-2 backend: `r_patches.py` strips
+  its checkpoint save/load buttons and methods, the ICN normalisation box and
+  its handler, the chronos deweather/ICN and seeded paths, its rolling/PDP
+  split and the chronos entry in the SCM window.
+- Three vendored files change, all generic: `nm/plotting.py`
+  (`plot_attention_attribution`, `plot_imputation`, and the native quantile
+  `pdp_lower`/`pdp_upper` band in `plot_pdp_grid`), `nm/agent/readings.py`
+  (`imputation_reading`, `backtest_reading`, `events_reading`) and
+  `scm_window.py` (an `idx` local in the backend loop). Gate after the write:
+  **0 of 104 file(s)** would change.
+- GUI suite: **262 passed, 1 skipped**. No R or manual change, so no R suite,
+  walk or PDF rebuild: the synced manual is byte-identical and its
+  number-patched captions are untouched.
+
 ## Local setup used here
 - R 4.3 + normet installed from this repo (`R CMD INSTALL .`), lightgbm R package
   built from GitHub source (`Rscript build_r.R` in microsoft/LightGBM).

@@ -1037,7 +1037,7 @@ are ticked.  It reads the box this mixin built, which is an attribute of the win
 patch(
     "_panel_train.py",
     "chronos: QWidget",
-    "    QMainWindow,\n    QWidget,\n)",
+    "    QMainWindow,\n    QPushButton,\n    QWidget,\n)",
     "    QMainWindow,\n)",
 )
 patch(
@@ -1191,20 +1191,26 @@ patch(
 passage(
     "_run_analyse.py",
     "chronos: de-weather",
-    "        if self._is_chronos():\n            self.runner.submit(",
+    "        if self._is_chronos():\n            met_vars = [v for v in resample_vars if v not in TIME_VARS]",
     "        from .nm import normalise\n",
     "\n",
 )
 patch(
     "_run_analyse.py",
     "chronos: seeded rows",
-    r"""        # Chronos-2 has no history to condition on for the first context_length
-        # rows, so deweather() seeds them with the observed values: normalised
-        # equals observed there by construction, not by result. Averaging across
-        # them drags the reported effect toward zero, and on a record not much
-        # longer than the context that is most of the series -- so say how many
-        # rows are seeded and take the mean over the rest.
-        seeded = min(int(self.model.context_length), len(result)) if self._is_chronos() else 0
+    r"""        # Legacy deweather() seeds the first context_length rows with observed
+        # values because it lacks earlier context; ICN-v1 uses bidirectional
+        # context instead, so it does not truncate the leading block.
+        is_icn = (
+            self._is_chronos()
+            and hasattr(self, "chronos_norm_method")
+            and self.chronos_norm_method.currentText() == "icn"
+        )
+        seeded = (
+            min(int(self.model.context_length), len(result))
+            if (self._is_chronos() and not is_icn)
+            else 0
+        )
         projected = result.iloc[seeded:]""",
     "        projected = result",
 )
@@ -1255,14 +1261,17 @@ patch(
     "_tasks.py",
     "chronos: rolling and PDP",
     r"""        elif self._is_chronos():
-            # Rolling and PDP call ml_predict() on a fitted scikit-learn-style
-            # estimator. Chronos-2 forecasts autoregressively from a context
-            # window instead, so there is nothing for them to call. The
-            # meteorological decomposition has its own zero-shot path.
-            tip = "Not available for chronos-2 — use flaml or lightgbm for this step."
-            for b in (self.roll_button, self.pdp_button):
-                b.setEnabled(False)
-                b.setToolTip(tip)
+            # Rolling calls ml_predict() over a trained tabular estimator.
+            # Chronos-2 has its own zero-shot path for normalisation,
+            # meteorological decomposition, and covariate PDP (with quantile bands).
+            self.roll_button.setEnabled(False)
+            self.roll_button.setToolTip(
+                "Not available for chronos-2 — use flaml or lightgbm for this step."
+            )
+            self.pdp_button.setToolTip(
+                "Compute Chronos-2 covariate partial dependence (with native quantile "
+                "bands) across meteorological variables."
+            )
 """,
     "",
 )
@@ -1756,4 +1765,164 @@ patch(
         win.backend_combo.setCurrentText("lightgbm")
         assert win._model_config("h2o")["max_models"] == 90
         assert win._model_config("lightgbm")["n_trials"] == 33''',
+)
+
+# -- Chronos-2, PR #9: the checkpoint controls, the ICN box and the chronos SCM backend ----
+patch(
+    "_panel_train.py",
+    "chronos: checkpoint import",
+    "    QGroupBox,\n    QHBoxLayout,\n",
+    "    QGroupBox,\n",
+)
+patch(
+    "_panel_train.py",
+    "chronos: wrap_row import",
+    "    run_button,\n    wrap_row,\n)",
+    "    run_button,\n)",
+)
+passage(
+    "_run_analyse.py",
+    "chronos: PDP",
+    "        if self._is_chronos():\n            met_vars = [v for v in variables if v not in TIME_VARS]",
+    '        self.runner.submit(\n            "pdp",',
+    "",
+)
+patch(
+    "_run_train.py",
+    "chronos: checkpoint import",
+    "from PySide6.QtWidgets import QFileDialog, QMainWindow",
+    "from PySide6.QtWidgets import QMainWindow",
+)
+patch(
+    "_run_train.py",
+    "chronos: checkpoint methods",
+    r'''
+    def _save_chronos_checkpoint(self, folder: str | bool | None = None) -> None:
+        """Persist the active Chronos-2 checkpoint or LoRA adapter to a folder."""
+        if not self._check_model() or not self._is_chronos():
+            return
+        if not isinstance(folder, str) or not folder:
+            from .uilang import panel_caption
+
+            folder = QFileDialog.getExistingDirectory(
+                self, panel_caption("Save Chronos-2 checkpoint folder")
+            )
+            if not folder:
+                return
+        self.runner.submit(
+            "save chronos-2",
+            _chronos.save_estimator,
+            self._save_chronos_done,
+            self._show_error,
+            self.model,
+            folder,
+        )
+
+    def _save_chronos_done(self, saved_path: object) -> None:
+        self.statusBar().showMessage(f"Saved Chronos-2 checkpoint to {saved_path}")
+        self._log_history("save_chronos", str(saved_path))
+        log.info("Saved Chronos-2 checkpoint to %s", saved_path)
+
+    def _load_chronos_checkpoint(self, folder: str | bool | None = None) -> None:
+        """Load a previously saved Chronos-2 checkpoint or LoRA adapter folder."""
+        if not self._check_data() or not self._is_chronos():
+            return
+        if not isinstance(folder, str) or not folder:
+            from .uilang import panel_caption
+
+            folder = QFileDialog.getExistingDirectory(
+                self, panel_caption("Load Chronos-2 checkpoint folder")
+            )
+            if not folder:
+                return
+        target = self.target_combo.currentText()
+        features = self._selected_features()
+        self._pending_features = features
+        self.statusBar().showMessage(f"Loading Chronos-2 checkpoint from {folder}…")
+        self.runner.submit(
+            f"load ({_chronos.BACKEND})",
+            _chronos.load_saved_session,
+            self._train_done,
+            self._show_error,
+            self.df_raw,
+            target,
+            features,
+            folder,
+            self._selected_device(),
+        )
+''',
+    "",
+)
+patch(
+    "_tasks.py",
+    "chronos: checkpoint buttons",
+    r"""        self.ft_save_button.setEnabled(not busy and has_model and self._is_chronos())
+        self.ft_save_button.setToolTip(
+            "Save the current Chronos-2 checkpoint or LoRA adapter to a folder."
+            if (has_model and self._is_chronos())
+            else "Load or fine-tune Chronos-2 first."
+        )
+        self.ft_load_button.setEnabled(not busy and has_data and self._is_chronos())
+        self.ft_load_button.setToolTip(
+            "Load a previously saved Chronos-2 checkpoint or LoRA adapter folder."
+            if has_data
+            else "Open or load data first."
+        )
+""",
+    "",
+)
+patch(
+    "_panel_analyse.py",
+    "chronos: QWidget import",
+    "    QVBoxLayout,\n    QWidget,\n)",
+    "    QVBoxLayout,\n)",
+)
+passage(
+    "_panel_analyse.py",
+    "chronos: norm box",
+    "        self._chronos_norm_box = QWidget()",
+    "        self.norm_button = run_button(",
+    "",
+)
+passage(
+    "_panel_analyse.py",
+    "chronos: norm box handler",
+    "    def _chronos_norm_method_changed(self, method: str) -> None:",
+    "    def _build_decompose_box(self) -> QGroupBox:",
+    "",
+)
+patch(
+    "main_window.py",
+    "chronos: checkpoint buttons",
+    "            self.ft_save_button,\n            self.ft_load_button,\n",
+    "",
+)
+patch(
+    "scm_window.py",
+    "chronos: backend tip",
+    '''    "bayesian": "Bayesian simplex SCM (MCMC) — gives credible bands.",
+    "chronos": "Zero-shot Chronos-2 SCM (covariate-conditioned foundation model) — needs foundation extra.",
+}''',
+    '''    "bayesian": "Bayesian simplex SCM (MCMC) — gives credible bands.",
+}''',
+)
+patch(
+    "scm_window.py",
+    "chronos: backend availability",
+    r"""            if name == "chronos" and not self._chronos_ok:
+                self.backend_combo.model().item(idx).setEnabled(False)
+                self.backend_combo.setItemData(
+                    idx,
+                    f"Needs the foundation extra: {chronos_why}",
+                    Qt.ItemDataRole.ToolTipRole,
+                )
+""",
+    "",
+)
+passage(
+    "scm_window.py",
+    "chronos: fit",
+    '            if backend == "chronos":',
+    '            if backend == "mlscm":',
+    "",
 )

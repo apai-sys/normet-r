@@ -429,9 +429,8 @@ class SCMWindow(QMainWindow):
         self.backend_combo = NoWheelComboBox()
         for name, tip in BACKEND_TIPS.items():
             self.backend_combo.addItem(name)
-            self.backend_combo.setItemData(
-                self.backend_combo.count() - 1, tip, Qt.ItemDataRole.ToolTipRole
-            )
+            idx = self.backend_combo.count() - 1
+            self.backend_combo.setItemData(idx, tip, Qt.ItemDataRole.ToolTipRole)
         self.backend_combo.setToolTip("Which synthetic-control estimator to use.")
         self.backend_combo.currentTextChanged.connect(self._backend_changed)
         ef.addRow("Backend", self.backend_combo)
