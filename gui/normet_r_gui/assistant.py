@@ -66,7 +66,7 @@ from PySide6.QtWidgets import (
 
 from .nm.agent import llm, readings
 from .nm.agent.mcp_http import ToolServer
-from .nm.i18n import written_language
+from .nm.core.i18n import written_language
 
 from . import _code, assistant_cli, uilang
 from .chatview import ChatView, Look, composer_sheet

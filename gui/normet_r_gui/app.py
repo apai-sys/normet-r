@@ -164,7 +164,7 @@ def main(argv: list[str] | None = None, *, splash: object | None = None) -> int:
     import matplotlib
 
     matplotlib.use("QtAgg")
-    from .nm.style import apply_style
+    from .nm.viz.style import apply_style
 
     apply_style()  # every figure in the journal style; exports cropped tight
 

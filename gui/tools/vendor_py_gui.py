@@ -77,12 +77,23 @@ TEST_EXTRA = ("test_basemap.py",)
 TEST_HELPERS = {"_uilang_smoke.py": "_py_uilang_smoke.py"}
 
 #: Library modules copied as they are, by their path under normet/ (pure Python).
+#: The subpackages ``core`` (exceptions, i18n) and ``viz`` (style, figstyle,
+#: plotting) hold the modules normet-py moved there; the old flat modules remain
+#: as aliases and are vendored too, because this window's ``nm`` imports them
+#: by their historical names.
 LIBRARY = [
     "i18n.py",
     "style.py",
     "figstyle.py",
     "plotting.py",
     "exceptions.py",
+    "core/__init__.py",
+    "core/exceptions.py",
+    "core/i18n.py",
+    "viz/__init__.py",
+    "viz/style.py",
+    "viz/figstyle.py",
+    "viz/plotting.py",
     "analysis/verification.py",
     "io/_http.py",
     "io/eea.py",
@@ -118,6 +129,14 @@ def _imports_to_nm(text: str, depth: int) -> str:
     text = re.sub(r"^(\s*)from normet\.gui import", rf"\1from {up} import", text, flags=re.M)
     text = re.sub(r"^(\s*)from normet\.([\w.]+) import", rf"\1from {nm}{sep}\2 import", text, flags=re.M)
     text = re.sub(r"^(\s*)from normet import", rf"\1from {nm} import", text, flags=re.M)
+    if depth != 0:
+        # The flat modules kept as aliases of the ``core``/``viz`` subpackages name
+        # their target in a string, which the import rules above do not see.
+        text = re.sub(
+            r'import_module\("normet\.([\w.]+)"\)',
+            r'import_module("normet_r_gui.nm.\1")',
+            text,
+        )
     if depth == 0:
         text = re.sub(r"^(\s*)import normet as (\w+)$", r"\1from . import nm as \2", text, flags=re.M)
         text = re.sub(r"^(\s*)import normet$", r"\1from . import nm as normet", text, flags=re.M)

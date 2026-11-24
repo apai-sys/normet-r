@@ -57,8 +57,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .nm import style as S
 from .nm.io.trajectory import _missing_gdas1_files, _naive_utc
+from .nm.viz import style as S
 
 from ._clock import TaskClock
 from ._widgets import (

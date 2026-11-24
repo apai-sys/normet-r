@@ -1368,6 +1368,45 @@ as a single block.
   walk or PDF rebuild: the synced manual is byte-identical and its
   number-patched captions are untouched.
 
+## Sync with normet-py main at 6ae509b (PR #10: first-principles v3; no vendored change)
+
+- PR #10 merged `feature/first-principles-v3` (`853ebad`, with the review fixes
+  `2904801` and `54f5193`): DML deweathering (`dml_normalise`), control
+  variates and Markov block resampling in normalisation, conserved Ox-NOx and
+  regime-conditioned chemistry, ICN surprise/Shapley, two-stage deweathered
+  SCM with variance propagation, spillover-corrected transport SCM, joint
+  multisite footprint inversion, and synthetic benchmarks F1-F5. 16 new
+  top-level exports; no GUI file and no vendored library module changes, so
+  `vendor_py_gui.py --check` stays at **0 of 104** and the window is untouched.
+- Not yet ported to R. The branch map leaves these R-own candidates, in the
+  order that feeds the rest: the synthetic benchmark generator/scorer
+  (`R/nm_benchmarks.r`), `nm_dml_normalise()` (no R analogue; the existing
+  `nm_crossfit_normalise()` is plain cross-fitting), the two new normalise
+  options (`control_variates`, `block_mode = "markov"`), conserved Ox-NOx /
+  regime-conditioned chemistry, deweathered and transport-adjusted SCM, and
+  `nm_invert_multisite_footprints()` (the only gap in the otherwise complete
+  transport port).
+
+## Sync with normet-py main at e269c1f (PR #11: the package layout)
+
+- Vendored from normet-py `e269c1f` (PR #11, commit `5bd695c`). The package
+  moved into subpackages: `core/` (exceptions, i18n), `viz/` (style,
+  figstyle, plotting), `data/` (datasets), `eval/` (benchmarks), `reporting/`
+  (report) and `app/` (cli, mcp_server). The historical flat modules remain as
+  aliases that replace themselves with the subpackage module. The GUI changes
+  are import paths and docstring references only.
+- `vendor_py_gui.py` now copies `nm/core/` and `nm/viz/` (seven files,
+  including the two `__init__.py`) beside the flat aliases this window's `nm`
+  imports, and rewrites the aliases' `importlib.import_module("normet.…")`
+  target to `normet_r_gui.nm.…`. `test_gui_transport.py`'s
+  `normet.data.datasets` import is patched to the R package's own
+  `normet_r_gui.nm.datasets` (its `example_traj_dir` reads
+  `inst/extdata/traj`), so `data/datasets.py` is not vendored. Gate:
+  **0 of 111 file(s)** would change.
+- GUI suite: **262 passed, 1 skipped**. The vendored manual is byte-identical
+  (only normet-py's `docs/manual/make_figures.py` changed, which is not
+  vendored), so no walk or PDF rebuild and the number-patched captions stand.
+
 ## Local setup used here
 - R 4.3 + normet installed from this repo (`R CMD INSTALL .`), lightgbm R package
   built from GitHub source (`Rscript build_r.R` in microsoft/LightGBM).

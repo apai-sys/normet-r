@@ -54,8 +54,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .nm import style as S
 from .nm.utils._time import to_datetime_coerced
+from .nm.viz import style as S
 
 from ._clock import TaskClock
 from ._errors import read_error

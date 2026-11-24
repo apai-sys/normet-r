@@ -13,7 +13,7 @@ from typing import Any
 import pandas as pd
 from PySide6.QtWidgets import QMainWindow, QMessageBox
 
-from .nm import style as S
+from .nm.viz import style as S
 
 from ._constants import TIME_VARS
 from ._lists import _checked_items
@@ -229,7 +229,7 @@ class AnalyseRunMixin(QMainWindow):
         target = self.target_combo.currentText()
         projected = result
 
-        from .nm.plotting import profile_axes, usable_cycles
+        from .nm.viz.plotting import profile_axes, usable_cycles
 
         # The cycles beneath the series: observed and normalised averaged by the hour of
         # the day, the day of the week and the month -- what the weather moved and what

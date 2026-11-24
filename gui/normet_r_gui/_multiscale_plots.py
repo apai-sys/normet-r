@@ -25,7 +25,7 @@ from typing import Any
 
 import pandas as pd
 
-from .nm import style as S
+from .nm.viz import style as S
 
 from ._decomp_plots import NOISE_COLOR, _lw, _time_series_axes
 

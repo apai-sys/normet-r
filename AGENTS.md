@@ -16,9 +16,10 @@ acting on a terse prompt such as "continue".
   `gui/tools/vendor_py_gui.py <normet-py>` copies normet-py's GUI modules and GUI tests
   into `gui/normet_r_gui/` and `gui/tests/`, then applies the R-specific patches in
   `gui/tools/r_patches.py`. Run `vendor_py_gui.py <normet-py> --check` to see what would
-  change (the sync gate: `0 of 104 file(s) would change`; the prep-model-eval-v2 sync
-  added `nm/causal/_common.py`). Do not hand-edit vendored files — change them in
-  normet-py and re-vendor.
+  change (the sync gate: `0 of 111 file(s) would change`; the prep-model-eval-v2 sync
+  added `nm/causal/_common.py`, the package-layout sync added `nm/core/` and
+  `nm/viz/`). Do not hand-edit vendored files — change them in normet-py and
+  re-vendor.
 
 ## The two kinds of change
 
@@ -63,7 +64,7 @@ Run before saying a change is done, and report the actual output:
 
 ```bash
 PY=/Users/user/miniforge3/envs/normet/bin/python
-cd gui && $PY tools/vendor_py_gui.py ../../normet-py --check   # 0 of 104 would change
+cd gui && $PY tools/vendor_py_gui.py ../../normet-py --check   # 0 of 111 would change
 cd gui && OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 $PY -m pytest -q -p no:cacheprovider tests/
 ```
 

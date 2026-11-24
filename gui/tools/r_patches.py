@@ -1926,3 +1926,11 @@ passage(
     '            if backend == "mlscm":',
     "",
 )
+
+# -- normet-py's core/viz subpackages: the examples read the R package's datasets ----
+patch(
+    "tests/test_gui_transport.py",
+    "datasets: the R package's own module",
+    "    from normet_r_gui.nm.data.datasets import example_traj_dir",
+    "    from normet_r_gui.nm.datasets import example_traj_dir",
+)

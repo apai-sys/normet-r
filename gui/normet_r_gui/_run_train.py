@@ -13,7 +13,7 @@ from typing import Any
 import pandas as pd
 from PySide6.QtWidgets import QMainWindow
 
-from .nm import style as S
+from .nm.viz import style as S
 
 from ._constants import MET_DEFAULTS, TIME_VARS
 from ._lists import _fill_checklist
