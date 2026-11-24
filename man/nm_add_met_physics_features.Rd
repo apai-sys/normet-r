@@ -12,7 +12,12 @@ nm_add_met_physics_features(
   temp_col = "t2m",
   rh_col = "rh",
   dewpoint_col = "d2m",
-  temp_unit = "auto"
+  temp_unit = "auto",
+  include_memory = FALSE,
+  residence_tau_hours = NULL,
+  ssrd_col = NULL,
+  precip_col = NULL,
+  group_col = NULL
 )
 }
 \arguments{
@@ -25,9 +30,27 @@ names, or \code{NULL} to skip that input. Defaults \code{"ws"},
 \item{temp_unit}{Character. \code{"auto"}, \code{"C"} or \code{"K"}: the
 unit of the temperature columns. \code{"auto"} treats values whose
 median exceeds 150 as Kelvin. Default \code{"auto"}.}
+
+\item{include_memory}{Logical. Add the causal memory integrals.
+Default \code{FALSE}.}
+
+\item{residence_tau_hours}{Numeric or \code{NULL}. Residence time in hours
+of the stagnation and wet-scavenging kernels; \code{NULL} uses the
+Python default of 12. Must be positive.}
+
+\item{ssrd_col, precip_col}{Character column names for the shortwave
+radiation and precipitation inputs of the memory integrals.
+\code{NULL} (the default) uses \code{"ssrd"} and \code{"tp"}; a
+name absent from \code{df} silently skips that feature.}
+
+\item{group_col}{Character column name, or \code{NULL} (the default): the
+panel's site column, at which the memory state restarts.}
 }
 \value{
-A data frame with the derivable physics columns appended.
+A data frame with the derivable physics columns appended. With
+\code{include_memory = TRUE} it also carries whichever of
+\code{stagnation_memory}, \code{photochemical_dose} and
+\code{wet_scavenging_memory} could be computed.
 }
 \description{
 Add physically meaningful boundary-layer and thermodynamic features from
@@ -40,4 +63,18 @@ whichever input columns are available, without mutating \code{df}:
 \code{dewpoint_depression} (degrees C), plus \code{rh_derived}
 (percent) when a dewpoint column is present without an RH column.
 }
+}
+\details{
+With \code{include_memory = TRUE} it also adds causal first-order ODE
+residence integrals: \code{stagnation_memory} (inverse boundary-layer
+height, shortened by wind), \code{photochemical_dose} (shortwave
+radiation, 6-hour kernel) and \code{wet_scavenging_memory} (precipitation,
+kernel of \code{residence_tau_hours}). Each accumulates
+\code{s[t] = d[t] * s[t-1] + (1 - d[t]) * x[t]} in date order with
+\code{d[t] = exp(-dt / tau)} per elapsed hour, so hourly, daily and
+irregular records share one physical kernel; without a datetime column one
+row is taken as one hour. A feature is silently skipped when its input
+column is absent. The integrals are causal and stateful, so a panel of
+several sites must be accumulated per site: with \code{group_col} set the
+state restarts at each group and rows are ordered by group then date.
 }

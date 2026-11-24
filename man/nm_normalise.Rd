@@ -10,6 +10,8 @@ nm_normalise(
   verbose = TRUE,
   cache_dir = NULL,
   log_transform = FALSE,
+  control_variates = FALSE,
+  block_mode = "independent",
   ...
 )
 }
@@ -39,6 +41,18 @@ is back-transformed through \code{expm1} before it is returned, so
 the output is in the original units and non-negative by construction
 (\code{\link{nm_expm1_columns}}). The flag joins the cache key, as
 the result's scale is part of what is cached.}
+
+\item{control_variates}{Logical. Default FALSE. When TRUE (and
+\code{aggregate=TRUE}), a zero-mean linear control variate built
+from the resampled numeric covariates and their conditional pool
+expectation is subtracted from every draw, reducing Monte Carlo
+variance without bias. Non-default values join the cache key.
+See \code{\link{nm_normalise_lgb}}.}
+
+\item{block_mode}{\code{"independent"} (default) or \code{"markov"}; how
+successive contiguous weather blocks are joined when
+\code{block_hours > 1}. Non-default values join the cache key.
+See \code{\link{nm_normalise_lgb}}.}
 
 \item{...}{Additional arguments passed to the implementation function
 (e.g., \code{n_samples}, \code{aggregate}, \code{resample_vars} for H2O).}

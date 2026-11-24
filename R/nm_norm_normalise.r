@@ -18,17 +18,28 @@
 #' `resample_df`. See \code{\link{nm_normalise_lgb}}'s `resample_pools`.
 #'
 #' The optional arguments select the v2 sampling schemes; their defaults
-#' reproduce the historical iid draw bit for bit.
+#' reproduce the historical iid draw bit for bit. `block_mode = "markov"`
+#' joins successive blocks along the pool's z-scored states, and `z_pool_map`
+#' supplies those states per stream (they are derived from the pool when it is
+#' absent).
 #'
 #' @keywords internal
 nm_generate_resampled <- function(df, resample_vars, replace, seed, resample_df,
                                   resample_pools = NULL,
                                   df_strata = NULL, pool_strata_map = NULL,
                                   knn_map = NULL, sampling = "iid",
-                                  block_hours = NULL, base_seed = NULL,
+                                  block_hours = NULL, block_mode = "independent",
+                                  z_pool_map = NULL, base_seed = NULL,
                                   sample_pos = 0L) {
   # Runs on parallel workers, which may not have the package namespace, so the
   # pool logic stays inline rather than calling other package internals.
+  if (length(block_mode) != 1L || is.na(block_mode) ||
+      !block_mode %in% c("independent", "markov")) {
+    stop(sprintf(
+      "`block_mode` must be 'independent' or 'markov', got '%s'.",
+      paste(block_mode, collapse = ", ")
+    ))
+  }
   df <- data.table::as.data.table(df)
   resample_df <- data.table::as.data.table(resample_df)
   # A pool draws with set.seed((seed + h * 1000003) %% 2147483647), h a hash of
@@ -55,16 +66,35 @@ nm_generate_resampled <- function(df, resample_vars, replace, seed, resample_df,
   }
 
   b_seed <- if (is.null(base_seed)) as.integer(seed) else as.integer(base_seed)
-  draw_stream <- function(stream, pool) {
+  draw_stream <- function(stream, pool, cols) {
     p_strata <- if (!is.null(pool_strata_map)) pool_strata_map[[as.character(stream)]] else NULL
     knn_spec <- if (!is.null(knn_map)) knn_map[[as.character(stream)]] else NULL
-    .nm_draw_sample_indices(
-      stream, seed,
-      base_seed = b_seed, sample_pos = as.integer(sample_pos),
-      n_pool = nrow(pool), n_rows = nrow(df), replace = replace,
-      sampling = sampling, block_hours = block_hours,
-      df_strata = df_strata, pool_strata = p_strata, knn_spec = knn_spec
+    z_pool <- if (!is.null(z_pool_map)) z_pool_map[[as.character(stream)]] else NULL
+    if (is.null(z_pool) && identical(block_mode, "markov") &&
+        !is.null(block_hours) && block_hours > 1) {
+      pool_values <- if (data.table::is.data.table(pool)) {
+        as.data.frame(pool[, cols, with = FALSE])
+      } else {
+        as.data.frame(pool)[, cols, drop = FALSE]
+      }
+      z_pool <- .nm_standardize_pool_matrix(pool_values)
+    }
+    # The Markov-bridge arguments are forwarded only for block draws. A
+    # `pkgload::load_all()` test may run this function on a PSOCK worker whose
+    # installed namespace predates them; plain iid draws then keep the
+    # historical argument set and resolve against either namespace.
+    args <- list(
+      stream = stream, draw_seed = seed, base_seed = b_seed,
+      sample_pos = as.integer(sample_pos), n_pool = nrow(pool),
+      n_rows = nrow(df), replace = replace, sampling = sampling,
+      block_hours = block_hours, df_strata = df_strata,
+      pool_strata = p_strata, knn_spec = knn_spec
     )
+    if (!is.null(block_hours) && block_hours > 1) {
+      args$block_mode <- block_mode
+      args$z_pool <- z_pool
+    }
+    do.call(.nm_draw_sample_indices, args)
   }
 
   # Build output by combining static columns + freshly sampled columns.
@@ -75,11 +105,11 @@ nm_generate_resampled <- function(df, resample_vars, replace, seed, resample_df,
     seed = seed
   )
   if (length(base_vars) > 0) {
-    idx <- draw_stream(0, resample_df)
+    idx <- draw_stream(0, resample_df, base_vars)
     for (col in base_vars) data.table::set(out, j = col, value = resample_df[[col]][idx])
   }
   for (d in pool_draws) {
-    idx <- draw_stream(d$stream, d$pool)
+    idx <- draw_stream(d$stream, d$pool, d$cols)
     for (col in d$cols) data.table::set(out, j = col, value = d$pool[[col]][idx])
   }
 
@@ -154,6 +184,16 @@ nm_generate_resampled <- function(df, resample_vars, replace, seed, resample_df,
 #'        the output is in the original units and non-negative by construction
 #'        (\code{\link{nm_expm1_columns}}). The flag joins the cache key, as
 #'        the result's scale is part of what is cached.
+#' @param control_variates Logical. Default FALSE. When TRUE (and
+#'        \code{aggregate=TRUE}), a zero-mean linear control variate built
+#'        from the resampled numeric covariates and their conditional pool
+#'        expectation is subtracted from every draw, reducing Monte Carlo
+#'        variance without bias. Non-default values join the cache key.
+#'        See \code{\link{nm_normalise_lgb}}.
+#' @param block_mode \code{"independent"} (default) or \code{"markov"}; how
+#'        successive contiguous weather blocks are joined when
+#'        \code{block_hours > 1}. Non-default values join the cache key.
+#'        See \code{\link{nm_normalise_lgb}}.
 #' @param ... Additional arguments passed to the implementation function
 #'        (e.g., `n_samples`, `aggregate`, `resample_vars` for H2O).
 #'
@@ -180,7 +220,8 @@ nm_generate_resampled <- function(df, resample_vars, replace, seed, resample_df,
 #' }
 #'
 #' @export
-nm_normalise <- function(df, model, verbose = TRUE, cache_dir = NULL, log_transform = FALSE, ...) {
+nm_normalise <- function(df, model, verbose = TRUE, cache_dir = NULL, log_transform = FALSE,
+                         control_variates = FALSE, block_mode = "independent", ...) {
   log <- nm_get_logger("analysis.normalise")
 
   # --- 0. Optional Cache Check ---
@@ -250,6 +291,13 @@ nm_normalise <- function(df, model, verbose = TRUE, cache_dir = NULL, log_transf
       list(nm, nm_dataframe_hash(pools[[nm]], cols = sort(colnames(pools[[nm]])),
                                  include_index = FALSE))
     })
+    # The normalise options added after the v2 port join the key only when they
+    # are not at their default, so a default call keeps the key -- and the
+    # caches already on disk -- it had before the options existed. Mirrors
+    # normet-py's conditional option list in its own cache key.
+    option_key <- list()
+    if (isTRUE(control_variates)) option_key$control_variates <- TRUE
+    if (!identical(block_mode, "independent")) option_key$block_mode <- block_mode
     cache_key <- do.call(nm_config_hash, c(
       list(
         key_dots,
@@ -258,6 +306,7 @@ nm_normalise <- function(df, model, verbose = TRUE, cache_dir = NULL, log_transf
         nm_dataframe_hash(resample_pool, cols = resample_key_cols, include_index = FALSE),
         nm_model_hash(model)
       ),
+      if (length(option_key)) list(option_key),
       if (length(pool_keys)) list(pool_keys)
     ))
     cached <- nm_cache_load(cache_dir, cache_key)
@@ -274,14 +323,16 @@ nm_normalise <- function(df, model, verbose = TRUE, cache_dir = NULL, log_transf
     if (verbose) log$info("Dispatching to H2O backend for normalisation.")
     result <- nm_normalise_h2o(
       df = df, model = model, verbose = verbose,
-      log_transform = log_transform, ...
+      log_transform = log_transform, control_variates = control_variates,
+      block_mode = block_mode, ...
     )
 
   } else if (!is.null(model_backend) && model_backend == "lightgbm") {
     if (verbose) log$info("Dispatching to lightgbm backend for normalisation.")
     result <- nm_normalise_lgb(
       df = df, model = model, verbose = verbose,
-      log_transform = log_transform, ...
+      log_transform = log_transform, control_variates = control_variates,
+      block_mode = block_mode, ...
     )
 
   } else {
@@ -340,7 +391,7 @@ nm_normalise <- function(df, model, verbose = TRUE, cache_dir = NULL, log_transf
 #' @param resample_pools Named list of data frames, or NULL (default): extra
 #'   pools some resampled variables are drawn from instead of
 #'   \code{resample_df}; see \code{\link{nm_normalise_lgb}}.
-#' @param conditional_on,conditional_k,stratify_by,back_transform,smearing_factor,return_mc_se,paired,paired_floor,sampling,block_hours,log_transform
+#' @param conditional_on,conditional_k,stratify_by,back_transform,smearing_factor,return_mc_se,paired,paired_floor,sampling,block_hours,block_mode,control_variates,log_transform
 #'   v2 options, forwarded to the shared normalisation engine; see
 #'   \code{\link{nm_normalise_lgb}} for their meaning.
 #'
@@ -357,6 +408,8 @@ nm_normalise_h2o <- function(df, model, resample_vars = NULL,
                              smearing_factor = NULL, return_mc_se = FALSE,
                              paired = FALSE, paired_floor = 1e-6,
                              sampling = "iid", block_hours = NULL,
+                             block_mode = "independent",
+                             control_variates = FALSE,
                              log_transform = FALSE) {
 
   log <- nm_get_logger("analysis.normalise.h2o")
@@ -437,7 +490,8 @@ nm_normalise_h2o <- function(df, model, resample_vars = NULL,
     stratify_by = stratify_by, back_transform = back_transform,
     smearing_factor = smearing_factor, return_mc_se = return_mc_se,
     paired = paired, paired_floor = paired_floor, sampling = sampling,
-    block_hours = block_hours, log_transform = log_transform,
+    block_hours = block_hours, block_mode = block_mode,
+    control_variates = control_variates, log_transform = log_transform,
     batch_size = samples_per_batch, cl = cl, cores_limit = 2L,
     output_dir = if (!aggregate) output_dir else NULL,
     file_format = file_format
@@ -535,6 +589,18 @@ nm_normalise_h2o <- function(df, model, resample_vars = NULL,
 #' @param block_hours Positive integer, or NULL (default). When greater than
 #'   1, draw contiguous weather blocks of this many rows instead of isolated
 #'   timestamps, preserving the temporal coherence of lag/rolling features.
+#' @param block_mode How successive contiguous weather blocks are joined when
+#'   \code{block_hours > 1}: \code{"independent"} (default; uniform random
+#'   block starts) or \code{"markov"} (a Markov bridge that picks each next
+#'   block's start among the pool states nearest the previous block's ending
+#'   meteorology, avoiding seam jumps). Has no effect without
+#'   \code{block_hours}.
+#' @param control_variates Logical. If TRUE and \code{aggregate=TRUE}, each
+#'   draw has a zero-mean linear control variate subtracted: a ridge fit of
+#'   the factual prediction on the resampled numeric covariates, evaluated
+#'   against their exact conditional pool expectation. This reduces the Monte
+#'   Carlo variance (and \code{mc_se}) of \code{normalised} without biasing
+#'   its mean. Default FALSE, which leaves every result unchanged.
 #' @param log_transform Logical. \code{df} and the model are on the
 #'   \code{log1p} scale; the result is returned in the original units by the
 #'   selected \code{back_transform}.
@@ -560,6 +626,8 @@ nm_normalise_lgb <- function(df, model, resample_vars = NULL,
                              smearing_factor = NULL, return_mc_se = FALSE,
                              paired = FALSE, paired_floor = 1e-6,
                              sampling = "iid", block_hours = NULL,
+                             block_mode = "independent",
+                             control_variates = FALSE,
                              log_transform = FALSE, batch_size = NULL) {
   nm_require("data.table")
   nm_require("lightgbm")
@@ -580,7 +648,8 @@ nm_normalise_lgb <- function(df, model, resample_vars = NULL,
     stratify_by = stratify_by, back_transform = back_transform,
     smearing_factor = smearing_factor, return_mc_se = return_mc_se,
     paired = paired, paired_floor = paired_floor, sampling = sampling,
-    block_hours = block_hours, log_transform = log_transform,
+    block_hours = block_hours, block_mode = block_mode,
+    control_variates = control_variates, log_transform = log_transform,
     batch_size = batch_size
   )
 }

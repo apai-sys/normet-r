@@ -28,6 +28,8 @@ nm_normalise_lgb(
   paired_floor = 1e-06,
   sampling = "iid",
   block_hours = NULL,
+  block_mode = "independent",
+  control_variates = FALSE,
   log_transform = FALSE,
   batch_size = NULL
 )
@@ -139,6 +141,20 @@ population means on a full cycle).}
 \item{block_hours}{Positive integer, or NULL (default). When greater than
 1, draw contiguous weather blocks of this many rows instead of isolated
 timestamps, preserving the temporal coherence of lag/rolling features.}
+
+\item{block_mode}{How successive contiguous weather blocks are joined when
+\code{block_hours > 1}: \code{"independent"} (default; uniform random
+block starts) or \code{"markov"} (a Markov bridge that picks each next
+block's start among the pool states nearest the previous block's ending
+meteorology, avoiding seam jumps). Has no effect without
+\code{block_hours}.}
+
+\item{control_variates}{Logical. If TRUE and \code{aggregate=TRUE}, each
+draw has a zero-mean linear control variate subtracted: a ridge fit of
+the factual prediction on the resampled numeric covariates, evaluated
+against their exact conditional pool expectation. This reduces the Monte
+Carlo variance (and \code{mc_se}) of \code{normalised} without biasing
+its mean. Default FALSE, which leaves every result unchanged.}
 
 \item{log_transform}{Logical. \code{df} and the model are on the
 \code{log1p} scale; the result is returned in the original units by the

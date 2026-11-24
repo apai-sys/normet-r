@@ -42,19 +42,25 @@ NULL
 #' @param series A data.frame with a \code{date_col} column (or date-like row
 #'   names), or a numeric vector whose names parse as timestamps.
 #' @param value_col Character or \code{NULL}. Value column. When \code{NULL},
-#'   the first of \code{observed}, \code{normalised}, \code{emi_total},
-#'   \code{value} that is present and numeric is used; otherwise a single
-#'   numeric column is required.
+#'   the first of \code{candidates} that is present and numeric is used;
+#'   otherwise a single numeric column is required.
 #' @param date_col Character. Name of the time column. Default \code{"date"}.
+#' @param candidates Character vector of value columns in preference order,
+#'   used when \code{value_col} is \code{NULL}. Default
+#'   \code{c("observed", "normalised", "emi_total", "value")}; callers that
+#'   want the de-weathered estimate first pass
+#'   \code{c("normalised", "emi_total", "value", "observed")}.
 #'
 #' @return A list with \code{t} (POSIXct, UTC) and \code{y} (numeric).
 #' @noRd
-.nm_resolve_series <- function(series, value_col = NULL, date_col = "date") {
+.nm_resolve_series <- function(series, value_col = NULL, date_col = "date",
+                               candidates = c("observed", "normalised",
+                                              "emi_total", "value")) {
   if (is.data.frame(series)) {
     tnum <- .nm_frame_times(series, date_col, "series")
     col <- value_col
     if (is.null(col)) {
-      for (cand in c("observed", "normalised", "emi_total", "value")) {
+      for (cand in candidates) {
         if (cand %in% names(series) && is.numeric(series[[cand]])) {
           col <- cand
           break
@@ -408,6 +414,130 @@ nm_is_trajectory_qc_column <- function(column, prefix = "traj_") {
     }
   }
   best_alpha
+}
+
+# Multi-receptor analogue of .nm_solve_centered_ridge(): solve the stacked,
+# per-site-centered system Fc %*% beta ~ yc with the same ridge penalty and an
+# optional spatial penalty whose factor B satisfies t(B) %*% B = L (Haversine
+# graph Laplacian). Mirrors Python _solve_joint_centered(); non-negative fits
+# go through quadprog::solve.QP, unconstrained fits solve the normal equations.
+.nm_solve_joint_centered <- function(Fc, yc, alpha, non_negative, spatial_reg = NULL) {
+  Fc <- as.matrix(Fc)
+  yc <- as.numeric(yc)
+  p <- ncol(Fc)
+
+  if (isTRUE(non_negative)) {
+    blocks_A <- list(Fc)
+    blocks_b <- list(yc)
+    if (alpha > 0) {
+      blocks_A[[length(blocks_A) + 1L]] <- diag(sqrt(alpha), p)
+      blocks_b[[length(blocks_b) + 1L]] <- rep(0, p)
+    }
+    if (!is.null(spatial_reg) && length(spatial_reg) > 0L) {
+      blocks_A[[length(blocks_A) + 1L]] <- spatial_reg
+      blocks_b[[length(blocks_b) + 1L]] <- rep(0, nrow(spatial_reg))
+    }
+    A <- do.call(rbind, blocks_A)
+    b <- unlist(blocks_b, use.names = FALSE)
+    dvec <- as.numeric(2 * crossprod(A, b))
+    fit_nn <- function(jitter) {
+      Dmat <- 2 * (crossprod(A) + jitter * diag(p))
+      quadprog::solve.QP(Dmat, dvec, diag(p), rep(0, p), meq = 0)$solution
+    }
+    beta <- tryCatch(
+      fit_nn(1e-12),
+      error = function(e) {
+        tryCatch(fit_nn(1e-10), error = function(e2) fit_nn(1e-8))
+      }
+    )
+    beta <- pmax(as.numeric(beta), 0)
+    if (p > 0L && any(beta > 0)) {
+      beta[beta < .Machine$double.eps * max(1, max(beta))] <- 0
+    }
+    return(beta)
+  }
+
+  gram <- crossprod(Fc) + (alpha + 1e-12) * diag(p)
+  if (!is.null(spatial_reg) && length(spatial_reg) > 0L) {
+    gram <- gram + crossprod(spatial_reg)
+  }
+  rhs <- as.numeric(crossprod(Fc, yc))
+  tryCatch(solve(gram, rhs), error = function(e) as.numeric(qr.solve(gram, rhs)))
+}
+
+# Spatial smoothness factor sqrt(spatial_alpha) * B with t(B) %*% B the
+# Haversine graph Laplacian over the source regions (edge weight
+# exp(-distance_km / spatial_scale_km)). Mirrors Python
+# _build_spatial_reg_factor(); NULL when there are no coordinates, no
+# penalty, or no positive Laplacian eigenvalue to penalise.
+.nm_build_spatial_reg_factor <- function(region_names, display_names, region_coords,
+                                         spatial_alpha, spatial_scale_km) {
+  spatial_alpha <- as.numeric(spatial_alpha)[1]
+  if (is.null(region_coords) || is.na(spatial_alpha) || spatial_alpha <= 0) return(NULL)
+
+  coord_map <- list()
+  if (is.data.frame(region_coords)) {
+    name_col <- if ("region" %in% names(region_coords)) "region" else names(region_coords)[1]
+    for (i in seq_len(nrow(region_coords))) {
+      coord_map[[as.character(region_coords[[name_col]][i])]] <- c(
+        lat = as.numeric(region_coords$lat[i]),
+        lon = as.numeric(region_coords$lon[i])
+      )
+    }
+  } else {
+    nms <- names(region_coords)
+    if (is.null(nms) || length(nms) != length(region_coords)) {
+      stop("`region_coords` must be named by region.", call. = FALSE)
+    }
+    for (k in seq_along(region_coords)) {
+      v <- as.numeric(region_coords[[k]])
+      coord_map[[as.character(nms[k])]] <- c(lat = v[1], lon = v[2])
+    }
+  }
+
+  # Python's coord_map.get(disp_n) or coord_map.get(raw_n): a region may be
+  # keyed by its display name or by its raw footprint column name, and a
+  # partial map simply leaves the region without coordinates. Assign with `[`
+  # and list() so a missing coordinate stays a NULL slot instead of deleting
+  # the element (`[[<-` NULL shortens the list and shifts later regions).
+  lookup_coord <- function(name) {
+    if (is.null(name) || length(name) == 0L || is.na(name[1])) return(NULL)
+    nm <- as.character(name)[1]
+    if (!nm %in% names(coord_map)) return(NULL)
+    coord_map[[nm]]
+  }
+  p <- length(region_names)
+  coords <- vector("list", p)
+  for (j in seq_len(p)) {
+    cj <- lookup_coord(display_names[j])
+    if (is.null(cj)) cj <- lookup_coord(region_names[j])
+    coords[j] <- list(cj)
+  }
+
+  W <- matrix(0, nrow = p, ncol = p)
+  scale <- max(as.numeric(spatial_scale_km)[1], 1e-3)
+  if (!is.finite(scale)) scale <- 100
+  for (i in seq_len(p)) {
+    ci <- coords[[i]]
+    if (is.null(ci)) next
+    for (j in seq_len(p)) {
+      if (j <= i) next
+      cj <- coords[[j]]
+      if (is.null(cj)) next
+      d_km <- .haversine_km(ci[1], ci[2], cj[1], cj[2])
+      w_ij <- exp(-d_km / scale)
+      if (!is.finite(w_ij)) next
+      W[i, j] <- w_ij
+      W[j, i] <- w_ij
+    }
+  }
+  if (sum(W) <= 0) return(NULL)
+
+  L <- diag(rowSums(W), nrow = p) - W
+  ev <- eigen(L, symmetric = TRUE)
+  keep <- ev$values > 1e-12
+  if (!any(keep)) return(NULL)
+  sqrt(spatial_alpha * ev$values[keep]) * t(ev$vectors[, keep, drop = FALSE])
 }
 
 # Flat clusters equivalent to scipy's fcluster(criterion = "maxclust"): the
@@ -1175,6 +1305,431 @@ nm_invert_source_footprints <- function(footprints, series, value_col = NULL,
     n_obs = as.integer(n),
     rolling_beta = rolling_beta
   )
+}
+
+#' Joint multi-receptor source-footprint inversion
+#'
+#' Estimates one shared set of regional source intensities
+#' \eqn{\beta_g \ge 0} across several receptor sites, each with its own local
+#' background intercept:
+#' \deqn{y_s(t) \approx \beta_{0,s} + \sum_g \beta_g F_{s,g}(t).}
+#' The design is centred per site (the intercepts are unpenalised), the ridge
+#' penalty is shared and selected by contiguous time-blocked
+#' cross-validation, and an optional Haversine graph Laplacian penalty
+#' \eqn{\alpha_s \beta^\top L \beta} smooths the regional coefficients over
+#' neighbouring source regions. Moving-block bootstrap resampling over the
+#' pooled time-ordered observations gives coefficient confidence intervals
+#' that preserve temporal autocorrelation.
+#'
+#' @param footprints_by_site A named list of footprint data.frames, one per
+#'   receptor site (each as in \code{\link{nm_invert_source_footprints}});
+#'   the region columns are inferred from the first non-empty site.
+#' @param series_by_site A named list of target (or de-weathered) series, one
+#'   per site, keyed as \code{footprints_by_site}. Sites without an
+#'   overlapping key are ignored.
+#' @param value_col Character or \code{NULL}. Value column of every series.
+#'   When \code{NULL}, the de-weathered estimate is preferred over raw
+#'   observations: the first of \code{normalised}, \code{emi_total},
+#'   \code{value} and only then \code{observed} that is present and numeric
+#'   (a frame carrying both \code{normalised} and \code{observed} would
+#'   otherwise map the raw concentrations).
+#' @param date_col Character. Name of the time column. Default \code{"date"}.
+#' @param region_cols Character vector of footprint columns, or \code{NULL} to
+#'   infer them from the first site: \code{traj_footprint_*} columns without
+#'   a horizon suffix, else every numeric non-QC column.
+#' @param region_coords Optional region coordinates for the spatial penalty: a
+#'   named list mapping each region to \code{c(lat, lon)} (in degrees), or a
+#'   data.frame with \code{lat} and \code{lon} columns and one row per
+#'   region (named by its \code{region} column, or else the first column).
+#'   Regions may be keyed by their display name or by their raw footprint
+#'   column name; a partial map (or a region without valid coordinates)
+#'   leaves that region unconnected in the penalty graph.
+#'   \code{NULL} (default) or \code{spatial_alpha = 0} leaves the penalty
+#'   off.
+#' @param alpha \code{"auto"} (default), a non-negative scalar, or a vector
+#'   of non-negative candidates. \code{"auto"} builds 13 candidates from
+#'   \eqn{10^{-3}} to \eqn{10^{3}} scaled by the mean column variance and
+#'   selects one by blocked cross-validation over the pooled site-stacked
+#'   observations.
+#' @param spatial_alpha Numeric. Weight of the Haversine graph Laplacian
+#'   penalty on the regional coefficients; 0 (default) disables it.
+#' @param spatial_scale_km Numeric. Length scale of the exponential
+#'   region-adjacency weights. Default 100.
+#' @param non_negative Logical. Constrain \eqn{\beta_g \ge 0}. Default
+#'   \code{TRUE}.
+#' @param n_bootstrap Integer. Number of moving-block bootstrap draws for the
+#'   coefficient intervals; 0 disables them. Default 200.
+#' @param block_length Integer or \code{NULL}. Bootstrap block length in
+#'   pooled observations; \code{NULL} uses \code{round(n^(1/3))}.
+#' @param seed Integer. Random seed for the bootstrap. Default 7654321.
+#'
+#' @return A named list of class \code{"nm_multisite_inversion_result"} with
+#'   \code{intercepts} (named numeric, one per site), \code{regions}
+#'   (data.frame \code{region}, \code{beta}, \code{beta_ci_low},
+#'   \code{beta_ci_high}, \code{mean_footprint}, \code{mean_contribution},
+#'   \code{share_of_transport}, \code{share_of_total}), \code{site_metrics}
+#'   (data.frame \code{site}, \code{n_obs}, \code{intercept}, \code{rmse},
+#'   \code{r2}), \code{contributions} (data.frame \code{site}, \code{date},
+#'   \code{observed}, \code{predicted}, \code{background}, one column per
+#'   region, \code{transport_total}, \code{residual}), \code{alpha},
+#'   \code{spatial_alpha}, \code{r2}, \code{rmse} and \code{n_obs}. It has a
+#'   \code{print} method.
+#' @export
+nm_invert_multisite_footprints <- function(footprints_by_site, series_by_site,
+                                           value_col = NULL, date_col = "date",
+                                           region_cols = NULL, region_coords = NULL,
+                                           alpha = "auto", spatial_alpha = 0,
+                                           spatial_scale_km = 100, non_negative = TRUE,
+                                           n_bootstrap = 200, block_length = NULL,
+                                           seed = 7654321) {
+  if (!is.list(footprints_by_site) || length(footprints_by_site) == 0L ||
+        !is.list(series_by_site) || length(series_by_site) == 0L) {
+    stop("`footprints_by_site` and `series_by_site` must be non-empty.", call. = FALSE)
+  }
+  sa <- as.numeric(spatial_alpha)[1]
+  if (is.na(sa) || sa < 0) {
+    stop(sprintf("`spatial_alpha` must be non-negative, got %s", format(spatial_alpha)),
+         call. = FALSE)
+  }
+
+  # String keys, as Python casts the mapping's keys; positional keys when the
+  # lists are unnamed, matching nm_build_footprint_matrix's region naming.
+  fp_names <- names(footprints_by_site)
+  if (is.null(fp_names)) fp_names <- as.character(seq_along(footprints_by_site) - 1L)
+  names(footprints_by_site) <- fp_names
+  ser_names <- names(series_by_site)
+  if (is.null(ser_names)) ser_names <- as.character(seq_along(series_by_site) - 1L)
+  names(series_by_site) <- ser_names
+  sites <- unique(fp_names[fp_names %in% ser_names])
+  if (length(sites) == 0L) {
+    stop("No overlapping site keys between `footprints_by_site` and `series_by_site`.",
+         call. = FALSE)
+  }
+
+  r_cols <- if (is.null(region_cols)) NULL else as.character(region_cols)
+  site_data <- list()
+  for (site in sites) {
+    fp_raw <- footprints_by_site[[site]]
+    if (!is.data.frame(fp_raw) || nrow(fp_raw) == 0L) next
+    fp <- as.data.frame(fp_raw, stringsAsFactors = FALSE)
+    fp_t <- .nm_frame_times(fp, date_col, sprintf("`footprints_by_site[['%s']]`", site))
+    if (date_col %in% names(fp)) fp[[date_col]] <- NULL
+    keep <- !is.na(fp_t)
+    fp <- fp[keep, , drop = FALSE]
+    fp_t <- fp_t[keep]
+    ord <- order(fp_t)
+    fp <- fp[ord, , drop = FALSE]
+    fp_t <- fp_t[ord]
+
+    if (is.null(r_cols)) {
+      fp_pref <- names(fp)[startsWith(names(fp), "traj_footprint_")]
+      if (length(fp_pref) > 0L) {
+        base_fp <- fp_pref[!grepl(.nm_horizon_suffix_re, fp_pref)]
+        r_cols <- if (length(base_fp) > 0L) base_fp else fp_pref
+      } else {
+        num_cols <- names(fp)[vapply(fp, is.numeric, logical(1))]
+        r_cols <- num_cols[!vapply(
+          num_cols, .nm_is_trajectory_qc_column, logical(1), USE.NAMES = FALSE
+        )]
+      }
+    }
+    missing_r <- setdiff(r_cols, names(fp))
+    if (length(missing_r) > 0L) {
+      stop(sprintf(
+        "region_cols absent from site '%s': [%s]",
+        site, paste(sprintf("'%s'", missing_r), collapse = ", ")
+      ), call. = FALSE)
+    }
+
+    # Python's PR #10 order for the de-weathered estimate (see
+    # _resolve_series_frame): normalised, emi_total, value, then observed.
+    obs <- .nm_resolve_series(
+      series_by_site[[site]], value_col = value_col, date_col = date_col,
+      candidates = c("normalised", "emi_total", "value", "observed")
+    )
+    fp_num <- as.data.frame(
+      lapply(fp[r_cols], .nm_as_numeric),
+      stringsAsFactors = FALSE, check.names = FALSE
+    )
+    ut <- sort(unique(fp_t))
+    gidx <- match(fp_t, ut)
+    raw <- as.matrix(fp_num)
+    if (ncol(raw) == 0L) raw <- matrix(numeric(0), nrow = nrow(fp_num), ncol = 0L)
+    ok <- !is.na(raw)
+    zeroed <- raw
+    zeroed[!ok] <- 0
+    sums <- rowsum(zeroed, group = gidx, reorder = TRUE)
+    counts <- rowsum(ok * 1, group = gidx, reorder = TRUE)
+    fp_grp <- sums / counts
+
+    common <- intersect(ut, as.numeric(obs$t))
+    if (length(common) == 0L) next
+    fi <- match(common, ut)
+    oi <- match(common, as.numeric(obs$t))
+    F_s <- fp_grp[fi, , drop = FALSE]
+    y_s <- obs$y[oi]
+    complete <- stats::complete.cases(F_s) & is.finite(y_s)
+    F_s <- F_s[complete, , drop = FALSE]
+    y_s <- y_s[complete]
+    if (nrow(F_s) == 0L) next
+    site_data[[length(site_data) + 1L]] <- list(
+      site = site, t = common[complete], F = F_s, y = y_s
+    )
+  }
+
+  if (length(site_data) == 0L || is.null(r_cols) || length(r_cols) == 0L) {
+    stop("No aligned multi-receptor observations available for inversion.", call. = FALSE)
+  }
+
+  p <- length(r_cols)
+  stripped <- sub("^traj_footprint_", "", r_cols)
+  display_names <- if (length(unique(stripped)) == length(stripped)) stripped else r_cols
+  spatial_reg <- .nm_build_spatial_reg_factor(
+    r_cols, display_names, region_coords, sa, as.numeric(spatial_scale_km)[1]
+  )
+
+  # Stack the sites, centring each site on its own footprint and target means
+  # so the shared slope block carries no site intercept.
+  Fc_parts <- list()
+  yc_parts <- list()
+  t_parts <- list()
+  site_parts <- list()
+  F_parts <- list()
+  y_parts <- list()
+  site_means <- list()
+  for (k in seq_along(site_data)) {
+    sd <- site_data[[k]]
+    f_mu <- colMeans(sd$F)
+    y_mu <- mean(sd$y)
+    site_means[[sd$site]] <- list(f_mu = f_mu, y_mu = y_mu)
+    Fc_parts[[k]] <- sweep(sd$F, 2, f_mu, "-")
+    yc_parts[[k]] <- sd$y - y_mu
+    t_parts[[k]] <- sd$t
+    site_parts[[k]] <- rep(sd$site, length(sd$y))
+    F_parts[[k]] <- sd$F
+    y_parts[[k]] <- sd$y
+  }
+  Fc_all <- do.call(rbind, Fc_parts)
+  yc_all <- unlist(yc_parts, use.names = FALSE)
+  F_all <- do.call(rbind, F_parts)
+  y_all <- unlist(y_parts, use.names = FALSE)
+  t_all <- unlist(t_parts, use.names = FALSE)
+  s_all <- unlist(site_parts, use.names = FALSE)
+  n_tot <- length(y_all)
+  if (n_tot < max(3L, p + 1L)) {
+    stop(sprintf(
+      "Need at least %d total aligned rows, got %d.",
+      max(3L, p + 1L), n_tot
+    ), call. = FALSE)
+  }
+
+  # Stacked observations are ordered chronologically so blocked CV holds out
+  # contiguous time windows across all sites.
+  ord_t <- order(t_all)
+  Fc_ord <- Fc_all[ord_t, , drop = FALSE]
+  yc_ord <- yc_all[ord_t]
+
+  if (is.character(alpha)) {
+    if (tolower(alpha[1]) != "auto") {
+      stop(sprintf("alpha string must be 'auto', got '%s'", alpha[1]), call. = FALSE)
+    }
+    scale <- max(mean(apply(Fc_all, 2, function(col) mean((col - mean(col))^2))), 1e-6)
+    cand_alphas <- scale * 10^seq(-3, 3, length.out = 13)
+  } else if (is.numeric(alpha) && length(alpha) > 1L) {
+    cand_alphas <- as.numeric(alpha)
+    if (length(cand_alphas) == 0L || any(cand_alphas < 0, na.rm = TRUE)) {
+      stop("alpha sequence must contain non-negative floats.", call. = FALSE)
+    }
+  } else {
+    cand_alphas <- as.numeric(alpha)[1]
+    if (is.na(cand_alphas) || cand_alphas < 0) {
+      stop(sprintf("alpha must be non-negative, got %s", format(alpha)), call. = FALSE)
+    }
+  }
+
+  if (length(cand_alphas) == 1L) {
+    chosen_alpha <- as.numeric(cand_alphas[1])
+  } else {
+    n_folds <- min(5L, max(2L, n_tot %/% max(8L, p + 2L)))
+    if (n_tot < 2L * n_folds) {
+      chosen_alpha <- as.numeric(cand_alphas[length(cand_alphas) %/% 2L + 1L])
+    } else {
+      splits <- .nm_contiguous_splits(n_tot, n_folds)
+      chosen_alpha <- as.numeric(cand_alphas[1])
+      best_mse <- Inf
+      for (a in cand_alphas) {
+        sq_errs <- list()
+        for (val_idx in splits) {
+          if (length(val_idx) == 0L) next
+          tr_mask <- setdiff(seq_len(n_tot), val_idx)
+          if (length(tr_mask) <= p) next
+          b_cv <- .nm_solve_joint_centered(
+            Fc_ord[tr_mask, , drop = FALSE], yc_ord[tr_mask],
+            as.numeric(a), non_negative, spatial_reg
+          )
+          pred <- as.vector(Fc_ord[val_idx, , drop = FALSE] %*% b_cv)
+          sq_errs[[length(sq_errs) + 1L]] <- (yc_ord[val_idx] - pred)^2
+        }
+        if (length(sq_errs) == 0L) next
+        mse <- mean(unlist(sq_errs, use.names = FALSE))
+        if (mse < best_mse) {
+          best_mse <- mse
+          chosen_alpha <- as.numeric(a)
+        }
+      }
+    }
+  }
+
+  beta <- .nm_solve_joint_centered(
+    Fc_all, yc_all, chosen_alpha, non_negative, spatial_reg
+  )
+  intercepts <- vapply(site_data, function(sd) {
+    sm <- site_means[[sd$site]]
+    sm$y_mu - sum(sm$f_mu * beta)
+  }, numeric(1))
+  names(intercepts) <- vapply(site_data, function(sd) sd$site, character(1))
+
+  pred_all <- numeric(n_tot)
+  b0_vec <- numeric(n_tot)
+  site_metric_rows <- vector("list", length(site_data))
+  cursor <- 0L
+  for (k in seq_along(site_data)) {
+    sd <- site_data[[k]]
+    m_s <- length(sd$y)
+    b0_s <- intercepts[[sd$site]]
+    p_s <- b0_s + as.vector(sd$F %*% beta)
+    r_s <- sd$y - p_s
+    rmse_s <- sqrt(mean(r_s * r_s))
+    ss_t_s <- sum((sd$y - mean(sd$y))^2)
+    r2_s <- if (ss_t_s > 0) 1 - sum(r_s * r_s) / ss_t_s else NaN
+    idx_s <- (cursor + 1L):(cursor + m_s)
+    pred_all[idx_s] <- p_s
+    b0_vec[idx_s] <- b0_s
+    site_metric_rows[[k]] <- data.frame(
+      site = sd$site,
+      n_obs = as.integer(m_s),
+      intercept = as.numeric(b0_s),
+      rmse = as.numeric(rmse_s),
+      r2 = as.numeric(r2_s),
+      stringsAsFactors = FALSE
+    )
+    cursor <- cursor + m_s
+  }
+  site_metrics <- do.call(rbind, site_metric_rows)
+  row.names(site_metrics) <- NULL
+
+  resid_all <- y_all - pred_all
+  rmse_all <- sqrt(mean(resid_all * resid_all))
+  ss_tot_all <- sum((y_all - mean(y_all))^2)
+  r2_all <- if (ss_tot_all > 0) 1 - sum(resid_all * resid_all) / ss_tot_all else NaN
+
+  ci_lo <- rep(NA_real_, p)
+  ci_hi <- rep(NA_real_, p)
+  n_boot <- as.integer(n_bootstrap)[1]
+  if (!is.na(n_boot) && n_boot > 0L && n_tot >= 4L) {
+    L <- min(
+      n_tot,
+      max(1L, if (is.null(block_length)) {
+        as.integer(round(n_tot^(1 / 3)))
+      } else {
+        as.integer(block_length)
+      })
+    )
+    max_start <- max(1L, n_tot - L + 1L)
+    n_draws <- as.integer(ceiling(n_tot / L))
+    set.seed(as.integer(seed))
+    boot_betas <- matrix(NA_real_, nrow = n_boot, ncol = p)
+    for (b_i in seq_len(n_boot)) {
+      starts <- sample.int(max_start, n_draws, replace = TRUE)
+      idx_b <- unlist(lapply(starts, function(s) s:(s + L - 1L)), use.names = FALSE)
+      idx_b <- idx_b[seq_len(n_tot)]
+      boot_betas[b_i, ] <- .nm_solve_joint_centered(
+        Fc_ord[idx_b, , drop = FALSE], yc_ord[idx_b], chosen_alpha,
+        non_negative, spatial_reg
+      )
+    }
+    ci_lo <- as.numeric(apply(
+      boot_betas, 2, stats::quantile, probs = 0.025, names = FALSE, type = 7
+    ))
+    ci_hi <- as.numeric(apply(
+      boot_betas, 2, stats::quantile, probs = 0.975, names = FALSE, type = 7
+    ))
+  }
+
+  mean_fp <- colMeans(F_all)
+  mean_contrib <- beta * mean_fp
+  total_tr <- sum(mean_contrib)
+  mean_y <- mean(y_all)
+  regions <- data.frame(
+    region = display_names,
+    beta = as.numeric(beta),
+    beta_ci_low = as.numeric(ci_lo),
+    beta_ci_high = as.numeric(ci_hi),
+    mean_footprint = as.numeric(mean_fp),
+    mean_contribution = as.numeric(mean_contrib),
+    share_of_transport = if (total_tr != 0) {
+      as.numeric(mean_contrib / total_tr)
+    } else {
+      rep(NaN, length(beta))
+    },
+    share_of_total = if (mean_y != 0) {
+      as.numeric(mean_contrib / mean_y)
+    } else {
+      rep(NaN, length(beta))
+    },
+    stringsAsFactors = FALSE,
+    check.names = FALSE
+  )
+
+  comp_mat <- F_all * rep(beta, each = n_tot)
+  ord_c <- order(s_all, t_all)
+  contributions <- data.frame(
+    site = s_all[ord_c],
+    date = .POSIXct(t_all[ord_c], tz = "UTC"),
+    observed = y_all[ord_c],
+    predicted = pred_all[ord_c],
+    background = b0_vec[ord_c],
+    stringsAsFactors = FALSE,
+    check.names = FALSE
+  )
+  for (j in seq_along(display_names)) {
+    contributions[[display_names[j]]] <- comp_mat[ord_c, j]
+  }
+  contributions[["transport_total"]] <- rowSums(comp_mat)[ord_c]
+  contributions[["residual"]] <- resid_all[ord_c]
+  row.names(contributions) <- NULL
+
+  structure(
+    list(
+      intercepts = intercepts,
+      regions = regions,
+      site_metrics = site_metrics,
+      contributions = contributions,
+      alpha = as.numeric(chosen_alpha),
+      spatial_alpha = sa,
+      r2 = as.numeric(r2_all),
+      rmse = as.numeric(rmse_all),
+      n_obs = as.integer(n_tot)
+    ),
+    class = "nm_multisite_inversion_result"
+  )
+}
+
+#' Print a Multi-Receptor Footprint Inversion
+#' @param x An \code{nm_multisite_inversion_result}.
+#' @param ... Ignored.
+#' @return \code{x}, invisibly.
+#' @export
+print.nm_multisite_inversion_result <- function(x, ...) {
+  cat(sprintf(
+    "nm_multisite_inversion_result: %d site(s), %d region(s), n_obs=%d\n",
+    length(x$intercepts), nrow(x$regions), x$n_obs
+  ))
+  cat(sprintf(
+    "  alpha=%.4g spatial_alpha=%.4g R2=%.4f RMSE=%.4g\n",
+    x$alpha, x$spatial_alpha, x$r2, x$rmse
+  ))
+  invisible(x)
 }
 
 #' Cluster back-trajectories with TSV elbow selection

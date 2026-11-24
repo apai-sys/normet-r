@@ -16,6 +16,8 @@ nm_generate_resampled(
   knn_map = NULL,
   sampling = "iid",
   block_hours = NULL,
+  block_mode = "independent",
+  z_pool_map = NULL,
   base_seed = NULL,
   sample_pos = 0L
 )
@@ -27,6 +29,9 @@ pool (whole rows, independently of \code{resample_df}); the rest from
 }
 \details{
 The optional arguments select the v2 sampling schemes; their defaults
-reproduce the historical iid draw bit for bit.
+reproduce the historical iid draw bit for bit. \code{block_mode = "markov"}
+joins successive blocks along the pool's z-scored states, and \code{z_pool_map}
+supplies those states per stream (they are derived from the pool when it is
+absent).
 }
 \keyword{internal}

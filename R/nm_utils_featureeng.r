@@ -734,6 +734,74 @@ DEFAULT_MET_BOUNDS <- list(
   0.6108 * exp((17.27 * temp_c) / safe)
 }
 
+# First-order causal ODE exponential accumulation:
+# s[t] = d[t] * s[t-1] + (1 - d[t]) * x[t], with the first row starting at x[1].
+# `reset` marks the first row of each independent segment (a site): the state
+# restarts there, so one panel's air mass does not carry into the next's.
+.nm_causal_ema <- function(values, decay, reset = NULL) {
+  n <- length(values)
+  out <- numeric(n)
+  if (n == 0L) return(out)
+  d <- rep_len(decay, n)
+  r <- if (is.null(reset)) rep(FALSE, n) else rep_len(reset, n)
+  acc <- NA_real_
+  for (t in seq_len(n)) {
+    if (t == 1L || r[[t]]) {
+      acc <- values[[t]]
+    } else {
+      acc <- d[[t]] * acc + (1 - d[[t]]) * values[[t]]
+    }
+    out[[t]] <- acc
+  }
+  out
+}
+
+# Row order and elapsed hours for the memory integrals. Rows are ordered by
+# `group_col` (when given) then by the `date` column when it is a Date/POSIXt
+# axis; without one, one row is taken as one hour. Duplicate timestamps get
+# dt = 0 (the state is carried forward), each group's first row restarts the
+# state (dt = 1), and missing steps fall back to one hour, as in Python.
+.nm_memory_axis <- function(out, group_col = NULL) {
+  n <- nrow(out)
+  dates <- NULL
+  if ("date" %in% names(out) &&
+    (inherits(out$date, "Date") || inherits(out$date, "POSIXt"))) {
+    dates <- out$date
+  }
+  groups <- if (is.null(group_col)) NULL else as.character(out[[group_col]])
+  codes <- if (is.null(dates)) rep(1, n) else as.numeric(dates)
+  # Missing timestamps sort ahead of real ones, as NaT does in the Python sort.
+  codes[is.na(codes)] <- -Inf
+  if (is.null(groups)) {
+    ord <- if (is.null(dates)) seq_len(n) else order(codes, method = "radix")
+    reset <- NULL
+  } else {
+    # `na.last = FALSE`: a missing group sorts ahead, as factorize's -1 does.
+    ord <- if (is.null(dates)) {
+      order(groups, seq_len(n), method = "radix", na.last = FALSE)
+    } else {
+      order(groups, codes, method = "radix", na.last = FALSE)
+    }
+    sorted <- groups[ord]
+    same <- c(FALSE, if (n > 1L) {
+      a <- sorted[-n]
+      b <- sorted[-1L]
+      (is.na(a) & is.na(b)) | (!is.na(a) & !is.na(b) & a == b)
+    } else logical(0))
+    reset <- !same
+  }
+  if (is.null(dates)) {
+    step <- rep(1, n)
+    if (!is.null(reset)) step[reset] <- 1
+    return(list(order = ord, dt_hours = step, reset = reset))
+  }
+  per_unit <- if (inherits(dates, "Date")) 24 else 1 / 3600
+  step <- c(1, diff(codes[ord]) * per_unit)
+  if (!is.null(reset)) step[reset] <- 1
+  step[!is.finite(step) | step < 0] <- 1
+  list(order = ord, dt_hours = step, reset = reset)
+}
+
 #' Derive Meteorological Physics Features
 #'
 #' Add physically meaningful boundary-layer and thermodynamic features from
@@ -747,6 +815,19 @@ DEFAULT_MET_BOUNDS <- list(
 #'         (percent) when a dewpoint column is present without an RH column.
 #' }
 #'
+#' With \code{include_memory = TRUE} it also adds causal first-order ODE
+#' residence integrals: \code{stagnation_memory} (inverse boundary-layer
+#' height, shortened by wind), \code{photochemical_dose} (shortwave
+#' radiation, 6-hour kernel) and \code{wet_scavenging_memory} (precipitation,
+#' kernel of \code{residence_tau_hours}). Each accumulates
+#' \code{s[t] = d[t] * s[t-1] + (1 - d[t]) * x[t]} in date order with
+#' \code{d[t] = exp(-dt / tau)} per elapsed hour, so hourly, daily and
+#' irregular records share one physical kernel; without a datetime column one
+#' row is taken as one hour. A feature is silently skipped when its input
+#' column is absent. The integrals are causal and stateful, so a panel of
+#' several sites must be accumulated per site: with \code{group_col} set the
+#' state restarts at each group and rows are ordered by group then date.
+#'
 #' @param df A data frame of observations.
 #' @param ws_col,wd_col,blh_col,temp_col,rh_col,dewpoint_col Character column
 #'        names, or \code{NULL} to skip that input. Defaults \code{"ws"},
@@ -754,15 +835,37 @@ DEFAULT_MET_BOUNDS <- list(
 #' @param temp_unit Character. \code{"auto"}, \code{"C"} or \code{"K"}: the
 #'        unit of the temperature columns. \code{"auto"} treats values whose
 #'        median exceeds 150 as Kelvin. Default \code{"auto"}.
+#' @param include_memory Logical. Add the causal memory integrals.
+#'        Default \code{FALSE}.
+#' @param residence_tau_hours Numeric or \code{NULL}. Residence time in hours
+#'        of the stagnation and wet-scavenging kernels; \code{NULL} uses the
+#'        Python default of 12. Must be positive.
+#' @param ssrd_col,precip_col Character column names for the shortwave
+#'        radiation and precipitation inputs of the memory integrals.
+#'        \code{NULL} (the default) uses \code{"ssrd"} and \code{"tp"}; a
+#'        name absent from \code{df} silently skips that feature.
+#' @param group_col Character column name, or \code{NULL} (the default): the
+#'        panel's site column, at which the memory state restarts.
 #'
-#' @return A data frame with the derivable physics columns appended.
+#' @return A data frame with the derivable physics columns appended. With
+#'        \code{include_memory = TRUE} it also carries whichever of
+#'        \code{stagnation_memory}, \code{photochemical_dose} and
+#'        \code{wet_scavenging_memory} could be computed.
 #' @export
 nm_add_met_physics_features <- function(df, ws_col = "ws", wd_col = "wd",
                                         blh_col = "blh", temp_col = "t2m",
                                         rh_col = "rh", dewpoint_col = "d2m",
-                                        temp_unit = "auto") {
+                                        temp_unit = "auto",
+                                        include_memory = FALSE,
+                                        residence_tau_hours = NULL,
+                                        ssrd_col = NULL, precip_col = NULL,
+                                        group_col = NULL) {
   if (!temp_unit %in% c("auto", "C", "K")) {
     stop("`temp_unit` must be 'auto', 'C', or 'K', got '", temp_unit, "'.")
+  }
+  tau_base <- if (is.null(residence_tau_hours)) 12 else as.numeric(residence_tau_hours)
+  if (length(tau_base) != 1L || !is.finite(tau_base) || tau_base <= 0) {
+    stop("`residence_tau_hours` must be positive, got '", residence_tau_hours, "'.")
   }
   out <- as.data.frame(df)
 
@@ -818,6 +921,54 @@ nm_add_met_physics_features <- function(df, ws_col = "ws", wd_col = "wd",
         out$vpd <- pmax(0, es_t - es_td)
         out$rh_derived <- 100 * pmin(pmax(es_td / pmax(es_t, 1e-12), 0), 1)
       }
+    }
+  }
+
+  if (isTRUE(include_memory) && nrow(out) > 0L) {
+    n <- nrow(out)
+    if (!is.null(group_col) && !group_col %in% names(out)) {
+      stop("`group_col` '", group_col, "' is not a column of `df`.")
+    }
+    axis <- .nm_memory_axis(out, group_col)
+    ord <- axis$order
+    dt_hours <- axis$dt_hours
+    reset <- axis$reset
+    # The ordered emissions accumulate in `ord` order; put them back on the rows.
+    restore <- function(x) {
+      v <- numeric(n)
+      v[ord] <- x
+      v
+    }
+
+    if (!is.null(blh_col) && blh_col %in% names(out)) {
+      blh_arr <- .nm_phys_numeric(out[[blh_col]])[ord]
+      inv_blh <- 1000 / pmax(ifelse(is.finite(blh_arr), blh_arr, 500), 50)
+      if (!is.null(ws_col) && ws_col %in% names(out)) {
+        ws_arr <- .nm_phys_numeric(out[[ws_col]])[ord]
+        ws_clean <- pmax(ifelse(is.finite(ws_arr), ws_arr, 2), 0)
+        tau_eff <- tau_base / (1 + ws_clean / 3)
+      } else {
+        tau_eff <- rep(tau_base, n)
+      }
+      decay_stag <- exp(-dt_hours / pmax(tau_eff, 0.25))
+      out$stagnation_memory <- restore(.nm_causal_ema(inv_blh, decay_stag, reset))
+    }
+
+    ssrd_name <- if (is.null(ssrd_col)) "ssrd" else ssrd_col
+    if (!is.null(ssrd_name) && ssrd_name %in% names(out)) {
+      rad_arr <- .nm_phys_numeric(out[[ssrd_name]])[ord]
+      rad_clean <- pmax(ifelse(is.finite(rad_arr), rad_arr, 0), 0)
+      out$photochemical_dose <- restore(
+        .nm_causal_ema(rad_clean, exp(-dt_hours / 6), reset)
+      )
+    }
+
+    precip_name <- if (is.null(precip_col)) "tp" else precip_col
+    if (!is.null(precip_name) && precip_name %in% names(out)) {
+      tp_arr <- .nm_phys_numeric(out[[precip_name]])[ord]
+      tp_clean <- pmax(ifelse(is.finite(tp_arr), tp_arr, 0), 0)
+      decay_tp <- exp(-dt_hours / max(tau_base, 0.5))
+      out$wet_scavenging_memory <- restore(.nm_causal_ema(tp_clean, decay_tp, reset))
     }
   }
 

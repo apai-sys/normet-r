@@ -355,6 +355,62 @@
   one column of a result table, synchronous, with the same readings the window
   shows. The MCP instructions now say a trend is what `normet_trend` says, and
   the corrected p it names is the one to quote.
+* **DML deweathering**: `nm_dml_normalise()` is a partially linear
+  double-machine-learning normaliser: a DCT-II cosine "slow trend" of the
+  target (cutoff-days harmonic count, ridge penalty) is removed in blocked,
+  embargoed folds, the meteorological signal is fitted on the residual by the
+  lightgbm or H2O backend with `date_unix`/`year` excluded from its features,
+  and a global smooth baseline is fitted on the out-of-fold residuals. The
+  result (`nm_dml_result`) carries the normalised series (`observed`,
+  `normalised`, `paired`, optional quantiles and MC standard errors),
+  out-of-fold metrics, the fold models and the smearing factors, and forwards
+  the normalise-v2 options. Mirrors `normet-py` (PR #10); R's RNG and backend
+  differ, so results are reproducible but not draw-identical to Python.
+* **Normalise options**: `nm_normalise_lgb()`, `nm_normalise_h2o()` and
+  `nm_normalise()` gain `control_variates` (a zero-mean ridge linear control
+  variate on the resampled covariates, with the per-stratum conditional
+  expectation when `stratify_by` is set) and `block_mode =
+  "independent" | "markov"` (a Markov bridge between contiguous pool blocks).
+  Both default off and leave existing results unchanged. Mirrors `normet-py`
+  (PR #10).
+* **Conserved Ox-NOx chemistry**: `nm_normalise_ox_invariant()` deweathers
+  Ox (O3 + NO2) and NOx (NO + NO2, or NO2 when NO is absent) in molar
+  coordinates, fits an f_NO2 partition model, and reports the conserved
+  species, the titration reallocation and the conservation error
+  (`nm_ox_invariant_result`); `nm_normalise_regime_conditioned()` adds the
+  precursor-regime effect and the unconditioned comparator
+  (`nm_regime_conditioned_result`). Both take `unit = "ug_m3" | "ppb"` and
+  `method = "dml" | "crossfit" | "standard"`. Mirrors `normet-py` (PR #10).
+* **Memory meteorology features**: `nm_add_met_physics_features()` gains
+  `include_memory = TRUE` with `residence_tau_hours`, `ssrd_col` and
+  `precip_col`, adding the causal-EMA `stagnation_memory`,
+  `photochemical_dose` and `wet_scavenging_memory` features, and `group_col`
+  to restart the memory state at each site of a panel; default
+  (`FALSE`) leaves the existing feature set unchanged. Mirrors `normet-py`
+  (PR #10, PR #12).
+* **Causal coupling**: `nm_deweathered_scm()` deweathers every unit in the
+  panel (DML, cross-fit or standard engine), fits the chosen SCM backend on
+  the deweathered panel, and splits the uncertainty into meteorological
+  resampling and SCM matching (`se_total = hypot(se_met, se_scm)`, with the
+  met variance share); `nm_transport_adjusted_scm()` estimates a
+  spillover coefficient from post-period within-timestamp donor contrasts
+  against footprint exposure (Newey-West HAC standard error) and reports the
+  naive and debiased ATT. Sub-daily panels keep their own timeline; the
+  timestamp-resolving backends use their fitted path, daily backends are
+  broadcast. Mirrors `normet-py` (PR #10).
+* **Multi-receptor inversion**: `nm_invert_multisite_footprints()` fits
+  shared region coefficients across sites with per-site intercepts, optional
+  spatial smoothing, automatic ridge selection, non-negativity and a
+  moving-block bootstrap (`nm_multisite_inversion_result`); its default
+  series order prefers a deweathered `normalised`/`emi_total` column over
+  `observed`. Mirrors `normet-py` (PR #10).
+* **Synthetic benchmarks**: `nm_make_synthetic_benchmark()` generates the
+  F1-F5 ground-truth families (additive, multiplicative, Ox-NOx titration,
+  non-stationary trend break and transport) with synoptic meteorology and
+  known emission truth; `nm_evaluate_benchmark()` scores a result with
+  NRMSE, bias, event recovery, absorption, WRF and Pearson correlation. R's
+  RNG differs from numpy, so the tests assert structural identities and
+  perfect-truth recovery. Mirrors `normet-py` (PR #10).
 
 ### Changed (breaking)
 

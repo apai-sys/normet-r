@@ -306,11 +306,75 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
   out
 }
 
+# A finite, z-scored copy of the numeric columns of a pool at the resampled
+# variable positions. Mirrors normet-py's `_standardize_pool_matrix`: a column
+# with no finite value is dropped; non-finite cells become the column mean;
+# a zero (or near-zero) spread is left unscaled.
+.nm_standardize_pool_matrix <- function(pool_values) {
+  if (is.null(pool_values)) return(NULL)
+  pool_values <- as.data.frame(pool_values)
+  if (nrow(pool_values) == 0 || ncol(pool_values) == 0) return(NULL)
+  # Go through character for factors: as.numeric() on a factor would return
+  # its integer level codes and keep the column as a spurious distance axis.
+  # Python's pd.to_numeric(errors="coerce") turns a factor's labels into NaN
+  # (dropping the column) while still reading numeric-looking strings, and
+  # the character detour reproduces both.
+  num <- vapply(pool_values, function(v) {
+    if (is.factor(v)) v <- as.character(v)
+    suppressWarnings(as.numeric(v))
+  }, numeric(nrow(pool_values)))
+  if (is.null(dim(num))) num <- matrix(num, ncol = 1L)
+  keep <- apply(num, 2, function(v) any(is.finite(v)))
+  if (!any(keep)) return(NULL)
+  num <- num[, keep, drop = FALSE]
+  mu <- apply(num, 2, function(v) {
+    fin <- v[is.finite(v)]
+    if (length(fin) > 0) mean(fin) else NA_real_
+  })
+  mu[!is.finite(mu)] <- 0
+  sd <- apply(num, 2, .nm_sd_pop)
+  sd[!is.finite(sd) | sd <= 1e-12] <- 1
+  for (j in seq_len(ncol(num))) {
+    num[, j] <- ifelse(is.finite(num[, j]), (num[, j] - mu[j]) / sd[j], 0)
+  }
+  num
+}
+
+# Pool columns as a plain data frame, for the pool-matrix helper.
+.nm_pool_columns <- function(pool, cols) {
+  if (data.table::is.data.table(pool)) {
+    as.data.frame(pool[, cols, with = FALSE])
+  } else {
+    as.data.frame(pool)[, cols, drop = FALSE]
+  }
+}
+
+# One contiguous block's start row within `choices`, drawn from the pool
+# states nearest the previous block's ending row: a Markov bridge that keeps
+# the seam between two blocks from jumping across the weather manifold.
+.nm_block_start <- function(choices, n_pool, out, start_r, z_pool) {
+  ref <- (out[start_r - 1L] %% n_pool) + 1L
+  n_choices <- length(choices)
+  z <- z_pool[choices, , drop = FALSE] - z_pool[rep(ref, n_choices), , drop = FALSE]
+  dists <- rowSums(z^2)
+  k_bridge <- min(n_choices, max(4L, min(16L, n_choices %/% 20L)))
+  if (k_bridge < n_choices) {
+    top <- order(dists)[seq_len(k_bridge)]
+    bridge <- choices[top]
+  } else {
+    bridge <- choices
+  }
+  bridge[sample.int(length(bridge), 1L)]
+}
+
 .nm_draw_rows_block <- function(stream, seed, n_pool, n_rows, block_hours,
-                                df_strata = NULL, pool_strata = NULL) {
+                                df_strata = NULL, pool_strata = NULL,
+                                z_pool = NULL, block_mode = "independent") {
   set.seed(.nm_stream_seed(seed, stream))
   b_len <- as.integer(block_hours)
   out <- integer(n_rows)
+  use_markov <- identical(block_mode, "markov") &&
+    !is.null(z_pool) && nrow(z_pool) == n_pool
   for (start_r in seq(1L, n_rows, by = b_len)) {
     seg <- min(b_len, n_rows - start_r + 1L)
     start_p <- NULL
@@ -324,12 +388,21 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
         } else {
           choices <- cand
         }
-        start_p <- choices[sample.int(length(choices), 1L)]
+        start_p <- if (use_markov && start_r > 1L && length(choices) > 1L) {
+          .nm_block_start(choices, n_pool, out, start_r, z_pool)
+        } else {
+          choices[sample.int(length(choices), 1L)]
+        }
       }
     }
     if (is.null(start_p)) {
       max_start <- if (seg <= n_pool) n_pool - seg + 1L else n_pool
-      start_p <- sample.int(max(1L, max_start), 1L)
+      max_start <- max(1L, max_start)
+      if (use_markov && start_r > 1L && max_start > 1L) {
+        start_p <- .nm_block_start(seq_len(max_start), n_pool, out, start_r, z_pool)
+      } else {
+        start_p <- sample.int(max_start, 1L)
+      }
     }
     out[start_r:(start_r + seg - 1L)] <- ((start_p - 1L + 0:(seg - 1L)) %% n_pool) + 1L
   }
@@ -476,12 +549,14 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
 .nm_draw_sample_indices <- function(stream, draw_seed, base_seed, sample_pos,
                                     n_pool, n_rows, replace,
                                     sampling = "iid", block_hours = NULL,
+                                    block_mode = "independent", z_pool = NULL,
                                     df_strata = NULL, pool_strata = NULL,
                                     knn_spec = NULL) {
   if (!is.null(block_hours) && block_hours > 1) {
     return(.nm_draw_rows_block(
       stream, draw_seed, n_pool, n_rows, block_hours,
-      df_strata = df_strata, pool_strata = pool_strata
+      df_strata = df_strata, pool_strata = pool_strata,
+      z_pool = z_pool, block_mode = block_mode
     ))
   }
   if (!is.null(knn_spec)) {
@@ -529,6 +604,107 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
 
 
 # ---------------------------------------------------------------------------
+# Zero-mean linear control variate
+# ---------------------------------------------------------------------------
+
+# Fit y ~ X on the factual pass (a ridge in the standardised covariates) and
+# return the exact conditional pool expectation of X at each row. Subtracting
+# beta' * (X_draw - E[X | row]) from every draw leaves the Monte-Carlo mean
+# unchanged but removes the part of the variance the covariates explain.
+# Mirrors normet-py's `_prepare_control_variate`.
+.nm_prepare_control_variate <- function(df, draws, predict_fn, is_log_arith,
+                                        phi, df_strata = NULL, knn_map = list()) {
+  n_rows <- nrow(df)
+  if (n_rows < 3 || length(draws) == 0) return(NULL)
+
+  cv_cols <- character(0)
+  mu_parts <- list()
+  df_cols <- list()
+
+  for (d in draws) {
+    if (nrow(d$pool) == 0) next
+    knn_spec <- knn_map[[as.character(d$stream)]]
+    for (col in d$cols) {
+      if (!col %in% colnames(df) || !is.numeric(df[[col]])) next
+      p_num <- suppressWarnings(as.numeric(d$pool[[col]]))
+      d_num <- as.numeric(df[[col]])
+      p_fin <- p_num[is.finite(p_num)]
+      if (length(p_fin) == 0 || .nm_sd_pop(p_fin) <= 1e-12) next
+      g_mean <- mean(p_fin)
+      p_filled <- ifelse(is.finite(p_num), p_num, g_mean)
+      d_filled <- ifelse(is.finite(d_num), d_num, g_mean)
+
+      if (!is.null(knn_spec)) {
+        nbr <- knn_spec$index
+        if (is.null(knn_spec$counts)) {
+          mu_col <- rowMeans(matrix(p_filled[nbr], nrow = n_rows))
+        } else {
+          mu_col <- numeric(n_rows)
+          for (k_val in sort(unique(knn_spec$counts))) {
+            pos <- which(knn_spec$counts == k_val)
+            sub <- p_filled[nbr[pos, seq_len(k_val), drop = FALSE]]
+            mu_col[pos] <- rowMeans(matrix(sub, nrow = length(pos)))
+          }
+        }
+      } else if (!is.null(df_strata) && !is.null(d$pool_strata)) {
+        mu_col <- rep(g_mean, n_rows)
+        for (key in sort(unique(df_strata))) {
+          pool_pos <- which(d$pool_strata == key)
+          if (length(pool_pos) > 0) mu_col[df_strata == key] <- mean(p_filled[pool_pos])
+        }
+      } else {
+        mu_col <- rep(g_mean, n_rows)
+      }
+
+      cv_cols <- c(cv_cols, col)
+      mu_parts[[length(mu_parts) + 1L]] <- mu_col
+      df_cols[[length(df_cols) + 1L]] <- d_filled
+    }
+  }
+  if (length(cv_cols) == 0) return(NULL)
+
+  x_df <- do.call(cbind, df_cols)
+  mu_x <- do.call(cbind, mu_parts)
+  fact_raw <- as.numeric(predict_fn(df))
+  y_eval <- if (is_log_arith) {
+    .nm_back_transform_values(fact_raw, smearing_factor = phi)
+  } else {
+    fact_raw
+  }
+  finite_y <- is.finite(y_eval)
+  if (sum(finite_y) < 3) return(NULL)
+
+  x_fit <- x_df[finite_y, , drop = FALSE]
+  y_fit <- y_eval[finite_y]
+  x_mean <- colMeans(x_fit)
+  x_sd <- apply(x_fit, 2, .nm_sd_pop)
+  x_sd <- pmax(x_sd, 1e-12)
+  z <- sweep(sweep(x_fit, 2, x_mean), 2, x_sd, "/")
+  yc <- y_fit - mean(y_fit)
+  p <- ncol(z)
+  gram <- crossprod(z) + (1e-4 * length(y_fit)) * diag(p)
+  w <- solve(gram, crossprod(z, yc))
+  list(cols = cv_cols, beta = as.numeric(w / x_sd), mu_x = mu_x)
+}
+
+# Per-draw control-variate adjustment, one row per resampled copy.
+# `source` holds the resampled covariates stacked copy after copy.
+.nm_cv_adjustment <- function(cv_spec, source, n_draws, n_rows_blk) {
+  if (is.null(cv_spec)) return(NULL)
+  x_cols <- list()
+  for (j in seq_along(cv_spec$cols)) {
+    vec <- suppressWarnings(as.numeric(source[[cv_spec$cols[j]]]))
+    mu_rep <- rep(cv_spec$mu_x[, j], n_draws)
+    x_cols[[j]] <- ifelse(is.finite(vec), vec, mu_rep)
+  }
+  x_mat <- do.call(cbind, x_cols)
+  mu_tiled <- cv_spec$mu_x[rep(seq_len(nrow(cv_spec$mu_x)), n_draws), , drop = FALSE]
+  adj <- (x_mat - mu_tiled) %*% cv_spec$beta
+  matrix(as.numeric(adj), nrow = n_draws, ncol = n_rows_blk, byrow = TRUE)
+}
+
+
+# ---------------------------------------------------------------------------
 # Shared normalisation engine
 # ---------------------------------------------------------------------------
 
@@ -546,6 +722,8 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
                                  smearing_factor = NULL, return_mc_se = FALSE,
                                  paired = FALSE, paired_floor = 1e-6,
                                  sampling = "iid", block_hours = NULL,
+                                 block_mode = "independent",
+                                 control_variates = FALSE,
                                  log_transform = FALSE, batch_size = NULL,
                                  cl = NULL, cores_limit = 4L,
                                  output_dir = NULL, file_format = "parquet") {
@@ -557,6 +735,14 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
     stop("`back_transform` must be 'arithmetic', 'smearing', or 'geometric'.")
   }
   sampling <- match.arg(sampling, c("iid", "balanced"))
+  if (length(block_mode) != 1L || is.na(block_mode) ||
+      !block_mode %in% c("independent", "markov")) {
+    stop(sprintf(
+      "`block_mode` must be 'independent' or 'markov', got '%s'.",
+      paste(block_mode, collapse = ", ")
+    ))
+  }
+  control_variates <- isTRUE(control_variates)
   if (!is.null(conditional_k)) {
     ck <- suppressWarnings(as.integer(conditional_k))[1]
     if (is.na(ck) || ck < 1) stop("`conditional_k` must be a positive integer or NULL.")
@@ -660,8 +846,12 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
       )
     }
   }
-  for (d in draws) {
-    d$pool_strata <- pool_strata_map[[as.character(d$stream)]]
+  # Attach each pool's strata to its draw: `for (d in draws)` would only
+  # mutate a local copy and leave every d$pool_strata NULL, so the stratified
+  # control-variate expectation and the within-stratum kNN search would never
+  # see them. Assign back by position instead.
+  for (i in seq_along(draws)) {
+    draws[[i]]$pool_strata <- pool_strata_map[[as.character(draws[[i]]$stream)]]
   }
 
   knn_map <- list()
@@ -694,6 +884,28 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
   phi <- .nm_resolve_smearing_factor(
     df_dated, df, predict_fn, log_transform, back_transform, smearing_factor
   )
+
+  # Markov-bridge block resampling scores each pool once, at the resampled
+  # variables' positions, and reuses it for every draw. Both new options are
+  # off by default, so this and the control-variate spec below are NULL then.
+  z_pool_map <- NULL
+  if (identical(block_mode, "markov") && !is.null(block_hours) && block_hours > 1) {
+    z_pool_map <- list()
+    for (d in draws) {
+      z_pool_map[[as.character(d$stream)]] <- .nm_standardize_pool_matrix(
+        .nm_pool_columns(d$pool, d$cols)
+      )
+    }
+  }
+
+  cv_spec <- NULL
+  if (control_variates && isTRUE(aggregate) && length(resample_vars) > 0) {
+    cv_spec <- .nm_prepare_control_variate(
+      df, draws, predict_fn,
+      is_log_arith = is_log_arith, phi = phi,
+      df_strata = df_strata, knn_map = knn_map
+    )
+  }
 
   set.seed(seed)
   random_seeds <- sample(1:1e6, n_samples, replace = FALSE)
@@ -790,7 +1002,10 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
     length(knn_map) > 0 || (!is.null(block_hours) && block_hours > 1)
   r_cores <- .nm_resolve_cores(n_cores, n_tasks = max(lengths(seed_chunks)), limit = cores_limit)
   use_cluster <- r_cores > 1L && !serial_scheme
-  if (!is.null(cl)) {
+  # A caller-supplied `cl` may only force the parallel path when the scheme
+  # itself can run there: a serial scheme (block draws, strata, kNN,
+  # balanced sampling) with `cl` must stay serial, or its options are lost.
+  if (!is.null(cl) && !serial_scheme) {
     use_cluster <- TRUE
     doParallel::registerDoParallel(cl)
   } else if (use_cluster) {
@@ -834,11 +1049,22 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
 
     positions <- seq(sample_offset, sample_offset + length(current_seeds) - 1L)
     resampled_batch_list <- if (use_cluster) {
+      # Every resampling argument the serial path passes must reach the
+      # workers too: without them a block/Markov/balanced/stratified draw
+      # silently degrades to the historical iid draw. ``j`` is bound by
+      # foreach on each worker; the assignment here only tells codetools so.
+      j <- NULL
       foreach::foreach(
-        s = current_seeds, .packages = c("data.table"),
+        j = seq_along(current_seeds), .packages = c("data.table"),
         .export = "nm_generate_resampled"
       ) %dopar% {
-        nm_generate_resampled(df, resample_vars, replace, s, resample_df, resample_pools)
+        nm_generate_resampled(
+          df, resample_vars, replace, current_seeds[j], resample_df, resample_pools,
+          df_strata = df_strata, pool_strata_map = pool_strata_map,
+          knn_map = knn_map, sampling = sampling, block_hours = block_hours,
+          block_mode = block_mode, z_pool_map = z_pool_map,
+          base_seed = seed, sample_pos = positions[j]
+        )
       }
     } else {
       lapply(seq_along(current_seeds), function(j) {
@@ -846,6 +1072,7 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
           df, resample_vars, replace, current_seeds[j], resample_df, resample_pools,
           df_strata = df_strata, pool_strata_map = pool_strata_map,
           knn_map = knn_map, sampling = sampling, block_hours = block_hours,
+          block_mode = block_mode, z_pool_map = z_pool_map,
           base_seed = seed, sample_pos = positions[j]
         )
       })
@@ -858,6 +1085,12 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
     } else {
       preds_batch
     }
+    # The control-variate shift is subtracted in the same units as `batch_y`
+    # (the back-transformed scale for arithmetic/smearing, the model scale
+    # otherwise), so the accumulated mean, the MC SE and the quantile bands
+    # all describe the same adjusted draws.
+    cv_adj <- .nm_cv_adjustment(cv_spec, df_batch, length(current_seeds), nrow(df))
+    if (!is.null(cv_adj)) batch_y <- batch_y - as.numeric(t(cv_adj))
 
     if (aggregate) {
       batch_dt <- data.table::data.table(
@@ -959,11 +1192,17 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
       samples <- data.table::rbindlist(all_samples)
       q_arr <- sort(unique(as.numeric(return_quantiles)))
       q_names <- vapply(q_arr, .nm_format_quantile_name, character(1))
+      # Control variates build the bands from the adjusted draws (`y`), the
+      # same distribution as `normalised`; without them the historical raw
+      # model-scale column keeps every existing result bit-identical.
+      q_col <- if (is.null(cv_spec)) "z" else "y"
       q_dt <- samples[, as.list(stats::setNames(
-        stats::quantile(z, probs = q_arr, na.rm = TRUE, names = FALSE),
+        stats::quantile(get(q_col), probs = q_arr, na.rm = TRUE, names = FALSE),
         q_names
       )), by = date]
-      if (isTRUE(log_transform)) {
+      # `y` is already in the output units for arithmetic/smearing, but on the
+      # log1p scale for geometric (as `z` always is).
+      if (isTRUE(log_transform) && (is.null(cv_spec) || is_log_geom)) {
         for (q in q_names) data.table::set(q_dt, j = q, value = expm1(q_dt[[q]]))
       }
       df_out <- merge(df_out, q_dt, by = "date", all.x = TRUE)
