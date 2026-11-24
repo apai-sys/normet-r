@@ -1378,8 +1378,9 @@ as a single block.
   multisite footprint inversion, and synthetic benchmarks F1-F5. 16 new
   top-level exports; no GUI file and no vendored library module changes, so
   `vendor_py_gui.py --check` stays at **0 of 104** and the window is untouched.
-- Not yet ported to R. The branch map leaves these R-own candidates, in the
-  order that feeds the rest: the synthetic benchmark generator/scorer
+- Ported to R in this repository; the R-own section below records it. The
+  branch map had left these R-own candidates, in the order that feeds the
+  rest: the synthetic benchmark generator/scorer
   (`R/nm_benchmarks.r`), `nm_dml_normalise()` (no R analogue; the existing
   `nm_crossfit_normalise()` is plain cross-fitting), the two new normalise
   options (`control_variates`, `block_mode = "markov"`), conserved Ox-NOx /
@@ -1442,13 +1443,14 @@ as a single block.
 - Tests: seven new files (`test-norm-dml.r`, `test-benchmarks.r`,
   `test-analysis-chemistry.r`, `test-causal-deweathered.r`,
   `test-multisite-inversion.r`, `test-normalise-options.r`,
-  `test-met-memory-features.r`). Full R suite: **FAIL 0 | WARN 60 | SKIP 0 |
-  PASS 2350** (1818 before; the warnings are the optional `RhpcBLASctl` notes
-  and the baseline). `R CMD build` and `R CMD check --as-cran`:
-  **0 ERROR, 0 WARNING, 3 NOTEs** (the same new-submission, future-timestamp
-  and local-HTML-Tidy notes). GUI suite after reinstalling the package:
-  **262 passed, 1 skipped**. No manual or figure change, so no walk or PDF
-  rebuild.
+  `test-met-memory-features.r`). Full R suite: **FAIL 0 | ERROR 0 | WARN 60 |
+  SKIP 0 | PASS 2355** (1818 before; includes the per-site memory-reset test.
+  The warnings are the optional `RhpcBLASctl` notes and the baseline).
+  `R CMD build` and `R CMD check --as-cran`: **0 ERROR, 0 WARNING,
+  3 NOTEs** (the same new-submission, future-timestamp and local-HTML-Tidy
+  notes). GUI suite after reinstalling the package: **276 passed, 1 skipped**
+  (it also carries the later PR #12/#14 syncs). No manual or figure change,
+  so no walk or PDF rebuild.
 
 ## Sync with normet-py main at de861f1 (PR #12 v3 surfaces, PR #13 ICN draw bank)
 
