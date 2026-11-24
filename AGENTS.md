@@ -68,7 +68,12 @@ cd gui && $PY tools/vendor_py_gui.py ../../normet-py --check   # 0 of 111 would 
 cd gui && OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 $PY -m pytest -q -p no:cacheprovider tests/
 ```
 
-The GUI suite baseline is **262 passed / 1 skipped** (the prep-model-eval-v2 sync adds
+The GUI suite baseline is **276 passed / 1 skipped** (the PR #14 sync adds
+`test_add_met_features_ingests_the_enriched_table` and its R-own forwarding test;
+the PR #12 sync adds
+`test_multisite_tdump_directories_name_their_sites`,
+`test_multisite_inversion_fits_every_receptor` and the ten R-own bridge tests in
+`tests/test_r_bridge_surfaces.py`; the prep-model-eval-v2 sync adds
 `test_transport_studio_layer1_physics_dateline_and_layer2_analysis`; the e5199e9 sync
 adds `test_each_receptor_keeps_its_own_tdumps`; the 8a85d39 sync brought the count
 before them to 257; 69144ad added the FLAML-clock test and its R-script counterpart;

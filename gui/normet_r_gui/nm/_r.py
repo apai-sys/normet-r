@@ -14,6 +14,7 @@ import logging
 import threading
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -224,6 +225,45 @@ def prepare_data(
     )
 
 
+def add_met_physics_features(
+    df: pd.DataFrame,
+    *,
+    ws_col: str | None = "ws",
+    wd_col: str | None = "wd",
+    blh_col: str | None = "blh",
+    temp_col: str | None = "t2m",
+    rh_col: str | None = "rh",
+    dewpoint_col: str | None = "d2m",
+    ssrd_col: str | None = None,
+    precip_col: str | None = None,
+    temp_unit: str = "auto",
+    include_memory: bool = False,
+    residence_tau_hours: float | None = None,
+    group_col: str | None = None,
+    **_ignored: Any,
+) -> pd.DataFrame:
+    """``nm_add_met_physics_features``: the table as it is, with the derivable
+    physics columns (wind components, ventilation, VPD) and, when asked, the
+    causal memory integrals -- per site when *group_col* is given."""
+    out = _rpc.call(
+        "nm_add_met_physics_features",
+        df,
+        ws_col=ws_col,
+        wd_col=wd_col,
+        blh_col=blh_col,
+        temp_col=temp_col,
+        rh_col=rh_col,
+        dewpoint_col=dewpoint_col,
+        ssrd_col=ssrd_col,
+        precip_col=precip_col,
+        temp_unit=str(temp_unit),
+        include_memory=bool(include_memory),
+        residence_tau_hours=residence_tau_hours,
+        group_col=group_col,
+    )
+    return _frame(out)
+
+
 def build_model(
     df: pd.DataFrame,
     target: str,
@@ -320,11 +360,15 @@ def normalise(
     n_cores: int | None = None,
     seed: int = 7654321,
     return_quantiles: Iterable[float] | None = None,
+    control_variates: bool = False,
+    block_mode: str = "independent",
+    block_hours: int | None = None,
     verbose: bool = False,
     **_ignored: Any,
 ) -> pd.DataFrame:
     """``nm_normalise``: observed and normalised (and ``q05``… for return_quantiles),
-    indexed by date."""
+    indexed by date. ``control_variates`` and the block resampling options are
+    forwarded to the R engine (``block_hours=None`` is R's iid draw)."""
     out = _rpc.call(
         "nm_normalise",
         df,
@@ -334,9 +378,184 @@ def normalise(
         n_cores=n_cores,
         seed=seed,
         return_quantiles=list(return_quantiles) if return_quantiles else None,
+        control_variates=bool(control_variates),
+        block_mode=block_mode,
+        block_hours=block_hours,
         verbose=verbose,
     )
     return _dated(out)
+
+
+def dml_normalise(
+    df: pd.DataFrame,
+    target: str = "value",
+    *,
+    covariates: list[str] | None = None,
+    variables_resample: list[str] | None = None,
+    backend: str = "lightgbm",
+    cutoff_days: float = 30.0,
+    n_splits: int = 5,
+    n_samples: int = 300,
+    n_cores: int | None = None,
+    seed: int = 7654321,
+    return_quantiles: Iterable[float] | None = None,
+    control_variates: bool = False,
+    block_mode: str = "independent",
+    block_hours: int | None = None,
+    verbose: bool = False,
+    **_ignored: Any,
+) -> Any:
+    """``nm_dml_normalise``: the out-of-fold series (``normalised``, indexed by
+    date) and its fold metrics."""
+    _note_backend(backend)
+    out = _rpc.call(
+        "nm_dml_normalise",
+        df,
+        target=str(target),
+        covariates=list(covariates) if covariates else None,
+        variables_resample=list(variables_resample) if variables_resample else None,
+        backend=backend,
+        cutoff_days=float(cutoff_days),
+        n_splits=int(n_splits),
+        n_samples=int(n_samples),
+        n_cores=n_cores,
+        seed=seed,
+        return_quantiles=list(return_quantiles) if return_quantiles else None,
+        control_variates=bool(control_variates),
+        block_mode=block_mode,
+        block_hours=block_hours,
+        verbose=verbose,
+    )
+    return SimpleNamespace(
+        normalised=_dated(out.get("normalised")),
+        oof_metrics=_frame(out.get("oof_metrics")),
+        fold_models=out.get("fold_models"),
+        n_splits=out.get("n_splits"),
+        cutoff_days=out.get("cutoff_days"),
+    )
+
+
+def normalise_ox_invariant(
+    df: pd.DataFrame,
+    *,
+    o3_col: str = "O3",
+    no2_col: str = "NO2",
+    no_col: str | None = "NO",
+    covariates: list[str] | None = None,
+    variables_resample: list[str] | None = None,
+    unit: str = "ug_m3",
+    method: str = "dml",
+    backend: str = "lightgbm",
+    cutoff_days: float = 30.0,
+    n_splits: int = 5,
+    n_samples: int = 300,
+    n_cores: int | None = None,
+    seed: int = 7654321,
+    verbose: bool = False,
+    **_ignored: Any,
+) -> Any:
+    """``nm_normalise_ox_invariant``: the conserved-oxygen engine's ``species``
+    frame (``O3_observed``/``O3_normalised`` and the other species)."""
+    _note_backend(backend)
+    out = _rpc.call(
+        "nm_normalise_ox_invariant",
+        df,
+        o3_col=str(o3_col),
+        no2_col=str(no2_col),
+        no_col=None if no_col is None else str(no_col),
+        covariates=list(covariates) if covariates else None,
+        variables_resample=list(variables_resample) if variables_resample else None,
+        unit=str(unit),
+        method=str(method),
+        backend=backend,
+        cutoff_days=float(cutoff_days),
+        n_splits=int(n_splits),
+        n_samples=int(n_samples),
+        n_cores=n_cores,
+        seed=seed,
+        verbose=verbose,
+    )
+    return SimpleNamespace(
+        species=_dated(out.get("species")),
+        titration_reallocation=_dated(out.get("titration_reallocation")),
+        conservation_max_err=_float_or_nan(out.get("conservation_max_err")),
+    )
+
+
+def normalise_regime_conditioned(
+    df: pd.DataFrame,
+    target: str,
+    precursors: Iterable[str],
+    *,
+    covariates: list[str] | None = None,
+    variables_resample: list[str] | None = None,
+    method: str = "dml",
+    backend: str = "lightgbm",
+    cutoff_days: float = 30.0,
+    n_splits: int = 5,
+    n_samples: int = 300,
+    n_cores: int | None = None,
+    seed: int = 7654321,
+    verbose: bool = False,
+    **_ignored: Any,
+) -> Any:
+    """``nm_normalise_regime_conditioned``: the conditioned ``normalised`` frame
+    and the precursor-regime effect."""
+    _note_backend(backend)
+    out = _rpc.call(
+        "nm_normalise_regime_conditioned",
+        df,
+        str(target),
+        [str(p) for p in precursors],
+        covariates=list(covariates) if covariates else None,
+        variables_resample=list(variables_resample) if variables_resample else None,
+        method=str(method),
+        backend=backend,
+        cutoff_days=float(cutoff_days),
+        n_splits=int(n_splits),
+        n_samples=int(n_samples),
+        n_cores=n_cores,
+        seed=seed,
+        verbose=verbose,
+    )
+    return SimpleNamespace(
+        normalised=_dated(out.get("normalised")),
+        precursors=_dated(out.get("precursors")),
+        precursor_regime_effect=_dated(out.get("precursor_regime_effect")),
+    )
+
+
+def shapley_interactions(
+    df: pd.DataFrame,
+    model: Any,
+    *,
+    target: str = "value",
+    covariates: list[str] | None = None,
+    n_samples: int = 300,
+    seed: int = 7654321,
+    groups: Mapping[str, list[str]] | None = None,
+    verbose: bool = False,
+    **_ignored: Any,
+) -> Any:
+    """``nm_shapley_interactions``: the decomposition (indexed by date) and the
+    main-effect/pairwise tables, as normet-py's result carries them."""
+    out = _rpc.call(
+        "nm_shapley_interactions",
+        df,
+        model=model,
+        target=str(target),
+        covariates=list(covariates) if covariates else None,
+        n_samples=int(n_samples),
+        seed=seed,
+        groups={k: list(v) for k, v in groups.items()} if groups else None,
+        verbose=verbose,
+    )
+    return SimpleNamespace(
+        decomposition=_dated(out.get("decomposition")),
+        main_effects=_frame(out.get("main_effects")),
+        pairwise=_frame(out.get("pairwise")),
+        summary=_frame(out.get("summary")),
+    )
 
 
 def decompose(
@@ -1142,6 +1361,67 @@ def invert_source_footprints(
         rmse=_float_or_nan(out.get("rmse")),
         n_obs=int(out.get("n_obs") or 0),
         rolling_beta=_dated(rolling) if isinstance(rolling, pd.DataFrame) else None,
+    )
+
+
+def invert_multisite_footprints(
+    footprints_by_site: Mapping[str, pd.DataFrame],
+    series_by_site: Mapping[str, Any],
+    *,
+    value_col: str | None = None,
+    region_cols: Iterable[str] | None = None,
+    alpha: float | Iterable[float] | str = "auto",
+    spatial_alpha: float = 0.0,
+    spatial_scale_km: float = 100.0,
+    non_negative: bool = True,
+    n_bootstrap: int = 200,
+    block_length: int | None = None,
+    seed: int = 7_654_321,
+    **_ignored: Any,
+) -> Any:
+    """``nm_invert_multisite_footprints``: one shared regional intensity per site
+    and a background per site -- ``regions``, ``site_metrics``, ``contributions``
+    (indexed by date, one block of rows per site) and the fit's scores."""
+    if isinstance(alpha, str):
+        alpha_arg: Any = alpha
+    elif np.isscalar(alpha):
+        alpha_arg = float(alpha)
+    else:
+        alpha_arg = [float(a) for a in alpha]
+    footprints = {
+        str(site): _dated_frame(footprints, "date")
+        for site, footprints in footprints_by_site.items()
+    }
+    series = {
+        str(site): _series_frame(series, value_col=value_col, date_col="date")
+        for site, series in series_by_site.items()
+    }
+    out = _rpc.call(
+        "nm_invert_multisite_footprints",
+        footprints,
+        series,
+        value_col="value",
+        date_col="date",
+        region_cols=[str(c) for c in region_cols] if region_cols is not None else None,
+        alpha=alpha_arg,
+        spatial_alpha=float(spatial_alpha),
+        spatial_scale_km=float(spatial_scale_km),
+        non_negative=bool(non_negative),
+        n_bootstrap=int(n_bootstrap),
+        block_length=block_length,
+        seed=int(seed),
+    )
+    contributions = out.get("contributions")
+    return SimpleNamespace(
+        intercepts=out.get("intercepts"),
+        regions=_frame(out.get("regions")),
+        site_metrics=_frame(out.get("site_metrics")),
+        contributions=_dated(contributions) if isinstance(contributions, pd.DataFrame) else pd.DataFrame(),
+        alpha=_float_or_nan(out.get("alpha")),
+        spatial_alpha=out.get("spatial_alpha"),
+        r2=_float_or_nan(out.get("r2")),
+        rmse=_float_or_nan(out.get("rmse")),
+        n_obs=int(out.get("n_obs") or 0),
     )
 
 

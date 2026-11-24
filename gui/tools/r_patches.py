@@ -1244,10 +1244,65 @@ patch(
             # The zero-shot path: each coalition is a de-weathering of the
             # estimator's own, over the meteorology it was loaded with.
             options.update(target="value", backend=_chronos.BACKEND)
-            covariates = [f for f in self.trained_features if f not in TIME_VARS]
+            covariates = met
         else:
             covariates = self.trained_features + list(TIME_VARS)""",
     "        covariates = self.trained_features + list(TIME_VARS)",
+)
+
+# -- the in-context (ICN) engine, PR #12/#13: a Chronos-2 estimator, so not here ----
+patch(
+    "_panel_analyse.py",
+    "icn: engine row",
+    '''        self.decom_engine = NoWheelComboBox()
+        self.decom_engine.addItems(["standard", "icn"])
+        self.decom_engine.setToolTip(
+            "standard: nested normalisation of the trained AutoML model.\\n"
+            "icn: in-context group-Shapley with the loaded Chronos-2 estimator,\\n"
+            "batched over shared weather draws (needs the chronos-2 backend)."
+        )
+        df_.addRow("Engine", self.decom_engine)
+''',
+    "",
+)
+patch(
+    "_panel_analyse.py",
+    "icn: interactions tooltip",
+    '''            "Also compute exact second-order Grabisch–Roubens indices\\n"
+            "(standard: Shapley attribution; icn: the in-context coalition bank)."''',
+    '''            "Also compute exact second-order Grabisch–Roubens indices\\n"
+            "(Shapley attribution)."''',
+)
+patch(
+    "_run_analyse.py",
+    "icn: decompose condition",
+    '        if method == "meteorology" or self.decom_engine.currentText() == "icn":\n',
+    '        if method == "meteorology":\n',
+)
+patch(
+    "_run_analyse.py",
+    "icn: chemistry engines guard",
+    '''        if engine in ("ox_invariant", "regime_conditioned") and self._is_chronos():
+            self.notify(
+                "The chemistry engines build an AutoML model; choose flaml or lightgbm.",
+                key="chem-needs-automl",
+            )
+            return
+''',
+    "",
+)
+passage(
+    "_run_analyse.py",
+    "icn: decompose branch",
+    '        if self.decom_engine.currentText() == "icn":\n',
+    '        if interactions and not self._is_chronos() and method == "meteorology":\n',
+    "",
+)
+patch(
+    "_run_analyse.py",
+    "icn: interactions guard",
+    '        if interactions and not self._is_chronos() and method == "meteorology":\n',
+    '        if interactions and method == "meteorology":\n',
 )
 
 # which controls a task leaves enabled
@@ -1873,9 +1928,15 @@ patch(
 )
 patch(
     "_panel_analyse.py",
-    "chronos: QWidget import",
-    "    QVBoxLayout,\n    QWidget,\n)",
-    "    QVBoxLayout,\n)",
+    "chronos: box imports",
+    "    QCheckBox,\n    QFileDialog,\n    QFormLayout,\n",
+    "    QCheckBox,\n    QFormLayout,\n",
+)
+patch(
+    "_panel_analyse.py",
+    "chronos: line edit import",
+    "    QLabel,\n    QLineEdit,\n    QListWidget,\n",
+    "    QLabel,\n    QListWidget,\n",
 )
 passage(
     "_panel_analyse.py",
@@ -1888,7 +1949,7 @@ passage(
     "_panel_analyse.py",
     "chronos: norm box handler",
     "    def _chronos_norm_method_changed(self, method: str) -> None:",
-    "    def _build_decompose_box(self) -> QGroupBox:",
+    "    def _norm_engine_changed(self, engine: str) -> None:",
     "",
 )
 patch(
@@ -1900,11 +1961,9 @@ patch(
 patch(
     "scm_window.py",
     "chronos: backend tip",
-    '''    "bayesian": "Bayesian simplex SCM (MCMC) — gives credible bands.",
-    "chronos": "Zero-shot Chronos-2 SCM (covariate-conditioned foundation model) — needs foundation extra.",
-}''',
-    '''    "bayesian": "Bayesian simplex SCM (MCMC) — gives credible bands.",
-}''',
+    '''    "chronos": "Zero-shot Chronos-2 SCM (covariate-conditioned foundation model) — needs foundation extra.",
+''',
+    "",
 )
 patch(
     "scm_window.py",
@@ -1923,14 +1982,28 @@ passage(
     "scm_window.py",
     "chronos: fit",
     '            if backend == "chronos":',
-    '            if backend == "mlscm":',
+    '            if backend == "deweathered":',
     "",
 )
 
 # -- normet-py's core/viz subpackages: the examples read the R package's datasets ----
 patch(
     "tests/test_gui_transport.py",
-    "datasets: the R package's own module",
-    "    from normet_r_gui.nm.data.datasets import example_traj_dir",
-    "    from normet_r_gui.nm.datasets import example_traj_dir",
+    "datasets: the example dump helper",
+    """def _example_tdumps(tmp_path, n=2):
+    from normet_r_gui.nm.data.datasets import example_traj_dir
+""",
+    """def _example_tdumps(tmp_path, n=2):
+    from normet_r_gui.nm.datasets import example_traj_dir
+""",
+)
+patch(
+    "tests/test_gui_transport.py",
+    "datasets: the multisite inversion test",
+    """    from normet_r_gui.nm import read_trajectory_endpoints
+    from normet_r_gui.nm.data.datasets import example_traj_dir
+""",
+    """    from normet_r_gui.nm import read_trajectory_endpoints
+    from normet_r_gui.nm.datasets import example_traj_dir
+""",
 )

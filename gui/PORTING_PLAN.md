@@ -1082,7 +1082,7 @@ as a single block.
   modules and one new transport test) are a separate sync; the live
   `vendor_py_gui.py --check` therefore reports **6 of 104** files would change
   until that sync is recorded.
-- `R/nm_norm_normalise_v2.r` (new) holds the shared engine and its
+- `R/nm_norm_normalise_engine.r` (new) holds the shared engine and its
   building blocks: pool-stream hashing, stratified/kNN/block draws,
   iid/balanced sampling, the three back-transform modes with Duan's factor,
   paired estimation, quantiles and per-date MC standard errors.
@@ -1105,7 +1105,7 @@ as a single block.
   support, per-column fractions, extrapolation rate and the kNN threshold to
   ~1e-15; the FNN pool-internal query uses `k` (FNN excludes self, while
   scipy's `k+1` query counts the zero self-distance).
-- Tests: `tests/testthat/test-normalise-v2.r` (new, 212 expectations)
+- Tests: `tests/testthat/test-normalise-engine.r` (new, 212 expectations)
   covers back-transform/Duan/paired helpers, Jensen ordering, balanced full
   cycles and variance reduction, conditional-kNN cycles, block contiguity,
   batch/memory path parity with duplicate dates, pool isolation and
@@ -1128,7 +1128,7 @@ as a single block.
   `d875dc9`); the PDP/ALE and rolling sources at `9a9ec19`/`58a79db`.
   Phase 2 changes no vendored file, so the live `vendor_py_gui.py --check`
   stays at **6 of 104** files (the separate GUI sync still pending).
-- `R/nm_norm_decom_v2.r` (new) holds the shared v2 engine: calendar-aware
+- `R/nm_norm_decom_engine.r` (new) holds the shared v2 engine: calendar-aware
   stage strata, analytic base, LMDI/output-scale finalisation, the exact and
   antithetic-sampled coalition core, diagnostics/uncertainty result
   assembly, physical-group suggestion, event Shapley, TreeSHAP,
@@ -1151,7 +1151,7 @@ as a single block.
   `predicted = emi_total + met_explained`,
   `met_noise = met_total - met_base - met_explained`, and
   `emi_base + components + emi_noise = emi_total`.
-- Tests: `tests/testthat/test-decomposition-v2.r` (new, 94
+- Tests: `tests/testthat/test-decomposition-engine.r` (new, 94
   expectations) covers group suggestion and QC exclusion, calendar strata
   activation, exact base, diagnostics, multiplicative LMDI met/emi closure,
   paired uncertainty with preserved point estimates, exact Shapley
@@ -1176,7 +1176,7 @@ as a single block.
 - `R/nm_utils_metrics.r` carries the extended statistics
   (`NSE`/`R2_oos`, `KGE`, `NRMSE`, `FB`/`FE`, `MG`/`VG`, `Spearman`,
   `slope`/`intercept`), the `effective_n` adjustment and the rewritten
-  grouped/log-aware `nm_modStats()`. `R/nm_utils_metrics_v2.r` (new) adds
+  grouped/log-aware `nm_modStats()`. `R/nm_utils_metrics_eval.r` (new) adds
   `nm_exceedance_stats()` and `nm_compare_models()`.
   `R/nm_utils_metrics_ext.r` keeps `nm_modStats_grouped()` and gains the
   `weekday_start` label rule. `R/nm_utils_cv.r` rewires `nm_cv_score()`
@@ -1196,7 +1196,7 @@ as a single block.
   (mean 0.5033 vs 0.5026, KS 0.2439 vs 0.2460) but reaches the same
   diagnosis; the calibration curve's bins and columns agree to
   **3.6e-15**.
-- Tests: `tests/testthat/test-metrics-v2.r` (new, 72 expectations)
+- Tests: `tests/testthat/test-metrics-eval.r` (new, 72 expectations)
   covers the extended scores, the AR(1) effective-n effect, weekday and
   log-smearing `nm_modStats()`, exceedance contingency, the
   block-bootstrap/DM comparison, explicit truth scales, blocked CV with
@@ -1252,7 +1252,7 @@ as a single block.
   `do_all_unc()`'s block bootstrap and cross-fit ensemble (both CI
   methods, the seed-keyed weights) and the multisite pooled reference
   pool were exercised in the tests.
-- Tests: `tests/testthat/test-prep-model-eval-v2.r` (new, 105
+- Tests: `tests/testthat/test-prep-model-eval.r` (new, 105
   expectations) covers dedup modes, strict covariates, split-local
   interpolation and max-gap fallback, UTC/local calendar features,
   gap-spaced lags/rolling/lag diagnostics, screening with and without a
@@ -1332,7 +1332,7 @@ as a single block.
   coefficients, baseline and impact agree to **1.74e-12**; conformal
   inference's ATT agrees to ~**1e-4**, its p-value is identical, and its
   interval ends agree to ~**2e-3**.
-- Tests: `tests/testthat/test-transport-causal-v2.r` (new, 135
+- Tests: `tests/testthat/test-transport-causal.r` (new, 135
   expectations) covers the QC-column test and both transport screens, the
   donut and combined-donor specifications and reasons, honest-DiD nesting
   and null breakdowns, HAC pre-trend, conformal bracketing/pointwise bands
@@ -1406,6 +1406,107 @@ as a single block.
 - GUI suite: **262 passed, 1 skipped**. The vendored manual is byte-identical
   (only normet-py's `docs/manual/make_figures.py` changed, which is not
   vendored), so no walk or PDF rebuild and the number-patched captions stand.
+
+## R-own port of normet-py PR #10 (first principles v3: DML, chemistry, deweathered SCM, benchmarks)
+
+- Source: normet-py `feature/first-principles-v3` (`853ebad`, merged as `6ae509b`
+  with the review fixes `2904801` and `54f5193`). R-own work, not vendored: the
+  window is unchanged and `vendor_py_gui.py --check` stays at **0 of 111**.
+- New modules: `R/nm_norm_dml.r` (`nm_dml_normalise()`, an orthogonal
+  partially linear double-ML with a DCT-II slow trend, blocked/embargoed folds,
+  date columns excluded from the tree and a global residual baseline;
+  `nm_dml_result`), `R/nm_benchmarks.r` (`nm_make_synthetic_benchmark()` for
+  F1-F5 and `nm_evaluate_benchmark()` with NRMSE, bias, event recovery,
+  absorption, WRF and Pearson), `R/nm_analysis_chemistry.r`
+  (`nm_normalise_ox_invariant()`, `nm_normalise_regime_conditioned()` and their
+  result classes), and `R/nm_causal_deweathered.r` (`nm_deweathered_scm()` with
+  `se_total = hypot(se_met, se_scm)` and `nm_transport_adjusted_scm()` with a
+  HAC spillover estimate and a per-backend naive-path alignment).
+- Extended: `R/nm_analysis_transport.r` gains `nm_invert_multisite_footprints()`
+  (shared region coefficients, spatial smoothing, automatic ridge,
+  moving-block bootstrap; de-weathered series preferred);
+  `R/nm_utils_featureeng.r` gains `include_memory`/`residence_tau_hours`/
+  `ssrd_col`/`precip_col` with the causal-EMA `stagnation_memory`,
+  `photochemical_dose` and `wet_scavenging_memory`; the normalise engine and
+  `nm_normalise_lgb()`/`nm_normalise_h2o()`/`nm_normalise()` gain
+  `control_variates` and `block_mode = "independent" | "markov"` (both default
+  off, so existing results are unchanged).
+- Parity checks against the Python source: the benchmark truth and six scores
+  agree to ~1e-15 (R draws at 17 digits); the DML basis, fold ridge and pooled
+  baseline agree to <=5e-14 with a numpy transcription; the memory-feature EMA
+  agrees to <=1e-13; the multisite inversion agrees to <=3e-13 across fixed,
+  automatic and sequence alpha, spatial penalties, non-negativity and irregular
+  grids; the deweathered-SCM uncertainty identities and the transport gamma
+  recover the constructed values. R's RNG and backend differ, so values are
+  reproducible in R but not draw-identical to numpy.
+- Tests: seven new files (`test-norm-dml.r`, `test-benchmarks.r`,
+  `test-analysis-chemistry.r`, `test-causal-deweathered.r`,
+  `test-multisite-inversion.r`, `test-normalise-options.r`,
+  `test-met-memory-features.r`). Full R suite: **FAIL 0 | WARN 60 | SKIP 0 |
+  PASS 2350** (1818 before; the warnings are the optional `RhpcBLASctl` notes
+  and the baseline). `R CMD build` and `R CMD check --as-cran`:
+  **0 ERROR, 0 WARNING, 3 NOTEs** (the same new-submission, future-timestamp
+  and local-HTML-Tidy notes). GUI suite after reinstalling the package:
+  **262 passed, 1 skipped**. No manual or figure change, so no walk or PDF
+  rebuild.
+
+## Sync with normet-py main at de861f1 (PR #12 v3 surfaces, PR #13 ICN draw bank)
+
+- Vendored from normet-py `de861f1` (PR #12 `bc5600e`, its commit `eb51e8a`;
+  PR #13 `1851c46`). Seven files change: `_panel_analyse.py` (the Normalise
+  engine selector with the DML/Ox/regime boxes, control variates and block
+  resampling; the Decompose interactions tick), `_run_analyse.py` (the engine
+  branches, the new normalise arguments, Shapley interactions),
+  `_panel_inputs.py` (File → Load Example → Synthetic benchmark… and File →
+  Score benchmark against truth), `_shell.py` (the two menu entries),
+  `scm_window.py` (the deweathered and transport backends and their
+  controls), and `trajectory_window.py` (multi-receptor inversion);
+  `test_gui_transport.py` gains the two multisite tests. normet-py's
+  `test_surface_wiring.py` covers its CLI and MCP as well, so it is not
+  vendored.
+- Stripped (Chronos-2 has no R side): the ICN decompose Engine row and its
+  `decompose (icn)` branch (the standard engine only), the Chronos norm
+  box's Surprise-tau and draw-bank widgets and handlers (PR #13's Save/Load),
+  the `_is_chronos` guards the new engine branches read, and the Chronos SCM
+  backend tip and fit branch. The fit passage now ends at `deweathered`, so
+  PR #12's two new SCM backends survive; no `_chronos`/`decom_engine`/`icn`
+  reference remains.
+- R bridge: `nm/_r.py` gains `dml_normalise`, `normalise_ox_invariant`,
+  `normalise_regime_conditioned`, `shapley_interactions`,
+  `invert_multisite_footprints` and the normaliser's
+  `control_variates`/`block_mode`/`block_hours`; `nm/causal/__init__.py`
+  gains `deweathered_scm` and `transport_adjusted_scm`; the new
+  `nm/eval/benchmarks.py` wraps `nm_make_synthetic_benchmark` and
+  `nm_evaluate_benchmark`. `rpc.R` lets the eight new classed result lists
+  cross as plain lists. Results come back in normet-py's shapes (date-indexed
+  frames, attribute results).
+- R package: `nm_add_met_physics_features()` gains `group_col` (the causal
+  memory state restarts at each site, as Python's does), with a test; the Rd,
+  `NEWS.md` and `AGENTS.md` are updated.
+- Gates: `vendor_py_gui.py --check` **0 of 111**; GUI suite **274 passed,
+  1 skipped** (262 vendored before, plus the two multisite tests and the ten
+  R-own bridge tests in `tests/test_r_bridge_surfaces.py`); R suite **FAIL 0 |
+  WARN 60 | SKIP 0 | PASS 2355**; `R CMD build` and `R CMD check --as-cran`
+  **0 ERROR, 0 WARNING, 3 NOTEs** (the same three as before).
+- Manual: PR #12/#13 change no manual file, so no figure walk or PDF rebuild;
+  the number-patched captions stand.
+
+## Sync with normet-py main at d544505 (PR #14: the window's met physics features)
+
+- Vendored from normet-py `d544505` (PR #14 `cddff3a`). Three files change:
+  `_panel_inputs.py` (File → Add met &physics features…, whose handler asks
+  whether the causal memory integrals go in too and ingests the enriched table),
+  `_shell.py` (its menu entry) and `tests/test_gui_extra.py`
+  (`test_add_met_features_ingests_the_enriched_table`).
+- R bridge: `nm/_r.py` gains `add_met_physics_features`, forwarding the column
+  roles, `temp_unit`, `include_memory` and `group_col` to
+  `nm_add_met_physics_features`; `nm/__init__.py` exports it. The window passes
+  `group_col="site"` when the table has a site column, so the memory state
+  restarts per site (the R change the previous sync added).
+- Gates: `vendor_py_gui.py --check` **0 of 111**; GUI suite **276 passed,
+  1 skipped** (274 before, plus the vendored test and an R-own forwarding test
+  in `tests/test_r_bridge_surfaces.py`). No R package or manual file changes, so the
+  R suite/check are not rerun and there is no figure walk or PDF rebuild.
 
 ## Local setup used here
 - R 4.3 + normet installed from this repo (`R CMD INSTALL .`), lightgbm R package

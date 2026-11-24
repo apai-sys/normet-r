@@ -14,6 +14,7 @@ copied (``diagnostics.py``, ``prediagnostics.py``, ``inference.py``, ``bands.py`
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pandas as pd
@@ -138,6 +139,91 @@ def bayesian_scm(df: pd.DataFrame, date_col: str = "date", unit_col: str = "code
         **{k: kwargs[k] for k in ("burnin", "ci_level", "seed") if kwargs.get(k) is not None},
     )
     return _r._scm_result(res)
+
+
+def deweathered_scm(df: pd.DataFrame, date_col: str = "date", unit_col: str = "ID",
+                    outcome_col: str = "value", treated_unit: Any = None,
+                    cutoff_date: Any = None, donors: Any = None,
+                    covariates: Any = None, variables_resample: Any = None,
+                    deweather_method: str = "dml", scm_backend: str = "ascm",
+                    **kwargs: Any) -> Any:
+    """``nm_deweathered_scm``: ``synthetic`` (with its ``se_met``/``se_scm``
+    bands) plus the ATT and its total, meteorological and matching errors."""
+    res = _rpc.call(
+        "nm_deweathered_scm",
+        df,
+        **_design(df, date_col, unit_col, outcome_col, treated_unit, cutoff_date, donors),
+        covariates=list(covariates) if covariates else None,
+        variables_resample=list(variables_resample) if variables_resample else None,
+        deweather_method=str(deweather_method),
+        scm_backend=str(scm_backend),
+        verbose=False,
+        **{
+            k: kwargs[k]
+            for k in (
+                "ml_backend",
+                "model_config",
+                "cutoff_days",
+                "n_splits",
+                "n_samples",
+                "n_scm_draws",
+                "block_length",
+                "confidence_level",
+                "seed",
+                "n_cores",
+            )
+            if kwargs.get(k) is not None
+        },
+    )
+    return SimpleNamespace(
+        synthetic=_r._dated(res.get("synthetic")),
+        att=_r._float_or_nan(res.get("att")),
+        att_se_total=_r._float_or_nan(res.get("att_se_total")),
+        att_se_met=_r._float_or_nan(res.get("att_se_met")),
+        att_se_scm=_r._float_or_nan(res.get("att_se_scm")),
+        att_ci_low=_r._float_or_nan(res.get("att_ci_low")),
+        att_ci_high=_r._float_or_nan(res.get("att_ci_high")),
+        att_p_value=_r._float_or_nan(res.get("att_p_value")),
+        met_variance_share=_r._float_or_nan(res.get("met_variance_share")),
+        deweathered_panel=_r._dated(res.get("deweathered_panel")),
+        unit_diagnostics=res.get("unit_diagnostics"),
+    )
+
+
+def transport_adjusted_scm(df: pd.DataFrame, date_col: str = "date",
+                           unit_col: str = "ID", outcome_col: str = "value",
+                           treated_unit: Any = None, cutoff_date: Any = None,
+                           donors: Any = None, spillover_exposure: Any = None,
+                           scm_backend: str = "ascm", **kwargs: Any) -> Any:
+    """``nm_transport_adjusted_scm``: ``synthetic`` (naive and decontaminated)
+    and the ATT before and after the spillover correction.
+
+    *spillover_exposure* is either a column name in *df* or a wide frame
+    indexed by date with one column per donor, as normet-py takes it.
+    """
+    exposure: Any = (
+        spillover_exposure.copy()
+        if isinstance(spillover_exposure, pd.DataFrame)
+        else str(spillover_exposure)
+    )
+    res = _rpc.call(
+        "nm_transport_adjusted_scm",
+        df,
+        **_design(df, date_col, unit_col, outcome_col, treated_unit, cutoff_date, donors),
+        spillover_exposure=exposure,
+        scm_backend=str(scm_backend),
+        **({"scm_kwargs": kwargs["scm_kwargs"]} if kwargs.get("scm_kwargs") is not None else {}),
+    )
+    return SimpleNamespace(
+        synthetic=_r._dated(res.get("synthetic")),
+        gamma=_r._float_or_nan(res.get("gamma")),
+        gamma_se=_r._float_or_nan(res.get("gamma_se")),
+        gamma_p_value=_r._float_or_nan(res.get("gamma_p_value")),
+        att_naive=_r._float_or_nan(res.get("att_naive")),
+        att_debiased=_r._float_or_nan(res.get("att_debiased")),
+        spillover_bias=_r._float_or_nan(res.get("spillover_bias")),
+        weights=res.get("weights"),
+    )
 
 
 def _inference_options(kwargs: dict[str, Any]) -> dict[str, Any]:

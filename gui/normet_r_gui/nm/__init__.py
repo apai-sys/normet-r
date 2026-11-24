@@ -39,6 +39,7 @@ from .analysis import (  # noqa: F401
 )
 from ._r import (  # noqa: F401
     RModel,
+    add_met_physics_features,
     anomaly_scores,
     build_footprint_matrix,
     build_model,
@@ -49,6 +50,7 @@ from ._r import (  # noqa: F401
     decompose_uncertainty,
     detect_events,
     detect_trend_breaks,
+    dml_normalise,
     fetch_era5_timeseries,
     fetch_gdas1,
     fetch_openmeteo_timeseries,
@@ -56,6 +58,7 @@ from ._r import (  # noqa: F401
     gdas1_filenames,
     generate_html_report,
     gridded_receptor_model,
+    invert_multisite_footprints,
     invert_source_footprints,
     list_ukaq_stations,
     load_source_regions,
@@ -63,11 +66,14 @@ from ._r import (  # noqa: F401
     ml_predict,
     modStats,
     normalise,
+    normalise_ox_invariant,
+    normalise_regime_conditioned,
     pdp,
     prepare_data,
     read_trajectory_endpoints,
     rolling,
     run_back_trajectories,
+    shapley_interactions,
     trajectory_endpoint_weights,
     trend,
     wcwt,
@@ -91,10 +97,12 @@ from .plotting import (  # noqa: F401
 )
 from .causal import (  # noqa: F401 - normet-py's readings reach them at the top level
     PreTrend,
+    deweathered_scm,
     pre_trend_test,
     scm_ascm,
     scm_diagnostics,
     sdid,
+    transport_adjusted_scm,
 )
 
 #: A rolling result's window columns: window_01, window_02, ... (R's names, normet-py's).

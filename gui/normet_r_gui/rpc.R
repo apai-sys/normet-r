@@ -144,6 +144,19 @@ if (length(.rpc_args) < 1) stop("usage: Rscript rpc.R <request.json>")
     class(x) <- NULL
     return(lapply(x, .rpc_encode))
   }
+  # The first-principles results the window reads field by field (its Normalise
+  # engines, the benchmark menu, the SCM Studio's deweathered and transport
+  # backends, the multi-site inversion): plain lists in a class, crossing the
+  # same way.
+  if (inherits(x, c(
+    "nm_dml_result", "nm_ox_invariant_result", "nm_regime_conditioned_result",
+    "nm_shapley_interactions", "nm_deweathered_scm_result",
+    "nm_transport_scm_result", "nm_multisite_inversion_result",
+    "nm_synthetic_benchmark"
+  ))) {
+    class(x) <- NULL
+    return(lapply(x, .rpc_encode))
+  }
   if (inherits(x, "POSIXt")) {
     if (length(x) == 1) return(list(`__date__` = format(as.POSIXct(x), "%Y-%m-%dT%H:%M:%OS6", tz = "UTC")))
     return(list(`__dates__` = as.list(format(as.POSIXct(x), "%Y-%m-%dT%H:%M:%OS6", tz = "UTC"))))
