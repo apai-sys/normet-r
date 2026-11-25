@@ -1542,6 +1542,45 @@ as a single block.
   3 NOTEs** (the same three as before).
 - Manual: PR #15 changes no manual file, so no figure walk or PDF rebuild.
 
+## Sync with normet-py main at d5c851e (the 0.3.0 manual rebuild)
+
+- Vendored from normet-py `d5c851e` ("Rebuild the user manual for 0.3.0 in both
+  languages"). Manual-only: `normet_manual.tex` and `normet_manual_zh.tex`
+  change; no GUI module and no test changes, so the window and the suite are
+  unchanged (111 files, **0 of 111 would change** after re-anchoring the patches).
+- The rebuilt book documents the v3 surfaces this window already carries: the
+  four normalisation engines, Double-ML, conserved Ox and regime-conditioned
+  normalisation, pairwise Shapley interactions, the benchmarks (F1-F5), met
+  physics features with memory, the staged SCM backends (ascm, sdid,
+  deweathered, transport) and Transport Analysis; new File-menu rows, run
+  buttons, defaults rows and the section text were rewritten upstream.
+- Re-anchored 34 patches (17 EN, 17 ZH) to the new text, and extended five of
+  them to swallow the new ICN passages (the features bullet, the samples note,
+  the Normalise summary). Chronos-2/ICN removals still apply: the title-page
+  version is `1.0.0` (the GUI's, upstream writes the py package's 0.3.0), the
+  MCP count is 29 tools (upstream 26), `(standard or icn)` is `(standard)`,
+  the meteorology engine paragraph has no ICN/deweather engine clause, the SCM
+  backend list and the too-slow verdict drop `chronos`, and the three ICN
+  defaults rows are gone. Python spellings became R ones
+  (`control_variates = TRUE`, `block_mode = "markov"`, `nm_dml_normalise`,
+  `paired = "log_ratio"`, `nm_normalise_ox_invariant`,
+  `nm_normalise_regime_conditioned`, `nm_shapley_interactions`,
+  `n_permutations = NULL`, `nm_evaluate_benchmark`,
+  `nm_add_met_physics_features(include_memory = TRUE)`).
+- The captions keep this window's own R-run numbers; the walks below printed
+  exactly the `N` values the patches fill (test n 1,449 / R2 0.879 / RMSE 8.60,
+  train n 4,344 / R2 0.986, mean(normalised - observed) +0.36, the monthly
+  means, February-April 34.0 / 51% / 30.7, emission sigma 43.1 / 7.47 / 7.35 /
+  8.25 / 4.14, met sigma 16.80 / 9.53 / 4.86 / 6.00 / 4.98, multiscale 2.9,
+  SCM ATT -18.15, uncertainty 93 / 6 / 1 with total 144.6). The trend-break
+  caption's own numbers (12:00, 82.8%, +0.13049, +0.00835) and the events
+  caption's (3 windows, 2.31, 2020-03-04 15:00-19:00) match the walk.
+- Gates: `vendor_py_gui.py --check` **0 of 111** (against a clean `d5c851e`
+  worktree); EN walk exit 0, all 23 figures rewritten; ZH walk exit 0, all 23
+  figures rewritten; books rebuilt **EN 67 pages, ZH 68 pages** (both settled
+  after 3 passes); `test_manual.py` **2 passed**; GUI suite **277 passed,
+  1 skipped** as before (manual-only sync). The R package is untouched.
+
 ## Local setup used here
 - R 4.3 + normet installed from this repo (`R CMD INSTALL .`), lightgbm R package
   built from GitHub source (`Rscript build_r.R` in microsoft/LightGBM).

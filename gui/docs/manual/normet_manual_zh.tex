@@ -57,6 +57,7 @@
 \setlength{\emergencystretch}{2.5em}
 \newcommand{\tab}[1]{\textbf{#1}}
 \newcommand{\NOtwo}{NO\textsubscript{2}}
+\newcommand{\NOx}{NO\textsubscript{x}}
 \newcommand{\PMtwo}{PM\textsubscript{2.5}}
 \newcommand{\ugm}{\ensuremath{\mu}g\,m\textsuperscript{$-3$}}
 \newcommand{\note}[1]{\par\noindent\colorbox{codebg}{\parbox{0.97\linewidth}{\small\textbf{注意。}#1}}\par}
@@ -80,7 +81,7 @@
 {\IfFileExists{../../packaging/assets/normet.png}{\includegraphics[width=3.2cm]{../../packaging/assets/normet.png}\\[1cm]}{}}
 {\Huge\bfseries\color{nmblue} normet\par}
 \vspace{0.4cm}
-{\Large 环境时间序列的归一化、分解\\与反事实建模\par}
+{\Large 空气质量时间序列的气象归一化、\\分解与反事实建模\par}
 \vspace{1.2cm}
 {\large\bfseries 用户手册\par}
 \vspace{0.2cm}
@@ -144,20 +145,32 @@ R 脚本，原样重跑（第~\ref{sec:commandlog}~节）。窗口就是 normet-
         $R^2$、RMSE 及另外九项统计量报告留出集上的拟合。
   \item 蒙特卡洛气象归一化：重采样哪些变量可选，另有不确定性分位数、参考池和条件
         重采样；自适应版本会在序列收敛后自动停止。
+  \item 在普通蒙特卡洛之外还有三个估计器，结果格式相同：控制变量（降低抽样方差）、
+        Double-ML 去气象化（先让气象与日历正交）、马尔可夫桥分块（按连续块重采样气象，
+        一个持续数小时的污染过程不会被拆成彼此独立的单小时）。
+  \item 守恒的 \NOtwo{}--NO\textsubscript{x}（O\textsubscript{x}）光化学归一化，以及
+        面向二次污染物的前体物体制条件归一化——这类污染物的天气响应取决于前体物所处的
+        体制。
   \item 排放分解（趋势、季节、星期、日变化、短期）和气象分解（每个变量或命名分组一项
-        贡献，顺序归因或 Shapley 归因）。
+        贡献，顺序归因、Shapley 归因，或二阶 Shapley 交互）。
   \item 滚动（分窗）归一化，以及按时间尺度区分天气影响的多尺度分解。
   \item 已训练模型的部分依赖曲线。
-  \item 面板数据上的合成控制：增广 SCM、经典 Abadie SCM、双重差分、矩阵补全、稳健 SCM、
-        ML-SCM 和贝叶斯 SCM，配有空间与时间安慰剂检验、刀切法和自助法区间，并可对全部
-        单元批量运行。
+  \item 面板数据上的合成控制：增广 SCM、经典 Abadie SCM、合成双重差分、双重差分、
+        矩阵补全、稳健 SCM、ML-SCM 和贝叶斯 SCM，配有空间与时间安慰剂检验、刀切法和
+        自助法区间，并可对全部单元批量运行。去气象化后端先去掉天气再拟合供体；传输后端
+        校正下风向烟羽的溢出。
+  \item 合成基准（五个情景族，真值已知）：从“文件”菜单与真值对分；气象物理特征
+        （通风系数、风分量、饱和水汽压差，以及记忆项）从标准气象列计算。
   \item 数据工作室：来自六个英国网络、覆盖全欧的 EEA 报告网络或覆盖世界大部分地区的
         OpenAQ 的空气质量数据，加再分析气象，合并成可建模的表（英国网络和 EEA 无需
         API 密钥）。
-  \item 传输工作室：把 HYSPLIT 后向轨迹转换成传输预测变量，合并到记录上。
+  \item 传输工作室：把 HYSPLIT 后向轨迹转换成传输预测变量，合并到记录上；对一个或多个
+        受体同时做正则化足迹反演。
   \item 命令日志：每个操作都写成能重复它的调用；带溯源信息的 HTML 报告；按期刊栏宽
         排版的图。
-  \item 助手：一个在窗口里工作的语言模型，提议目标变量和预测变量，陪你解读结果。
+  \item 助手：一个在窗口里工作的语言模型，提议目标变量和预测变量，陪你解读结果；
+        另有一个 MCP 服务器，把 29 个 \nm{} 工具开放给任何 Model Context Protocol
+        客户端。
 \end{itemize}
 
 \section{本手册的组织}
@@ -315,6 +328,49 @@ LightGBM 的搜索带有种子，且两种搜索都以次数而非时间为界�
 \paragraph{可重复性。}抽样带种子（默认 \code{seed = 7654321}），所以模型、数据、设置相同，
 序列就逐位相同。
 
+\paragraph{控制变量。}每次抽样都是对“天气边缘化后的期望”的一次带噪估计。
+\code{control\_variates = TRUE} 时，每个预测都要减去一个零均值的线性修正：修正由本次抽到的
+气象值和它们在池中的精确期望构造，在池上平均为零，所以不会引入偏差；而抽样间波动中能由
+气象值解释的那部分被去掉。对平滑的日均值收益不大；对逐时值、池又比较粗的记录，运行间的
+抖动主要就在这里。返回的分位数也由修正后的抽样构造，区间与中心线处于同一水平。
+
+\paragraph{分块与马尔可夫桥。}\code{block\_hours} 大于 1 时，气象按该长度的连续块重采样，
+而不是逐行独立抽，滞后和滚动特征因此看到的是一段连贯的天气，而不是拼接出来的。
+独立的块仍可能在接缝处撞车——一块以静风小时结尾，下一块以大风开头——真实的日子里没有
+这种组合。\code{block\_mode = "markov"} 从池中挑与上一块结尾气象最接近的状态作为下一块的
+起点，连续块之间因此走的是可信的过渡。两项默认都关；\code{"markov"} 要求
+\code{block\_hours} 大于 1，界面上若没给足会直接报错，不会悄悄退回独立抽样。
+
+\subsection{Double-ML 去气象化}\label{sec:dmltheory}
+普通蒙特卡洛方案在长记录上有一个已知的毛病：模型从同一批行里学出日历趋势，又被要求对
+这批行去气象化，于是持续数周的排放过程漏进天气响应，被从归一化序列里减掉——这个机制正是
+第~\ref{sec:benchtheory}~节的合成基准所度量的。\code{nm\_dml\_normalise} 用正交化
+（Robinson 1988；Chernozhukov 等 2018）来对付它：把记录切成连续的时间块，每块两侧各留
+一天的禁带（embargo）；在每块的补集上拟合模型，再对这块做折外预测。慢日历项
+（\code{date\_unix}、\code{year}、\code{day\_julian}）不进入树的分裂空间，只通过一个
+岭惩罚的傅里叶基线进入，\code{cutoff\_days}（30 天）设定这条基线的最高频率。归一化序列
+就是这条慢基线加上气象重采样平均出的天气效应，全部算在折外预测上，所以任何一行的天气
+响应都不是从同一过程内部的行学来的。\code{paired = "log\_ratio"}（默认）还保留观测距平，
+这是能保住短事件的成对形式。\code{n\_splits}（5）和 \code{embargo}（24 行）是交叉拟合
+的控制量。
+
+\subsection{守恒的 O\textsubscript{x} 与前体物体制条件归一化}\label{sec:chemtheory}
+对 \NOtwo{} 和 O\textsubscript{3} 各自独立去气象化，在滴定体制下会出问题：模型学到
+“\NOtwo{} 高则 O\textsubscript{3} 低”，在重采样气象下却把两者当作互不相干地生成，光化学
+变化就被算到了天气头上。\code{nm\_normalise\_ox\_invariant} 先在摩尔单位下对总奇氧
+$\mathrm{O_x} = \mathrm{O_3} + \mathrm{NO_2}$ 和
+$\mathrm{NO_x} = \mathrm{NO} + \mathrm{NO_2}$ 去气象化，再用在去气象化 \NOx{} 水平上
+求值的、对气象边缘化的 \NOtwo{} 分数
+$f_{\mathrm{NO_2}} = \mathrm{NO_2}/\mathrm{O_x}$ 重新分配 O\textsubscript{x}。
+返回的各物种在数值精度内满足守恒关系，\code{conservation\_max\_err} 报告最差时刻偏离
+多少；由 \NOtwo{} 分数变化挪动的那部分 O\textsubscript{3} 单独报告为滴定再分配项。
+
+\code{nm\_normalise\_regime\_conditioned} 面向天气响应取决于前体物多少的二次污染物，例如
+\NOx{}、CO 对 O\textsubscript{3} 或 \PMtwo{}。它先逐个去气象化前体物，再把目标拟合在
+气象加前体物上、前体物保持在其去气象化轨迹上，并对气象边缘化。结果同时返回条件化序列
+和（前体物保持观测值的）非条件序列，两者之差即 \code{precursor\_regime\_effect}——
+归一化后的变化中有多少是经由前体物体制传递的。
+
 \section{排放分解}\label{sec:emission}
 排放分解通过\emph{嵌套}归一化，把归一化序列拆到日历变量所承载的各个时间尺度上：同一粒
 种子跑五次归一化，每次多固定一个日历变量，顺序固定如下：
@@ -373,6 +429,21 @@ $v(\text{all}) - v(\emptyset)$ 有两种摊法：
 一列；分组作为整体固定、整体重采样，所以它的列含着组内成员之间的交互作用。每个气象预测
 变量必须恰好落在一个分组里。有分组时默认 Shapley，没有分组时默认顺序归因。
 
+\paragraph{成对交互。}Shapley 值把效应在所有顺序上取平均，也就藏起了两个变量是否一起
+起作用：在一个温度只通过边界层高度起作用的模型里，两个变量都会得到很大的主效应，却看不出
+它们的依赖。\code{nm\_shapley\_interactions} 计算精确的二阶 Grabisch--Roubens 指数
+\begin{equation}
+  I_{ij} = \sum_{S \subseteq N\setminus\{i,j\}}
+    \frac{|S|!\,(k-|S|-2)!}{(k-1)!}\,
+    \bigl[v(S\cup\{i,j\}) - v(S\cup\{i\}) - v(S\cup\{j\}) + v(S)\bigr],
+\end{equation}
+以及调整后的主效应 $I_{ii} = \phi_i - \tfrac12\sum_{j\ne i} I_{ij}$。两者逐行精确闭包：
+$\sum_i I_{ii} + \sum_{i<j} I_{ij} = \text{met\_explained}$。不需要额外的模型预测——
+精确 Shapley 归因已经算出的 $2^k$ 个联盟值直接再用——所以函数要求精确枚举
+（\code{n\_permutations = NULL}），也沿用 $k \le 10$ 的上限。汇总表逐项列出主效应和交互
+在整条记录上的均值、标准差和平均绝对值；交互项的离散度相对其均值不够小时，那是对模型
+的陈述，而不是对某一天的陈述。
+
 \section{滚动归一化}\label{sec:rolling}
 \code{nm\_rolling} 逐窗口归一化整条记录：每 \code{rolling\_every} 天（7）起一个长
 \code{window\_days} 天（默认 14）的窗口，每个窗口的天气\emph{只从窗口内}抽。所以短窗口
@@ -415,6 +486,10 @@ $v(\text{all}) - v(\emptyset)$ 有两种摊法：
   \item[\code{scm}] 增广 SCM（默认）。在每个日期对供体做岭回归，用各单元干预前的轨迹
         预测结果变量；合成值是处理单元的岭回归预测加上供体岭回归残差的加权和，权重之和为
         一（除非放开，否则非负）。
+  \item[\code{ascm}] 岭 ASCM（Ben-Michael、Feller 和 Rothstein，2021）：岭回归结果模型
+        与单纯形权重用时间分块交叉验证拟合，修正量不在它自己校正的行上拟合。
+  \item[\code{sdid}] 合成双重差分（Arkhangelsky 等，2021）：单元权重与时间权重联合估计，
+        用加权双向拟合取代平行趋势假设。
   \item[\code{abadie}] 经典 SCM：非负、和为一的供体权重，拟合处理单元干预前的路径。
         好解释，但处理单元落在供体范围之外时拟合不了。
   \item[\code{did}] 双重差分：假设平行趋势的双向固定效应基准。
@@ -426,6 +501,14 @@ $v(\text{all}) - v(\emptyset)$ 有两种摊法：
         结果映射到处理单元的结果。它没有其他方法的因果保证，并会就此发出警告。
   \item[\code{bayesian}] 贝叶斯单纯形 SCM：权重取平坦的 Dirichlet 先验，用马尔可夫链
         蒙特卡洛抽样，后验可信区间直接给出。
+  \item[\code{deweathered}] 两阶段 SCM（\emph{实验性}）：先对每个单元——处理单元和
+        供体——去气象化，再在归一化面板上拟合 SCM，效应区间按全方差公式把第一阶段的
+        气象蒙特卡洛不确定度（\code{se\_met}）与 SCM 的匹配不确定度（\code{se\_scm}）
+        合并起来。
+  \item[\code{transport}] 溢出校正 SCM（\emph{实验性}）：\code{spillover\_exposure}
+        表（来自传输工作室）度量每个供体从处理区接收多少下风向烟羽。估计器用干预后供体
+        之间的对照与该暴露量识别溢出系数 $\gamma$，给供体轨迹去污，再重建反事实；若不
+        校正，一项同时净化了供体下风向空气的政策会把朴素效应压向零。
 \end{description}
 
 \subsection{诊断}\label{sec:scmdiag}
@@ -488,6 +571,48 @@ $v(\text{all}) - v(\emptyset)$ 有两种摊法：
 的参考是干净的零假设：从未受干预的供体给出零假设下的抽样。每个安慰剂拟合需要自身可用的
 供体池，默认 \code{scm} 后端至少要 3 个供体；更小的池 $p$ 值为 NaN，但效应仍读出。
 
+\section{合成基准}\label{sec:benchtheory}
+去气象化方法在真实数据上很难评分，因为真实排放未知。基准生成器写出的记录，其排放轨迹
+是精确已知的，于是估计值可以对着真值打分，而不是对着一个听起来合理的故事打分。五个
+情景族：
+\begin{description}\nosep
+  \item[\code{F1\_additive}] 可加的气象响应、年趋势和一个阶跃事件。
+  \item[\code{F2\_multiplicative}] 由边界层高度和通风系数造成的稀释——天气乘在排放项上。
+  \item[\code{F3\_titration}] Leighton 光化学：\NOx{} 的削减在 O\textsubscript{x} 不变时
+        重新分配 O\textsubscript{3}。
+  \item[\code{F4\_nonstationary}] 分段趋势断点加季节调制。
+  \item[\code{F5\_transport}] 本地排放加上间歇的上风向烟羽过程。
+\end{description}
+每个数据集带有天气尺度气象、观测序列、事件日期，以及一张真值表：真实排放轨迹、真实天气
+项和事件掩码。\code{nm\_evaluate\_benchmark} 对任何归一化序列打分：对真实排放的 NRMSE 与
+偏差、Pearson $r$，以及\emph{事件恢复率}——估计阶跃与真实阶跃之比——\emph{吸收率}是它的
+补。恢复率接近 100\,\% 表示事件经受住了去气象化；接近 0\,\% 表示估计器把它当作天气
+去掉了。生成器带种子、族别明确，两种方法因此能在同一条记录上比较，在一族上调好的方法
+也能拿到别的族上检验。F3 是最诚实的压力测试：树能表示滴定曲线，但可加的去气象化随后
+会穿过这条非线性重采样天气，残差不是可加的天气项。
+
+\section{气象物理特征}\label{sec:metfeaturestheory}
+再分析的气象列并不总是边界层真正响应的量。\code{nm\_add\_met\_physics\_features} 从标准
+气象列出发，表里支持哪些就派生哪些：
+\begin{itemize}\nosep
+  \item \code{u\_wind}、\code{v\_wind}——由风速风向算出的风分量，模型可以按风向分裂，
+        而不会在正北出现圆形断点。
+  \item \code{ventilation\_coef}——风速 $\times$ 边界层高度，稀释地面源的体积通量。
+  \item \code{vpd}（饱和水汽压差，kPa）和 \code{dewpoint\_depression}，由温度配合相对
+        湿度或露点算出；只有露点时另给 \code{rh\_derived}。
+  \item 设 \code{include\_memory = TRUE} 时，给出因果一阶驻留积分
+        $\int_0^t x(s)\,e^{-(t-s)/\tau}\,ds$：\code{stagnation\_memory}（逆边界层高度，
+        时间常数随风速缩短：$\tau_\text{eff} = \tau/(1 + \mathrm{ws}/3)$）、
+        \code{photochemical\_dose}（向下短波辐射，固定 6 小时衰减）和
+        \code{wet\_scavenging\_memory}（降水，$\tau$ 为
+        \code{residence\_tau\_hours}，默认 12 小时）。记忆项承载的是气团最近的历史，
+        而不是某一瞬间。
+\end{itemize}
+这些积分是因果、带状态的，所以面板数据必须用 \code{group\_col} 指明站点：状态在每个
+站点重置，行按站点再按日期排序。不给的话整张表被当作一条记录，一个站点的气团会串进
+下一个站点的特征。衰减按实际经过的小时计算，逐时、逐日和不规则的记录因此共享同一个
+物理核。
+
 % ============================ 4. GETTING STARTED ==============================
 \chapter{入门}\label{ch:start}
 
@@ -521,6 +646,9 @@ $v(\text{all}) - v(\emptyset)$ 有两种摊法：
         $\rightarrow$ 载入示例}下有两个（第\ref{ch:scm}章）：论文里的伦敦 ULEZ 面板，以及
         一个 31 单元的合成周面板，其中单元“2+26 cities”的 SO\textsubscript{2} 自
         2015-10-23 起被削减约 35\,\%，其余单元都是干净的供体。
+  \item[合成基准…] 对话框里选五个基准族之一（F1--F5）、记录长度、事件幅度和种子；
+        生成的记录连同真值表一起载入，归一化结果因此可以对着已知排放打分
+        （第~\ref{sec:benchtheory}~节）。
 \end{description}
 \nm{} 模型描述论文中的真实记录作为包的数据集随包提供（在脚本中 \code{library(normet)} 之后
 即可用 \code{my1}）：
@@ -574,7 +702,13 @@ HYSPLIT（NOAA ARL）。
   \item[模型] 后端、划分、训练集比例、搜索次数（H2O 则为模型数和算法）、随机种子
         （第\ref{ch:train}章）。
   \item[归一化] 重采样哪些变量、样本数、CPU 核心数、分位数带（第\ref{ch:normalise}章）。
-  \item[分解] 排放或气象；气象分解另有归因方式和分组（第\ref{ch:decompose}章）。往下
+        \emph{引擎}在 \code{standard}、\code{dml}（带 \emph{DML 截止}和 \emph{DML
+        分块}）、\code{ox\_invariant}（O\textsubscript{3}、\NOtwo{}、NO 列与单位）和
+        \code{regime\_conditioned}（前体物勾选表）之间切换；标准引擎另有\emph{控制变量}
+        和\emph{分块重采样}（independent 或 markov，及块长）。
+  \item[分解] 排放或气象；\emph{引擎}可选 \code{standard}，另有\emph{成对交互}
+        复选框；气象分解还有归因方式和分组
+        （第\ref{ch:decompose}章）。往下
         依次是\emph{多尺度分解}：三种窗口宽度（第~\ref{sec:multiscaleui}~节）；\emph{趋势}：
         要检验的序列（分解的分量、它分离出的长期趋势，或观测目标）、季节周期、段数、
         自助法重采样次数；\emph{事件与异常}：要打分的序列、方法、阈值和最短标记长度
@@ -588,7 +722,7 @@ HYSPLIT（NOAA ARL）。
 
 \section{结果标签页}
 \begin{center}\small
-\begin{tabular}{@{}lll@{}}
+\begin{tabular}{@{}p{2.2cm}p{7.2cm}p{5.2cm}@{}}
 \toprule
 标签页 & 显示 & 由谁填充 \\
 \midrule
@@ -633,12 +767,12 @@ PDP      & 每个变量一幅部分依赖图 & 计算 PDP \\
 
 \section{运行按钮}
 \begin{center}\small
-\begin{tabular}{@{}lp{5.0cm}l@{}}
+\begin{tabular}{@{}p{4.4cm}p{4.3cm}p{5.4cm}@{}}
 \toprule
 按钮 & 需要 & 运行 \\
 \midrule
 训练模型              & 一张表，至少勾选一个预测变量 & \code{nm\_build\_model} \\
-运行归一化            & 一个模型，至少一个重采样变量 & \code{nm\_normalise} \\
+运行归一化            & 一个模型，至少一个重采样变量 & 按引擎：\code{nm\_normalise}、\code{nm\_dml\_normalise}、\code{nm\_normalise\_ox\_invariant} 或 \code{nm\_normalise\_regime\_conditioned} \\
 运行分解              & 一个模型                 & \code{nm\_decompose} \\
 运行滚动归一化        & 一个模型                 & \code{nm\_rolling} \\
 多尺度分解            & 一个模型，一次归一化     & \code{nm\_rolling} $\times 3$ \\
@@ -670,8 +804,10 @@ PDP      & 每个变量一幅部分依赖图 & 计算 PDP \\
 菜单 & 命令 & 快捷键 \\
 \midrule
 文件     & 打开数据…                            & Ctrl+O \\
-         & 载入示例（各示例、SCM 的示例）       & \\
+         & 载入示例：各示例、SCM 的、合成基准…   & \\
+         & 与基准真值对分                        & \\
          & 获取数据（空气质量网络 + 气象）…     & Ctrl+D \\
+         & 添加气象物理特征…                    & \\
          & 最近打开（八张表）                   & \\
          & 保存结果… / 载入结果…                & Ctrl+S \\
          & 重新打开上次会话                     & \\
@@ -697,6 +833,13 @@ R        & 定位 Rscript…、检查 R 环境、将图另存为 R 脚本… & \
 \bottomrule
 \end{tabular}
 \end{center}
+\tab{文件 $\rightarrow$ 载入示例 $\rightarrow$ 合成基准…}按五个基准族之一（F1--F5，
+第~\ref{sec:benchtheory}~节）生成一条记录，连同真值表一起载入；归一化之后，
+\tab{文件 $\rightarrow$ 与基准真值对分}报出对已知排放轨迹的恢复率、吸收率、NRMSE、
+偏差和相关系数。\tab{文件 $\rightarrow$ 添加气象物理特征…}从已载入的气象列派生风分量、
+通风系数、VPD 和露点差（可选因果记忆积分），作为新的预测变量加进表里；面板数据会按
+站点列把记忆状态分开（第~\ref{sec:metfeaturestheory}~节）。
+
 在 macOS 上，Ctrl 就是 Command 键。\emph{命令面板}（Ctrl+K）列出每一条菜单命令和每一个
 结果标签页；敲几个字母再回车就行。\tab{帮助 $\rightarrow$ 键盘快捷键}从菜单里读出来，逐条
 列出每个快捷键；\tab{帮助 $\rightarrow$ 用户手册}（F1）按界面语言打开本手册。
@@ -808,12 +951,21 @@ Ctrl、Cmd）拖动或点击可以加选，按住 Shift 点已选的点则取消
 \chapter{归一化}\label{ch:normalise}
 
 \begin{description}\nosep
+  \item[引擎] 按钮跑哪个估计器：\code{standard}（蒙特卡洛边缘化）、\code{dml}
+        （Double-ML，带 \emph{DML 截止}和 \emph{DML 分块}）、\code{ox\_invariant}
+        （守恒的 \NOtwo{}--\NOx{}/O\textsubscript{x}，给出各物种列和单位）或
+        \code{regime\_conditioned}（带前体物勾选表）（第~\ref{sec:dmltheory}~和
+        第~\ref{sec:chemtheory}~节）。Ox 和体制引擎需要 O\textsubscript{3}、\NOtwo{}
+        （NO 可选）列；体制引擎的结果带条件化与非条件化两条序列及其差。
   \item[重采样变量] 模型训练用到的每个变量，连四个日历变量一起列出。勾上的被重采样（影响
         被平均掉），没勾的保持观测值。训练完列表默认设为\emph{仅气象}——通常的去气象化；
         \emph{全部}则全勾，趋势以及季节和星期循环也一起去掉。
   \item[样本数] 蒙特卡洛抽样次数，默认 300（抽多少才够，见
         第~\ref{sec:normalise}~节）。
   \item[CPU 核心数] \emph{auto} 用除一个以外的全部核心。
+  \item[控制变量] 标准引擎上的降方差抽样（第~\ref{sec:normalise}~节）。
+  \item[分块重采样] \emph{independent} 或 \emph{markov}，以及块长：气象按连续块抽，
+        块与块之间经最近邻状态过渡（第~\ref{sec:normalise}~节）。
   \item[5--95\,\% 分位数带] 同时返回抽样的第 5、25、75 和 95 百分位，给外侧带上色。
 \end{description}
 
@@ -858,14 +1010,15 @@ $+0.36$~\ugm{}，八个月下来天气的影响大致相互抵消。月均值把
 
 \screenshot{ui_decompose_emission.png}{MY1 的排放分解（每次归一化 100 次抽样；基准
 43.1~\ugm{}）。封控同时表现为趋势（$\sigma = 7.47$）和季节分量（$\sigma = 7.35$）里的
-台阶：一次性事件不是季节，而记录太短，分不开二者。日变化（右）最大（$\sigma = 8.25$）：
-05:00 前低，工作时间高，离散度大是因为它在封控后减弱了，跟早晚高峰的交通一样；星期循环
-（$\sigma = 4.14$）周末下降。}{fig:emission}
+台阶：一次性事件不是季节，而记录太短，分不开二者。日变化（右）最大（$\sigma = 8.25$）：05:00 前低，工作时间高，离散度大是因为它在封控后减弱了，跟早晚
+高峰的交通一样；星期循环（$\sigma = 4.14$）周末下降。}{fig:emission}
 
 \section{按变量：气象分解}
 \emph{方法}选 \emph{meteorology} 时，分解把观测 $-$ 归一化摊到各个气象变量上
-（第~\ref{sec:metdecomp}~节）。\emph{归因方式}这时可用，\emph{分组}随之出现（选
-\emph{emission} 时隐藏）：
+（第~\ref{sec:metdecomp}~节）。\emph{引擎}选 \code{standard}（对已训练的模型做嵌套
+归一化）。\emph{成对交互}再加上精确的二阶 Grabisch--Roubens 指数——在 Shapley 归因下
+计算——报告两个变量一起作用时比可加性多（或少）出了什么。\emph{归因方式}这时可用，\emph{分组}随之出现
+（选 \emph{emission} 时隐藏）：
 \begin{description}\nosep
   \item[归因方式] \emph{sequential}（顺序）、\emph{shapley}，或 \emph{auto}（有分组就用
         Shapley，否则顺序）。
@@ -883,13 +1036,15 @@ $\sigma = 16.80$~\ugm{}）按精确 Shapley 值（16 个联盟）摊到四个分
 \code{atmos\_pres}；6.00）和天空（\code{tcc}、\code{tp}、\code{ssrd}；4.98）。}{fig:metdecomp}
 
 顺序归因下分解跑 $k+1$ 次归一化，Shapley 下跑 $2^k$ 次，每次\emph{样本数}次抽样，开销随
-变量数涨得很快。十个变量用 Shapley 就是 1024 次归一化：请分组。气象分解和归一化不一样，
+变量数涨得很快。十个变量用 Shapley 就是 1024 次归一化：请分组。\emph{成对交互}复用
+这些联盟值，精确 Shapley 下不增加任何归一化；顺序归因或抽样排列下它不适用。气象分解和
+归一化不一样，
 它总是重采样训练用到的每一个气象变量，不跟\tab{归一化}页上的列表走。
 
 \section{趋势}\label{sec:trend}
 分解画完的序列会带出一个问题：它在升、在降，还是平的？这个上升是真的吗？\emph{分解}一栏下
 的\emph{趋势分析}方框对所选序列跑 Mann--Kendall 和 Theil--Sen 检验；记录有自相关时——MY1
-的排放分量 AR(1) 残差自相关 0.94——用块自助法代替斜率的经典误差棒。勾上\emph{每次排放分解
+的排放分量 AR(1) 残差自相关 0.95——用块自助法代替斜率的经典误差棒。勾上\emph{每次排放分解
 后运行}（默认不勾），每次排放分解结束时它还会自动再跑一遍。
 
 \emph{序列}指明检验哪一条：分解的排放分量（默认，即气象解释不了的那部分）、\emph{分离出的
@@ -1015,7 +1170,8 @@ $\sigma \approx 2.9$），其次是季节内和慢频带。}{fig:multiscale}
 \emph{SCM 工作室}、\tab{分析 $\rightarrow$ 合成控制（SCM）工作室}（Ctrl+Shift+S）或欢迎页
 上的示例卡片打开。布局和主窗口一样：左边参数面板，各页从顶部标签栏选——\tab{数据}（面板
 数据及其列）、\tab{设计}、\tab{估计器}、\tab{推断}——右边结果标签页（\tab{面板}、\tab{拟合}、
-\tab{拟合检查}、\tab{空间安慰剂}、\tab{时间安慰剂}、\tab{不确定性}、\tab{全部单元}），上方是\emph{导出当前标签页数据}。方法见第~\ref{sec:scmtheory}~节。
+\tab{拟合检查}、\tab{空间安慰剂}、\tab{时间安慰剂}、\tab{不确定性}、\tab{全部单元}、
+\tab{空间}），上方是\emph{导出当前标签页数据}。方法见第~\ref{sec:scmtheory}~节。
 
 本章的图重现 \nm{} 论文里的 ULEZ 案例：伦敦超低排放区（ULEZ）2019 年 4 月 8 日启用，在
 Marylebone Road（MY1）上用月均去气象化 \NOtwo{} 评估，拿英国其他地方的交通站点当供体。为了
@@ -1037,7 +1193,8 @@ write.csv(df, "ulez_panel.csv", row.names = FALSE)
 里的格式都行：每个单元每个日期一行。主窗口的表带单元列时，\emph{使用主窗口数据}直接拿它来
 用。\emph{日期}列按列名猜；\emph{单元}列取第一个非数值、且不同取值个数在 3 到行数四分之一
 之间的列；\emph{结果变量}取名字以 \code{wn} 结尾的数值列（论文表格里的去气象化序列），没有
-就取第一个数值列。三个都请自己检查。
+就取第一个数值列。三个都请自己检查。\emph{纬度}和\emph{经度}列是可选的：给出各单元的
+坐标，只供\tab{空间}标签页使用。
 
 \section{设计}
 \begin{description}\nosep
@@ -1046,6 +1203,8 @@ write.csv(df, "ulez_panel.csv", row.names = FALSE)
         2019-04-01，即 ULEZ 启用的月份。
   \item[供体池] 其余每个单元，都勾着。干预可能直接到达、也可能通过溢出到达的单元请取消
         勾选——自己也受了处理的供体，会把反事实往处理单元那边拉。
+  \item[显示供体布局] 按大圆距离和方位角把每个勾选的供体摆在处理单元周围，画在\tab{空间}
+        标签页——反事实从哪儿借来，单看权重说不出来。需要面板的\emph{纬度}和\emph{经度}列。
 \end{description}
 \tab{面板}标签页画出每个单元的结果变量，处理单元用红色，同时体检面板：日期 $\times$ 单元的
 格子缺得超过 10\,\%，或干预前日期不足 10 个，呈琥珀色，否则绿色。
@@ -1056,21 +1215,28 @@ write.csv(df, "ulez_panel.csv", row.names = FALSE)
 \section{拟合}\label{sec:scmfit}
 \emph{后端}选估计器（第~\ref{sec:scmtheory}~节）；\emph{机器学习后端}（\code{lightgbm} 或
 \code{h2o}）和\emph{搜索次数}（5；H2O 则为\emph{搜索模型数}，3）给 \code{mlscm} 用，
-\emph{抽样次数}（1000）给 \code{bayesian}。\emph{运行合成
-控制}填充\tab{拟合}标签页：观测与合成、效应、权重最大的供体，以及诊断表。
+\emph{抽样次数}（1000）给 \code{bayesian}。两个分阶段后端各有两行：
+\emph{协变量（去气象化）}列出 \code{deweathered} 用来对面板去气象化的气象列，
+\emph{去气象化方法}为 \code{dml}、\code{crossfit} 或 \code{standard}；
+\emph{溢出暴露}指定 \code{transport} 从哪一列（或连接进来的表列）读供体的暴露量。
+\code{deweathered} 和 \code{transport} 是实验性的。\emph{运行合成控制}填充\tab{拟合}标签页：观测与合成、效应、权重最大的供体，
+以及诊断表——\code{deweathered} 的总标准误拆成气象与匹配两部分，\code{transport} 给出
+朴素与去偏效应，以及估计出的溢出系数。
 
-对 \code{scm}、\code{abadie}、\code{did}、\code{mcnnm} 和 \code{robust}，这次拟合之后还要
-再拟一次：设计不变，只把处理单元干预前的值按时间打乱——一条水平和离散度都跟处理单元一样、
-却跟供体毫无关系的序列（第~\ref{sec:scmdiag}~节）。它的干预前 $R^2$ 就是表里
-\code{pre\_r2, shuffled} 一行，也决定评估结论怎么读：
+对按供体加权的后端（\code{scm}、\code{ascm}、\code{sdid}、\code{abadie}、\code{did}、
+\code{mcnnm}、\code{robust}），这次拟合之后还要再拟一次：设计不变，只把处理单元干预前的值
+按时间打乱——一条水平和离散度都跟处理单元一样、却跟供体毫无关系的序列
+（第~\ref{sec:scmdiag}~节）。它的干预前 $R^2$ 就是表里 \code{pre\_r2, shuffled} 一行，也
+决定评估结论怎么读：
 \begin{itemize}\nosep
   \item 打乱的序列也能达到 $R^2 \ge 0.5$，说明这个设计什么都能拟合，观测的 $R^2$ 不予
         解读。评估结论为琥珀色，给出 ATT 和两个 $R^2$，并引导你去看空间安慰剂和其他估计器。
   \item 否则评估结论看干预前的 $R^2$：0.8 及以上为绿色，0.5 起为琥珀色，更低为红色；
         并给出 ATT。
 \end{itemize}
-\code{mlscm} 和 \code{bayesian} 太慢，拟不了两次；它们的评估结论只看干预前的 $R^2$。
-\code{scm} 拟合会多一行，说明它的权重只平衡岭回归残差。
+\code{mlscm}、\code{bayesian}、\code{deweathered} 和 \code{transport}
+太慢，拟不了两次；它们的评估结论只看干预前的 $R^2$（两个分阶段后端在拟合标签页里有各自
+的不确定度列）。\code{scm} 拟合会多一行，说明它的权重只平衡岭回归残差。
 
 \screenshot{ui_scm_fit.png}{MY1 的增广 SCM（\code{scm}）拟合：11 个干预后月份上
 ATT $= -18.15$~\ugm{}。干预前 $R^2$ 为 0.999，可把 MY1 干预前的值打乱后仍能拟合到 0.9998
@@ -1212,8 +1378,8 @@ OpenAQ 按传感器作答；同一位置注册了多个传感器时，优先取 
 
 \section{传输工作室：后向轨迹预测变量}\label{sec:transport}
 本地气象不会告诉你空气从哪儿来。传输工作室把 HYSPLIT 后向轨迹变成能说明这一点的预测变量，
-合并到表上（图~\ref{fig:transport}）。面板分两页：\emph{轨迹}处理已有的轨迹文件，
-\emph{HYSPLIT} 用来自己跑轨迹。
+合并到表上（图~\ref{fig:transport}）。面板分三页：\emph{轨迹}处理已有的轨迹文件，
+\emph{HYSPLIT} 用来自己跑轨迹，\emph{Analysis} 用来做受体地图、聚类和足迹反演。
 
 \paragraph{轨迹文件。}\emph{添加文件…}读已有的 HYSPLIT \code{tdump} 文件（读它们不用装
 HYSPLIT）。\emph{站点名称}给结果加一列 \code{site}，这样为多个受体点逐一构建的批次只填
@@ -1227,13 +1393,18 @@ GeoJSON 或 Shapefile 文件里的多边形（\code{geo} 扩展）。每个区�
 \paragraph{特征。}每条轨迹一行，包含：\code{traj\_n\_endpoints} 和
 \code{traj\_age\_max\_h}（质量：它回溯了多远）、\code{traj\_dist\_km}（直线距离）、
 \code{traj\_pathlen\_km}、\code{traj\_speed\_kmh}、\code{traj\_inflow\_deg}（从受体点指向
-起点的方位角）、\code{traj\_height\_mean} 和 \code{traj\_height\_min}、每个区域一个
-\code{traj\_resid\_}\emph{区域名}，以及——\code{tdump} 里有这些数据时——沿途的降水、
-混合层高度、湿度、气压和温度。
+起点的方位角）、\code{traj\_height\_mean} 和 \code{traj\_height\_min}、物理描述量
+\code{traj\_straightness}（路径长度除以直线距离）和正弦/余弦成对的
+\code{traj\_inflow\_sin}/\code{\_cos} 与 \code{traj\_mean\_bearing\_sin}/\code{\_cos}
+（罗盘角是圆的，成对的编码不会在北点处断开）、每个区域一个 \code{traj\_resid\_}\emph{区域名}
+（打开物理面板时，旁边还有按边界层和衰减加权的 \code{traj\_footprint\_}\emph{区域名}），
+以及——\code{tdump} 里有这些数据时——沿途的降水、混合层高度、湿度、气压和温度。
+\tab{特征}标签页画出构建出的各行。
 
 \paragraph{HYSPLIT（高级）。}本地有 \code{hyts\_std} 时，工作室可以在 \emph{HYSPLIT} 页上
-自己给一张受体点表跑轨迹，可选高度、回溯小时数和时间步长，气象用它下载的 GDAS1 或磁盘上
-已有的 ARL 文件。特征用\emph{轨迹}页上设的源区构建。
+自己给它的\emph{受体点}表跑轨迹——每行一个受体（名称、纬度、经度），名称把结果标进
+\code{site} 列——可选高度、回溯小时数和时间步长，气象用它为所选日期范围下载的 GDAS1 或
+磁盘上已有的 ARL 文件。特征用\emph{轨迹}页上设的源区构建。
 
 \paragraph{合并。}\emph{发送到主窗口}把特征合并到已打开的表上：每一行取\emph{已经到达}的
 最近一条轨迹，且在一个释放间隔之内——按最近时间合并会把 06:00 的轨迹给 04:00，那可是还没
@@ -1241,8 +1412,26 @@ GeoJSON 或 Shapefile 文件里的多边形（\code{geo} 扩展）。每个区�
 合并前先换到窗口的时钟上（第~\ref{sec:clock}~节）；传输工作室拿到的是表格时间的 UTC，从它
 出发算轨迹。
 
+\paragraph{受体地图与聚类。}在\emph{Analysis} 页上，\emph{Receptor method} 选 \code{wcwt}
+（浓度加权轨迹：把目标浓度沿每条轨迹摊到网格单元）或 \code{wpscf}（潜在源贡献函数：
+每个单元上携带目标最高四分位浓度的轨迹占比）。\emph{Grid resolution}（0.5$^\circ$）定网格，
+\emph{Target series} 选观测或去气象化序列（跑过时 auto 优先去气象化的那条）。每个端点按
+边界层暴露加权，每个单元再按到访的不同轨迹数降权，滞留打转的圈圈混不成分数；地图落在
+\tab{Receptor Map} 标签页。\emph{Clusters (k)} 按切平面坐标给轨迹分组——\emph{auto}用总
+空间方差肘部法选 k，最多 8 个，也可取 2 到 12——\tab{Clusters} 标签页画出各聚类中心及其
+份额。
+
+\paragraph{足迹反演。}\emph{反演来源足迹}用非负、正则化的线性模型，把各区域足迹拟合到
+已打开记录的目标（或它的归一化序列）上：每个区域得到一个强度估计和 95\,\% 自助法区间，
+另有背景项、各区域的平均贡献及其在传输部分中的份额；\tab{Footprint Inversion} 标签页显示
+拟合与 $R^2$。
+\emph{反演多个受体站点}是联合版本：\code{tdump} 目录按 \code{NN\_\emph{站点}} 命名
+（HYSPLIT 页就是这么写的），与主表的 \code{site} 列匹配后，一次反演跨所有受体拟合，各区域
+共用一个强度，每个站点有各自的背景。多个受体从不同方向约束同一批区域，这是把单站拟合
+简单堆起来做不到的。
+
 \screenshot{ui_transport.png}{\nm{} 自带的两天 \code{tdump} 文件，为受体点 MY1 构建：8 个
-受体时刻、9 个特征，每六小时释放一次。2020 年 1 月 1--2 日，来流方向从东（80$^\circ$）
+受体时刻、14 个特征，每六小时释放一次。2020 年 1 月 1--2 日，来流方向从东（80$^\circ$）
 转为西（270$^\circ$）。}{fig:transport}
 
 \caution{每六小时释放一次的轨迹，在六个逐时行上保持不变。随机划分下，树模型会把它们当
@@ -1564,7 +1753,20 @@ H2O 算法                       & GBM & GBM \\
 多尺度宽度                     & 14 / 90 / 365 d & --- \\
 PDP 网格点数 / 范围            & 50 / 第 1--99 百分位 & 50 / 第 1--99 百分位 \\
 \code{nm\_normalise\_auto}       & --- & 每批 100，P95 RSE $<$ 3\,\%，连续 3 次，$\le$ 5000 \\
+归一化引擎                     & standard & standard \\
+控制变量 / 分块模式            & 关 / independent & 关 / independent \\
+DML 截止 / 分块                & 30 d / 5 & 30 d / 5，禁带 24 行 \\
+OX 引擎方法 / 单位             & dml / \ugm{} & dml / \ugm{} \\
+体制引擎方法                   & dml & dml \\
+成对交互                       & 关（仅精确 Shapley） & 仅精确 Shapley 联盟 \\
 SCM 后端                       & scm & scm \\
+去气象化 SCM 方法             & dml & dml \\
+去气象化 SCM 抽样 / 抽取次数   & --- & 100 / 100，95\,\% 区间 \\
+受体地图网格 / 聚类           & 0.5$^\circ$ / auto（$\le 8$） & 0.5$^\circ$ / 肘部法（$\le 8$） \\
+基准族 / 长度 / 种子           & F1、180 d、42（对话框） & F1、180 d、42 \\
+基准事件                       & --- & 第 90 天起 14 天，$-30\,\%$ \\
+气象记忆 $\tau$ / 光化学       & 12 h / 6 h & 12 h / 6 h \\
+足迹反演自助法                 & --- & 200，$\alpha$ 由分块交叉验证 \\
 时间安慰剂：最短干预前 / 间隔  & 30 / 7 步 & --- \\
 不确定性区间                   & 刀切法，$B = 100$ & 刀切法，$B = 200$，80\,\% 供体 \\
 \bottomrule
@@ -1573,7 +1775,7 @@ SCM 后端                       & scm & scm \\
 
 \chapter{normet 存放文件的位置}\label{app:files}
 \begin{center}\small
-\begin{tabular}{@{}ll@{}}
+\begin{tabular}{@{}p{5.4cm}p{9.4cm}@{}}
 \toprule
 内容 & 位置 \\
 \midrule

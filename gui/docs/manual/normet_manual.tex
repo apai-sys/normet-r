@@ -66,6 +66,7 @@
 \setlength{\emergencystretch}{2.5em}
 \newcommand{\tab}[1]{\textbf{#1}}
 \newcommand{\NOtwo}{NO\textsubscript{2}}
+\newcommand{\NOx}{NO\textsubscript{x}}
 \newcommand{\PMtwo}{PM\textsubscript{2.5}}
 \newcommand{\ugm}{\ensuremath{\mu}g\,m\textsuperscript{$-3$}}
 \newcommand{\note}[1]{\par\noindent\colorbox{codebg}{\parbox{0.97\linewidth}{\small\textbf{Note.} #1}}\par}
@@ -85,7 +86,8 @@
 {\IfFileExists{../../packaging/assets/normet.png}{\includegraphics[width=3.2cm]{../../packaging/assets/normet.png}\\[1cm]}{}}
 {\Huge\bfseries\color{nmblue} normet\par}
 \vspace{0.4cm}
-{\Large Normalisation, Decomposition and Counterfactual Modelling\\for Environmental Time Series\par}
+{\Large Meteorological Normalisation, Decomposition and Counterfactual\\
+Modelling for Air Quality Time Series\par}
 \vspace{1.2cm}
 {\large\bfseries User Manual\par}
 \vspace{0.2cm}
@@ -160,25 +162,41 @@ it.
   \item Monte-Carlo meteorological normalisation, with a choice of which variables
         are resampled, uncertainty quantiles, reference pools and conditional
         resampling; an adaptive version that stops when the series has converged.
+  \item Three estimators beyond the plain Monte-Carlo one, on the same result
+        schema: control variates (a variance-reduction correction), Double-ML
+        de-weathering (orthogonalising the weather against the calendar), and
+        Markov-bridge blocks (weather resampled in consecutive blocks, so a
+        multi-hour episode is not broken into independent hours).
+  \item Conserved \NOtwo{}--NO\textsubscript{x} (O\textsubscript{x}) photochemical
+        normalisation, and regime-conditioned normalisation for secondary pollutants
+        whose weather response depends on the precursor regime.
   \item Emission decomposition (trend, seasonal, weekly, diurnal, short-term) and
         meteorological decomposition (one contribution per variable or named group,
-        sequential or Shapley).
+        sequential, Shapley, or second-order Shapley interactions).
   \item Rolling (windowed) normalisation, and a multi-scale decomposition that
         separates the weather's influence by timescale.
   \item Partial-dependence curves of the trained model.
   \item Synthetic control on panel data: augmented SCM, classic Abadie SCM,
-        difference-in-differences, matrix completion, robust SCM, ML-SCM and Bayesian
-        SCM, with placebo-in-space and placebo-in-time tests, jackknife and bootstrap
-        bands, and an all-units batch.
+        synthetic difference-in-differences, difference-in-differences, matrix
+        completion, robust SCM, ML-SCM and Bayesian SCM, with placebo-in-space and
+        placebo-in-time tests, jackknife and bootstrap bands, and an all-units batch.
+        A de-weathered backend removes the weather before the donors are fitted, and
+        a transport backend adjusts for downwind plume spillover.
+  \item Synthetic benchmarks (five scenario families with a known truth), scored
+        against the truth from the File menu, and meteorological physics features
+        (ventilation coefficient, wind components, vapour-pressure deficit, and
+        memory terms) computed from the standard meteorological columns.
   \item Data Studio: air quality from the six UK networks, the EEA reporting network
         for Europe, or OpenAQ for most of the world, with reanalysis meteorology,
         merged into a model-ready table (no key for the UK networks or the EEA).
   \item Transport Studio: HYSPLIT back-trajectories turned into transport predictors
-        and joined onto the record.
+        and joined onto the record; regularised footprint inversion from one or
+        several receptors at once.
   \item A command log that writes every action as the call that repeats it; HTML
         reports with provenance; figures laid out for a journal's column.
   \item An Assistant (a language model working in the window) that proposes the
-        target and predictors and reads the results with you.
+        target and predictors and reads the results with you, and an MCP server that
+        exposes 29 \nm{} tools to any Model-Context-Protocol client.
 \end{itemize}
 
 \section{How this manual is organised}
@@ -376,6 +394,68 @@ of the others.
 \paragraph{Reproducibility.} The draws are seeded (\code{seed = 7654321} by default), so the
 same model, data and settings give the same series to the last digit.
 
+\paragraph{Control variates.} Every draw is a noisy estimate of the weather-marginalised
+expectation. With \code{control\_variates = TRUE} each prediction has a zero-mean linear
+correction subtracted from it, built from the resampled meteorological values and their
+exact expectation in the pool: the correction averages to zero over the pool, so the
+estimate stays unbiased, while the share of the draw-to-draw variation that the
+covariate values explain is removed. On smooth daily means the gain is small; on hourly
+values with a coarse pool it is where most of the run-to-run jitter lives. Quantiles
+are built from the adjusted draws, so a band shares its central line's level.
+
+\paragraph{Blocks and the Markov bridge.} With \code{block\_hours} greater than one the
+weather is resampled in contiguous blocks of that length rather than one row at a time,
+so lagged and rolling features see a coherent sequence rather than a stitched-together
+one. Independent blocks can still meet at a seam --- a block ending in a calm hour
+followed by one starting in a gale --- which no real day contains.
+\code{block\_mode = "markov"} chooses each next block's start from the pool states
+nearest to the previous block's ending meteorology, so consecutive blocks join through
+a plausible transition. Both settings are off by default; \code{"markov"} requires
+\code{block\_hours} greater than one, and the surface says so instead of silently
+falling back to independent draws.
+
+\subsection{Double-ML de-weathering}\label{sec:dmltheory}
+The plain Monte-Carlo scheme has a known failure on long records: the model learns the
+calendar trend from the same rows it is then asked to de-weather, so a multi-week
+emission episode leaks into the weather response and is subtracted from the normalised
+series --- the mechanism is what the synthetic benchmarks of
+Section~\ref{sec:benchtheory} measure. \code{nm\_dml\_normalise}
+attacks it with orthogonalisation (Robinson 1988; Chernozhukov et al.\ 2018). The
+record is cut into contiguous time blocks with an embargo of a day on either side; a
+model is fitted on each block's complement and predicts the block out of fold. The slow
+calendar terms (\code{date\_unix}, \code{year}, \code{day\_julian}) are kept out of
+the tree's split space and enter only through a ridge-penalised Fourier baseline whose
+bandwidth \code{cutoff\_days} (30 days) sets the highest slow frequency. The
+normalised series is that slow baseline plus the weather effect averaged over
+resampled meteorology on the out-of-fold predictions, so no row's weather response
+was learned from a row inside the same episode. \code{paired = "log\_ratio"} (the
+default) also keeps the observed anomaly, the form that preserves short events.
+\code{n\_splits} (5) and \code{embargo} (24 rows) are the cross-fitting controls.
+
+\subsection{Conserved O\textsubscript{x} and regime-conditioned normalisation}
+\label{sec:chemtheory}
+De-weathering \NOtwo{} and O\textsubscript{3} independently fails in the titration
+regime: a model that has learned ``high \NOtwo{} goes with low O\textsubscript{3}''
+produces the two species on resampled weather as if they were unrelated, so the
+photochemical change is attributed to the weather. \code{nm\_normalise\_ox\_invariant}
+de-weathers total odd oxygen $\mathrm{O_x} = \mathrm{O_3} + \mathrm{NO_2}$ and
+$\mathrm{NO_x} = \mathrm{NO} + \mathrm{NO_2}$ in molar units, then repartitions
+O\textsubscript{x} through a meteorology-marginalised \NOtwo{} fraction
+$f_{\mathrm{NO_2}} = \mathrm{NO_2}/\mathrm{O_x}$ evaluated at the de-weathered
+\NOx{} level. The reported species satisfy the conservation identity to numerical
+precision, and \code{conservation\_max\_err} says how far from it the worst timestamp
+fell. The portion of O\textsubscript{3} that the changed \NOtwo{} fraction moves is
+reported separately as the titration reallocation.
+
+\code{nm\_normalise\_regime\_conditioned} handles a secondary pollutant whose weather
+response depends on how much precursor is present, e.g.\ O\textsubscript{3} or
+\PMtwo{} against \NOx{} and CO. It de-weathers each precursor first, then fits the
+target on weather plus precursors while the precursors are held on their de-weathered
+trajectories, and marginalises over the weather. The conditioned series and an
+unconditioned one (precursors at observed values) are both returned; their difference
+is the \code{precursor\_regime\_effect} --- how much of the normalised change travels
+through the precursor regime.
+
 \section{Emission decomposition}\label{sec:emission}
 The emission decomposition splits the normalised series into the timescales the calendar
 variables carry, by \emph{nested} normalisation. Five normalisations are run with the
@@ -446,6 +526,26 @@ column per group; a group is fixed and resampled as a unit, so its column includ
 interactions among its members. Every meteorological predictor must be in exactly one
 group. With groups the default attribution is Shapley; without them it is sequential.
 
+\paragraph{Pairwise interactions.} A Shapley value averages an effect over all orders,
+which hides whether two variables act together: a model in which temperature only
+matters through the boundary layer gives both variables large main effects and no hint
+of the dependence. \code{nm\_shapley\_interactions} computes the exact second-order
+Grabisch--Roubens index
+\begin{equation}
+  I_{ij} = \sum_{S \subseteq N\setminus\{i,j\}}
+    \frac{|S|!\,(k-|S|-2)!}{(k-1)!}\,
+    \bigl[v(S\cup\{i,j\}) - v(S\cup\{i\}) - v(S\cup\{j\}) + v(S)\bigr],
+\end{equation}
+together with adjusted main effects $I_{ii} = \phi_i - \tfrac12\sum_{j\ne i} I_{ij}$.
+The two sets close exactly, row by row:
+$\sum_i I_{ii} + \sum_{i<j} I_{ij} = \text{met\_explained}$. No extra model
+predictions are needed --- the $2^k$ coalition values already computed for the exact
+Shapley attribution are reused --- so the function requires exact enumeration
+(\code{n\_permutations = NULL}) and the same $k \le 10$ limit. The summary table lists
+each main effect and interaction with its mean, standard deviation and mean absolute
+value over the record; an interaction whose spread is not small against its mean is a
+statement about the model, not about a particular day.
+
 \section{Rolling normalisation}\label{sec:rolling}
 \code{nm\_rolling} normalises the record window by window: windows of \code{window\_days}
 days (14 by default), started every \code{rolling\_every} days (7), each normalised with
@@ -501,6 +601,12 @@ input: the weather is then not part of what the donors must reproduce.
         synthetic value is the treated unit's ridge prediction plus a weighted sum of the
         donors' ridge residuals, the weights summing to one (non-negative unless allowed
         otherwise).
+  \item[\code{ascm}] Ridge ASCM (Ben-Michael, Feller and Rothstein, 2021): the ridge
+        outcome model and the simplex weights are fitted with time-blocked
+        cross-validation, so the adjustment is not fitted on the rows it corrects.
+  \item[\code{sdid}] Synthetic difference-in-differences (Arkhangelsky et al., 2021):
+        unit weights and time weights are estimated jointly, which removes the
+        parallel-trends assumption in favour of a weighted two-way fit.
   \item[\code{abadie}] Classic SCM: non-negative donor weights summing to one, fitted to
         the treated unit's pre-cutoff path. Interpretable, but it cannot reach a treated
         unit that lies outside the range of its donors.
@@ -516,6 +622,18 @@ input: the weather is then not part of what the donors must reproduce.
         guarantees of the others and warns so.
   \item[\code{bayesian}] Bayesian simplex SCM: a flat Dirichlet prior on the weights,
         sampled by Markov chain Monte Carlo, giving posterior credible bands directly.
+  \item[\code{deweathered}] Two-stage SCM (\emph{experimental}): every unit ---
+        treated and donors --- is de-weathered first, the SCM is fitted on the
+        normalised panel, and the effect band combines the first-stage Monte-Carlo
+        weather uncertainty (\code{se\_met}) with the SCM's matching uncertainty
+        (\code{se\_scm}) by the law of total variance.
+  \item[\code{transport}] Spillover-corrected SCM (\emph{experimental}): a
+        \code{spillover\_exposure} table (from Transport Studio) measures how much
+        downwind plume each donor receives from the treated zone. The estimator
+        identifies the spillover coefficient $\gamma$ from post-cutoff donor
+        contrasts against that exposure, decontaminates the donor trajectories and
+        reconstructs the counterfactual; without the correction, a policy that also
+        cleans the donors' downwind air biases the naive effect toward zero.
 \end{description}
 
 \subsection{Diagnostics}\label{sec:scmdiag}
@@ -597,6 +715,60 @@ needs a pool of its own, and with the default \code{scm} backend that is at leas
 donors; with a smaller pool the $p$-values come back NaN while the effects are still
 read.
 
+\section{Synthetic benchmarks}\label{sec:benchtheory}
+A de-weathering method is hard to grade on real data, because the true emissions are
+unknown. The benchmark generator writes a record whose emission trajectory is known
+exactly, so an estimate can be scored against the truth rather than against a plausible
+story. Five families:
+\begin{description}\nosep
+  \item[\code{F1\_additive}] an additive meteorological response, an annual trend and a
+        step event.
+  \item[\code{F2\_multiplicative}] dilution by boundary-layer height and ventilation,
+        so the weather multiplies the emission term.
+  \item[\code{F3\_titration}] Leighton photochemistry: an \NOx{} cut repartitions
+        O\textsubscript{3} at fixed O\textsubscript{x}.
+  \item[\code{F4\_nonstationary}] a piecewise trend break plus seasonal modulation.
+  \item[\code{F5\_transport}] local emissions plus intermittent upwind plume episodes.
+\end{description}
+Each dataset carries the synoptic meteorology, the observed series, the event dates
+and a truth table with the true emission trajectory, the true weather term and the
+event mask. \code{nm\_evaluate\_benchmark} scores any normalised series against it:
+NRMSE and bias against the true emission, Pearson $r$, and \emph{event recovery} ---
+the estimated step over the true step --- with \emph{absorption} its complement.
+Recovery near 100\,\% means the event survived the de-weathering; near 0\,\% means
+the estimator removed it as if it were weather. The generators are seeded and the
+family is explicit, so two methods can be compared on the same record, and a method
+tuned on one family can be checked on the others. F3 is the honest stress test: a
+tree can represent the titration curve, but an additive de-weathering then resamples
+weather through a nonlinearity, and the residual is not an additive weather term.
+
+\section{Meteorological physics features}\label{sec:metfeaturestheory}
+Reanalysis columns are not always the quantities the boundary layer responds to.
+\code{nm\_add\_met\_physics\_features} derives, from the standard meteorological
+columns, whichever of these the table supports:
+\begin{itemize}\nosep
+  \item \code{u\_wind}, \code{v\_wind} --- wind components from speed and direction,
+        so a model can split on direction without a circular discontinuity at north.
+  \item \code{ventilation\_coef} --- wind speed $\times$ boundary-layer height, the
+        volume flux that dilutes a surface source.
+  \item \code{vpd} (vapour-pressure deficit, kPa) and \code{dewpoint\_depression},
+        from temperature with relative humidity or dew point, plus \code{rh\_derived}
+        when only the dew point is present.
+  \item with \code{include\_memory = TRUE}, causal first-order residence integrals
+        $\int_0^t x(s)\,e^{-(t-s)/\tau}\,ds$: \code{stagnation\_memory} (the inverse
+        boundary-layer height, with the time constant shortened by wind:
+        $\tau_\text{eff} = \tau/(1 + \mathrm{ws}/3)$), \code{photochemical\_dose}
+        (downward short-wave radiation, fixed 6-hour decay) and
+        \code{wet\_scavenging\_memory} (precipitation, $\tau$ =
+        \code{residence\_tau\_hours}, 12\,h). The memory terms carry the air mass's
+        recent history rather than the instant.
+\end{itemize}
+The integrals are causal and stateful, so on a panel \code{group\_col} must name the
+site: the state then resets per site and rows are ordered by site then date. Without
+it the frame is treated as one record and one site's air mass feeds the next site's
+features. Decay is applied per elapsed hour, so hourly, daily and irregular records
+share the same physical kernel.
+
 % ============================ 4. GETTING STARTED ==============================
 \chapter{Getting started}\label{ch:start}
 
@@ -641,6 +813,10 @@ source sets them.
         paper's London ULEZ panel and a synthetic weekly panel of 31 units, in which the
         unit ``2+26 cities'' has its SO\textsubscript{2} cut by about 35\,\% from 2015-10-23
         and every other unit is a clean donor.
+  \item[Synthetic benchmark\ldots] A dialog chooses one of the five benchmark families
+        (F1--F5), the length, the event size and the seed; the generated record loads
+        with its truth table, so a normalisation can be scored against the known
+        emission (Section~\ref{sec:benchtheory}).
 \end{description}
 The real records of the \nm{} model-description paper ship with the package, as its data
 sets (in a script, \code{my1} once \code{library(normet)} is loaded):
@@ -705,9 +881,16 @@ Its pages, and what each holds (a page's first box goes untitled, the tab naming
   \item[Model] Backend, split, training fraction, search trials (or, for H2O, the model
         count and the algorithms), seed (Chapter~\ref{ch:train}).
   \item[Normalise] The variables resampled, the number of samples, CPU cores and the
-        quantile band (Chapter~\ref{ch:normalise}).
-  \item[Decompose] Emission or meteorology; for meteorology the attribution and the
-        groups (Chapter~\ref{ch:decompose}). Under it \emph{Multi-scale decomposition}:
+        quantile band (Chapter~\ref{ch:normalise}). An \emph{Engine} selector switches
+        between \code{standard}, \code{dml} (with its \emph{DML cutoff} and
+        \emph{DML blocks}), \code{ox\_invariant} (O\textsubscript{3}, \NOtwo{} and NO
+        columns, units) and \code{regime\_conditioned} (the precursor checklist);
+        \emph{Control variates} and \emph{Block resampling} (independent or markov,
+        with the block length) are on the standard engine.
+  \item[Decompose] Emission or meteorology; an \emph{Engine} selector (\code{standard}),
+        a \emph{Pairwise interactions} checkbox, and for meteorology the attribution
+        and the groups
+        (Chapter~\ref{ch:decompose}). Under it \emph{Multi-scale decomposition}:
         three window widths (Section~\ref{sec:multiscaleui}); \emph{Trend}: the
         series to test (a part of the decomposition, its separated long-term trend, or
         the observed target), its seasonal period, the number of segments and how
@@ -724,7 +907,7 @@ read from the \tab{File} menu (Section~\ref{sec:config}).
 
 \section{Result tabs}
 \begin{center}\small
-\begin{tabular}{@{}lll@{}}
+\begin{tabular}{@{}p{2.2cm}p{7.2cm}p{5.2cm}@{}}
 \toprule
 Tab & Shows & Filled by \\
 \midrule
@@ -778,12 +961,12 @@ the current tab's result as an HTML report with its provenance.
 
 \section{Run buttons}
 \begin{center}\small
-\begin{tabular}{@{}lp{5.0cm}l@{}}
+\begin{tabular}{@{}p{4.4cm}p{4.3cm}p{5.4cm}@{}}
 \toprule
 Button & Needs & Runs \\
 \midrule
 Train model           & a table, one predictor ticked & \code{nm\_build\_model} \\
-Run normalisation     & a model, one variable to resample & \code{nm\_normalise} \\
+Run normalisation     & a model, one variable to resample & \code{nm\_normalise}, \code{nm\_dml\_normalise}, \code{nm\_normalise\_ox\_invariant} or \code{nm\_normalise\_regime\_conditioned} (the engine) \\
 Run decomposition     & a model                  & \code{nm\_decompose} \\
 Run rolling normalisation & a model              & \code{nm\_rolling} \\
 Multi-scale decomposition & a model, a normalisation & \code{nm\_rolling} $\times 3$ \\
@@ -821,8 +1004,10 @@ turns green when that step has a result.
 Menu & Command & Shortcut \\
 \midrule
 File     & Open Data\ldots                      & Ctrl+O \\
-         & Load Example (the examples, SCM's)   & \\
+         & Load Example: the examples, SCM's, Synthetic benchmark\ldots & \\
+         & Score benchmark against truth        & \\
          & Get Data (AQ networks + met)\ldots & Ctrl+D \\
+         & Add met \&physics features\ldots      & \\
          & Open Recent (eight tables)           & \\
          & Save Results\ldots{} / Load Results\ldots & Ctrl+S \\
          & Reopen Last Session                  & \\
@@ -848,6 +1033,17 @@ Help     & User Manual                          & F1 \\
 \bottomrule
 \end{tabular}
 \end{center}
+\tab{File $\rightarrow$ Load Example $\rightarrow$ Synthetic benchmark\ldots} generates
+a record from one of the five benchmark families (F1--F5,
+Section~\ref{sec:benchtheory}) and loads it with its truth table attached; after a
+normalisation, \tab{File $\rightarrow$ Score benchmark against truth} reports the
+recovery, absorption, NRMSE, bias and correlation against the known emission
+trajectory. \tab{File $\rightarrow$ Add met \&physics features\ldots} derives the wind
+components, ventilation coefficient, VPD and dew-point depression (and optionally the
+causal memory integrals) from the loaded meteorological columns and adds them to the
+table as new predictors; on a panel, a site column keeps the memory state per site
+(Section~\ref{sec:metfeaturestheory}).
+
 On macOS, Ctrl is the Command key. The \emph{command palette} (Ctrl+K) lists every
 menu command and every result tab; type a few letters of one and press Return.
 \tab{Help $\rightarrow$ Keyboard Shortcuts} lists every shortcut, read from the menus;
@@ -996,6 +1192,15 @@ number.
 \chapter{Normalising}\label{ch:normalise}
 
 \begin{description}\nosep
+  \item[Engine] Which estimator the button runs: \code{standard} (Monte-Carlo
+        marginalisation), \code{dml} (Double-ML, with \emph{DML cutoff} and
+        \emph{DML blocks}), \code{ox\_invariant} (conserved
+        \NOtwo{}--\NOx{}/O\textsubscript{x}, with the species columns and units) or
+        \code{regime\_conditioned} (with the precursor checklist)
+        (Sections~\ref{sec:dmltheory} and~\ref{sec:chemtheory}). The Ox and regime
+        engines need O\textsubscript{3}, \NOtwo{} (and optionally NO) columns; the
+        regime engine's result carries the conditioned and unconditioned series with
+        their difference.
   \item[Resample vars] Every variable the model was trained on, the four calendar
         variables included. Ticked variables are resampled (their influence averaged
         out); unticked ones keep their observed values. After training the list is set
@@ -1004,6 +1209,11 @@ number.
   \item[Samples] Monte-Carlo draws, 300 by default (Section~\ref{sec:normalise} on how
         many are enough).
   \item[CPU cores] \emph{auto} uses all but one.
+  \item[Control variates] Variance-reduced draws on the standard engine
+        (Section~\ref{sec:normalise}).
+  \item[Block resampling] \emph{independent} or \emph{markov}, with the block length:
+        weather drawn in contiguous blocks, joined through nearest-neighbour
+        transitions (Section~\ref{sec:normalise}).
   \item[5--95\,\% quantile band] Also return the 5th, 25th, 75th and 95th percentiles of
         the draws and shade the outer band.
 \end{description}
@@ -1061,14 +1271,18 @@ oscillation.
 normalisation; baseline 43.1~\ugm{}). The lockdown appears as a step in both the trend
 ($\sigma = 7.47$) and the seasonal component ($\sigma = 7.35$): a one-off event is not a
 season, and the record is too short to tell them apart. The diurnal cycle (right) is the
-largest ($\sigma = 8.25$): low before 05:00, high through the working day, its spread wide
-because it shrank after the lockdown, as rush-hour traffic did; the weekly cycle
-($\sigma = 4.14$) dips at the weekend.}{fig:emission}
+largest ($\sigma = 8.25$): low before 05:00, high through the
+working day, its spread wide because it shrank after the lockdown, as rush-hour traffic
+did; the weekly cycle ($\sigma = 4.14$) dips at the weekend.}{fig:emission}
 
 \section{By variable: the meteorological decomposition}
 With \emph{Method} set to \emph{meteorology}, the decomposition splits observed $-$ normalised among
 the meteorological variables (Section~\ref{sec:metdecomp}). \emph{Attribution} is enabled and \emph{Groups} appears
 (it is hidden for \emph{emission}):
+\emph{Engine} chooses \code{standard} (nested normalisations of the trained model).
+\emph{Pairwise interactions} adds exact second-order Grabisch--Roubens indices on the
+standard engine with Shapley attribution, which report where two variables act
+together more (or less) than additively.
 \begin{description}\nosep
   \item[Attribution] \emph{sequential}, \emph{shapley}, or \emph{auto} (Shapley when groups
         are given, else sequential).
@@ -1092,15 +1306,17 @@ wind (\code{ws}, \code{wd}; $\sigma = 9.53$), thermodynamics (\code{temp}, \code
 
 The decomposition runs $k+1$ normalisations sequentially or $2^k$ by Shapley, each of
 \emph{Samples} draws, so its cost grows quickly with the number of variables. Ten
-variables by Shapley is 1024 normalisations: group them. Unlike the normalisation, the
-meteorological decomposition always resamples every meteorological variable trained on;
-it does not follow the \tab{Normalise} page's list.
+variables by Shapley is 1024 normalisations: group them. \emph{Pairwise interactions}
+reuse those coalitions, so under exact Shapley they cost no extra normalisation; under
+sequential attribution or sampled permutations they do not apply. Unlike the
+normalisation, the meteorological decomposition always resamples every meteorological
+variable trained on; it does not follow the \tab{Normalise} page's list.
 
 \section{Trend}\label{sec:trend}
 The question a decomposition invites: is the series it just drew rising, falling or flat,
 and is the rise real? The \emph{Trend analysis} box under \emph{Decompose} runs
 Mann--Kendall and Theil--Sen on the chosen series and, the record carrying the
-autocorrelation the correction exists for (MY1's emission part: AR(1) residual acf 0.94),
+autocorrelation the correction exists for (MY1's emission part: AR(1) residual acf 0.95),
 replaces the slope's classical error bar with a moving-block bootstrap. It runs again
 each time an emission decomposition ends where \emph{Run after each emission
 decomposition} is ticked (unticked by default).
@@ -1286,8 +1502,8 @@ welcome's example card. It is laid out as the main window is: the panel on the l
 its pages chosen from a bar --- \tab{Data} (the panel data and its columns),
 \tab{Design}, \tab{Estimator}, \tab{Inference} --- result tabs on the right
 (\tab{Panel}, \tab{Fit}, \tab{Fit Checks}, \tab{Placebo Space}, \tab{Placebo Time},
-\tab{Uncertainty}, \tab{All Units}), and \emph{Export current tab
-data} above them. The
+\tab{Uncertainty}, \tab{All Units}, \tab{Spatial}), and \emph{Export
+current tab data} above them. The
 method is described in Section~\ref{sec:scmtheory}.
 
 This chapter's figures reproduce the ULEZ case study of the \nm{} paper: the London Ultra
@@ -1314,7 +1530,9 @@ main-window data} takes the main window's table, when it has a unit column. The
 \emph{Date} column is guessed from its name, the \emph{Unit} column as the first
 non-numeric column with between 3 and a quarter as many distinct values as rows, and the
 \emph{Outcome} as a numeric column whose name ends in \code{wn} (the de-weathered series
-of the paper's tables), else the first numeric one. Check all three.
+of the paper's tables), else the first numeric one. Check all three. The
+\emph{Latitude} and \emph{Longitude} columns are optional: they name each unit's
+coordinates and feed only the \tab{Spatial} tab.
 
 \section{Design}
 \begin{description}\nosep
@@ -1324,6 +1542,10 @@ of the paper's tables), else the first numeric one. Check all three.
   \item[Donor pool] Every other unit, ticked. Untick any unit the intervention could
         have reached, directly or by spill-over --- a donor that was itself treated
         biases the counterfactual towards the treated unit.
+  \item[Show donor layout] Places each ticked donor around the treated unit by
+        great-circle distance and compass bearing, on the \tab{Spatial} tab --- where the
+        counterfactual is borrowed from, which the weights alone do not say. Needs the
+        panel's \emph{Latitude} and \emph{Longitude} columns.
 \end{description}
 The \tab{Panel} tab plots the outcome of every unit with the treated one in red, and
 checks the panel: amber when more than 10\,\% of the date $\times$ unit cells are missing
@@ -1336,13 +1558,23 @@ them throughout.}{fig:scmpanel}
 \section{Fitting}\label{sec:scmfit}
 \emph{Backend} chooses the estimator (Section~\ref{sec:scmtheory}); \emph{ML backend}
 (\code{lightgbm} or \code{h2o}) and \emph{Search trials} (5; for H2O \emph{Search
-models}, 3) apply to \code{mlscm}, \emph{Draws} (1000) to \code{bayesian}. \emph{Run synthetic control} fills the \tab{Fit} tab: observed and
-synthetic, the effect, the largest donor weights, and the diagnostics table.
+models}, 3) apply to \code{mlscm}, \emph{Draws} (1000) to \code{bayesian}.
+Two rows appear for the two staged backends: \emph{Covariates (deweathered)} lists the
+meteorological columns \code{deweathered} de-weathers the panel with, and
+\emph{Deweather method} is \code{dml}, \code{crossfit} or \code{standard};
+\emph{Spillover exposure} names the column (or joined table column) that
+\code{transport} reads the donor exposures from. \code{deweathered} and \code{transport} are experimental.
+\emph{Run synthetic control} fills the \tab{Fit} tab: observed and synthetic, the
+effect, the largest donor weights, and the diagnostics table --- for
+\code{deweathered} with its total standard error split into the weather and matching
+parts, for \code{transport} with the naive and debiased effects and the estimated
+spillover coefficient.
 
-For \code{scm}, \code{abadie}, \code{did}, \code{mcnnm} and \code{robust} the fit is
-followed by one more, of the same design with the treated unit's pre-cutoff values
-shuffled in time: a series with the treated unit's level and spread but no relation to the
-donors (Section~\ref{sec:scmdiag}). Its pre-cutoff $R^2$ is the table's
+For the donor-weighting backends (\code{scm}, \code{ascm}, \code{sdid}, \code{abadie},
+\code{did}, \code{mcnnm}, \code{robust}) the fit is followed by one more, of the same
+design with the treated unit's pre-cutoff values shuffled in time: a series with the
+treated unit's level and spread but no relation to the donors
+(Section~\ref{sec:scmdiag}). Its pre-cutoff $R^2$ is the table's
 \code{pre\_r2, shuffled} row, and it decides how the verdict reads:
 \begin{itemize}\nosep
   \item If the shuffled series also reaches $R^2 \ge 0.5$, the design fits anything and
@@ -1351,9 +1583,10 @@ donors (Section~\ref{sec:scmdiag}). Its pre-cutoff $R^2$ is the table's
   \item Otherwise the verdict is read from the pre-cutoff $R^2$: green at 0.8 or above,
         amber from 0.5, red below; it gives the ATT.
 \end{itemize}
-\code{mlscm} and \code{bayesian} are too slow to fit twice; their verdict is read from the
-pre-cutoff $R^2$ alone. An \code{scm} fit adds a line saying its weights balance the ridge
-residuals only.
+\code{mlscm}, \code{bayesian}, \code{deweathered} and \code{transport}
+are too slow to fit twice; their verdict is read from the pre-cutoff $R^2$ alone (and
+the staged backends' Fit tab shows their own uncertainty columns). An \code{scm} fit
+adds a line saying its weights balance the ridge residuals only.
 
 \screenshot{ui_scm_fit.png}{The augmented SCM (\code{scm}) fit for MY1: ATT $=
 -18.15$~\ugm{} over the 11 post-cutoff months. Its pre-cutoff $R^2$ is 0.999, but with
@@ -1539,8 +1772,9 @@ table sent from it is held in memory, and the command log says so rather than wr
 \section{Transport Studio: back-trajectory predictors}\label{sec:transport}
 Local meteorology does not say where the air came from. The Transport Studio turns
 HYSPLIT back-trajectories into predictors that do, and joins them onto the table
-(Figure~\ref{fig:transport}). Its panel has two pages: \emph{Trajectories}, for files
-already made, and \emph{HYSPLIT}, for running them.
+(Figure~\ref{fig:transport}). Its panel has three pages: \emph{Trajectories}, for files
+already made; \emph{HYSPLIT}, for running them; and \emph{Analysis}, for mapping and
+clustering them and inverting their footprints.
 
 \paragraph{Trajectory files.} \emph{Add files\ldots} takes existing HYSPLIT
 \code{tdump} files (no HYSPLIT installation is needed to read them). \emph{Site name}
@@ -1558,15 +1792,21 @@ each count an endpoint inside both.
 \code{traj\_age\_max\_h} (quality: how far back it reached), \code{traj\_dist\_km}
 (straight-line reach), \code{traj\_pathlen\_km}, \code{traj\_speed\_kmh},
 \code{traj\_inflow\_deg} (bearing from the receptor to the origin),
-\code{traj\_height\_mean} and \code{traj\_height\_min}, one
-\code{traj\_resid\_}\emph{region} per region, and --- where the \code{tdump} carries
-them --- along-path rainfall, mixing depth, humidity, pressure and temperature.
+\code{traj\_height\_mean} and \code{traj\_height\_min}, the physical descriptors
+\code{traj\_straightness} (path length over straight-line reach) and the sine/cosine
+pairs \code{traj\_inflow\_sin}/\code{\_cos} and \code{traj\_mean\_bearing\_sin}/
+\code{\_cos} (a compass angle is circular; the pair does not split at north), one
+\code{traj\_resid\_}\emph{region} per region with, the physics panel on, the
+boundary-layer- and decay-weighted \code{traj\_footprint\_}\emph{region} beside it, and
+--- where the \code{tdump} carries them --- along-path rainfall, mixing depth, humidity,
+pressure and temperature. The \tab{Features} tab draws the built rows.
 
 \paragraph{HYSPLIT (advanced).} With a local \code{hyts\_std}, the studio can run the
-trajectories itself, on its \emph{HYSPLIT} page, for a table of receptors, at a chosen
-height, hours back and time step, with GDAS1 meteorology it downloads or ARL files already
-on disk. The features are built with the source regions set on the \emph{Trajectories}
-page.
+trajectories itself, on its \emph{HYSPLIT} page, for its \emph{Receptor sites} table ---
+one row per receptor (name, latitude, longitude), each name tagging its results in a
+\code{site} column --- at a chosen height, hours back and time step, with GDAS1
+meteorology it downloads for a chosen date range or ARL files already on disk. The
+features are built with the source regions set on the \emph{Trajectories} page.
 
 \paragraph{Joining.} \emph{Send to main window} joins the features onto the open table:
 each row takes the latest trajectory that has \emph{already arrived}, within one release
@@ -1575,8 +1815,33 @@ yet arrived --- and the new \code{traj\_*} columns are ticked as predictors. The
 trajectories' times, UTC as HYSPLIT writes them, are put on the window's clock first
 (Section~\ref{sec:clock}); the studio is given the table's times in UTC to start them from.
 
+\paragraph{Receptor maps and clusters.} On the \emph{Analysis} page, \emph{Receptor
+method} chooses \code{wcwt} (concentration-weighted trajectory: the target's
+concentration smeared along each trajectory into grid cells) or \code{wpscf} (potential
+source contribution function: the share of each cell's trajectories that carried
+concentrations in the target's top quartile). \emph{Grid resolution} (0.5$^\circ$) sets
+the grid, and \emph{Target series} chooses the observed or the de-weathered series (auto
+prefers the de-weathered one when one has been run). Each endpoint is weighted by its
+boundary-layer exposure and each cell down-weighted by how few distinct trajectories
+visit it, so a stagnant loop does not pass for confidence; the map lands on the
+\tab{Receptor Map} tab. \emph{Clusters (k)} groups the trajectories in tangent-plane
+space --- \emph{auto} picks $k$ by a total-spatial-variance elbow, at most 8, or set 2
+to 12 --- and the \tab{Clusters} tab draws each centroid with its share.
+
+\paragraph{Footprint inversion.} \emph{Invert source footprints} fits a non-negative,
+regularised linear model from the region footprints to the open record's target (or its
+normalised series): each region receives an intensity estimate with a 95\,\% bootstrap
+interval, alongside a background term, the regions' mean contributions and their shares
+of the transport part. The \tab{Footprint Inversion} tab shows the fit and its $R^2$. \emph{Invert
+multiple receptor sites} is the joint version: the \code{tdump} directories named
+\code{NN\_\emph{site}} (as the HYSPLIT page writes them) are matched to the main
+table's \code{site} column, and one inversion is fitted across all receptors with a
+shared intensity per region and a separate background per site. Several receptors
+constrain the same regions from different directions, which no stack of single-site
+fits can do.
+
 \screenshot{ui_transport.png}{The two days of \code{tdump} files that ship with \nm{},
-built for receptor MY1: 9 features for 8 receptor times, released every six hours.
+built for receptor MY1: 14 features for 8 receptor times, released every six hours.
 Inflow turns from the east (80$^\circ$) to the west (270$^\circ$) over 1--2 January
 2020.}{fig:transport}
 
@@ -1960,7 +2225,20 @@ Rolling window / step / samples & 14 d / 7 d / 100 & 14 d / 7 d / 300 \\
 Multi-scale widths             & 14 / 90 / 365 d & --- \\
 PDP grid points / range        & 50 / 1st--99th percentile & 50 / 1st--99th percentile \\
 \code{nm\_normalise\_auto}       & --- & batches of 100, P95 RSE $<$ 3\,\%, 3 in a row, $\le$ 5000 \\
+Normalise engine               & standard & standard \\
+Control variates / block mode  & off / independent & off / independent \\
+DML cutoff / blocks           & 30 d / 5 & 30 d / 5, embargo 24 rows \\
+Ox engine method / unit        & dml / \ugm{} & dml / \ugm{} \\
+Regime engine method           & dml & dml \\
+Pairwise interactions          & off (exact Shapley only) & exact Shapley coalitions only \\
 SCM backend                    & scm & scm \\
+Deweathered SCM method         & dml & dml \\
+Deweathered SCM samples / draws & --- & 100 / 100, 95\,\% CI \\
+Receptor map grid / clusters  & 0.5$^\circ$ / auto ($\le 8$) & 0.5$^\circ$ / elbow ($\le 8$) \\
+Benchmark family / length / seed & F1, 180 d, 42 (dialog) & F1, 180 d, 42 \\
+Benchmark event                & --- & $-30\,\%$ at day 90 for 14 d \\
+Met memory $\tau$ / photochemical & 12 h / 6 h & 12 h / 6 h \\
+Footprint inversion bootstrap  & --- & 200, $\alpha$ by blocked CV \\
 Placebo in time: min pre / every & 30 / 7 steps & --- \\
 Uncertainty bands              & jackknife, $B = 100$ & jackknife, $B = 200$, 80\,\% donors \\
 \bottomrule
@@ -1969,7 +2247,7 @@ Uncertainty bands              & jackknife, $B = 100$ & jackknife, $B = 200$, 80
 
 \chapter{Where normet keeps its files}\label{app:files}
 \begin{center}\small
-\begin{tabular}{@{}ll@{}}
+\begin{tabular}{@{}p{5.4cm}p{9.4cm}@{}}
 \toprule
 What & Where \\
 \midrule

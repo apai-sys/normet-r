@@ -108,7 +108,10 @@ patch(EN, "features: training", r"""  \item AutoML training with FLAML (an estim
         algorithm search over a set number of models), with the held-out fit reported
         as $R^2$, RMSE and nine further statistics.""")
 patch(EN, "features: no Chronos-2", r"""  \item Zero-shot de-weathering with the Chronos-2 time-series foundation model, on
-        the same result schema --- no training needed.
+        the same result schema --- no training needed. In-context normalisation
+        (ICN) turns the model's own forecast error into a paired de-weathering
+        estimate, with an optional surprise gate and a draw bank that stores the raw
+        draws for re-aggregation without the GPU.
 """, "")
 patch(EN, "figures made by", r"""The figures are screenshots of the real window, made by
 \code{docs/manual/make\_figures.py} on the record""", r"""The figures are screenshots of the real window, made by
@@ -264,15 +267,15 @@ patch(EN, "model page", r"""  \item[Model] Backend, split, training fraction, ti
         count and the algorithms), seed (Chapter~\ref{ch:train}).""")
 patch(EN, "run buttons", r"""Train model / Load Chronos-2 & a table, one predictor ticked & \code{build\_model} \\
 Fine-tune Chronos-2   & Chronos-2 loaded         & \code{finetune} \\
-Run normalisation     & a model, one variable to resample & \code{normalise} \\
-Run decomposition     & a model                  & \code{decompose} \\
+Run normalisation     & a model, one variable to resample & \code{normalise}, \code{dml\_normalise}, \code{normalise\_ox\_invariant} or \code{normalise\_regime\_conditioned} (the engine) \\
+Run decomposition     & a model                  & \code{decompose}; \code{icn\_decompose} with the ICN engine \\
 Run rolling normalisation & an AutoML model      & \code{rolling} \\
 Multi-scale decomposition & an AutoML model, a normalisation & \code{rolling} $\times 3$ \\
 Trend analysis      & an AutoML model (a decomposition, where it tests one) & \code{trend} (1 segment), \code{detect\_trend\_breaks} (more) \\
 Find events         & a model (a decomposition, where it scores a part) & \code{anomaly\_scores}, \code{detect\_events} \\
 Compute PDP           & an AutoML model, one variable ticked & \code{pdp} \\""",
       r"""Train model           & a table, one predictor ticked & \code{nm\_build\_model} \\
-Run normalisation     & a model, one variable to resample & \code{nm\_normalise} \\
+Run normalisation     & a model, one variable to resample & \code{nm\_normalise}, \code{nm\_dml\_normalise}, \code{nm\_normalise\_ox\_invariant} or \code{nm\_normalise\_regime\_conditioned} (the engine) \\
 Run decomposition     & a model                  & \code{nm\_decompose} \\
 Run rolling normalisation & a model              & \code{nm\_rolling} \\
 Multi-scale decomposition & a model, a normalisation & \code{nm\_rolling} $\times 3$ \\
@@ -288,11 +291,11 @@ patch(EN, "events caption",
       r"""\screenshot{ui_events.png}{The \tab{Events} tab on MY1's emission part
 (Section~\ref{sec:emission}): the iqr score of every timestamp, the $k=2$
 threshold as a line --- the box's default $k=3$ flags no window on this
-de-weathered series, so 2 is the first value that does --- and the 26 flagged
+de-weathered series, so 2 is the first value that does --- and the 7 flagged
 windows shaded, the table of them ranked by the maximum score above the figure,
-the largest scoring 2.36. The shading is simply where the curve crosses the
+the largest scoring 2.17. The shading is simply where the curve crosses the
 line; at a low threshold the ordinary-weather tails are what get flagged, and
-the top of the table is the 2020-03-10 07:00--18:00 stretch, a full day.}{fig:events}""",
+the top of the table is the 2020-02-19 15:00--17:00 stretch, three hours.}{fig:events}""",
       r"""\screenshot{ui_events.png}{The \tab{Events} tab on MY1's emission part
 (Section~\ref{sec:emission}): the iqr score of every timestamp, the $k=2$
 threshold as a line --- the box's default $k=3$ flags no window on this
@@ -315,13 +318,13 @@ patch(EN, "trend script names",
       r"""(\code{nm\_trend\_breaks} in the script, not \code{nm\_trend})""")
 patch(EN, "trend breaks caption",
       r"""\screenshot{ui_trend_breaks.png}{The segmented fit (Segments 2) on MY1's separated
-long-term trend: the search found the break at 2020-03-18 19:00 --- the 2020-03-23
-lockdown's lead-in --- the single-slope SSE down 88.7\,\% with the block-bootstrap
-p of the search 0.001, the one to quote. Segment 1 runs +0.0812 per day
-(95\,\% [0.0761, 0.0863]); segment 2 flattens to $-$0.0121 per day
-(95\,\% [$-$0.0134, $-$0.0108]). The piecewise Theil--Sen lines and the marked
-break are in the figure; the per-segment table and the verdict above it are the
-Trend tab's.}{fig:trend_breaks}""",
+long-term trend: the search found the break at 2020-03-18 20:00 --- the 2020-03-23
+lockdown's lead-in --- the single-slope SSE down 91.2\,\% with the block-bootstrap
+p of the search 0.001, the one to quote. Segment 1 runs +0.0792 per day
+(95\,\% [0.0747, 0.0836]); segment 2 flattens to $+0.0028$ per day
+(95\,\% [0.0015, 0.0041]) --- from 28.9 to 1.0 a year. The piecewise Theil--Sen
+lines and the marked break are in the figure; the per-segment table and the
+verdict above it are the Trend tab's.}{fig:trend_breaks}""",
       r"""\screenshot{ui_trend_breaks.png}{The segmented fit (Segments 2) on MY1's separated
 long-term trend: the search found the break at 2020-03-18 12:00 --- the 2020-03-23
 lockdown's lead-in --- the single-slope SSE down 82.8\,\% with the
@@ -376,7 +379,7 @@ patch(EN, "model table", r"""is \code{modStats} for the training rows, the testi
       r"""is \code{nm\_modStats} for the training rows, the testing rows and all rows""")
 patch(EN, "importance", r"""importance (split counts for LightGBM).""", r"""importance (each predictor's share of LightGBM's gain).""")
 patch(EN, "model caption", r"""\screenshot{ui_model.png}{MY1 trained with FLAML (LightGBM, 30~s budget, random split):
-on the 1,448 held-out hours $R^2 = 0.883$ and RMSE $= 8.66$~\ugm{}, against $0.976$ on
+on the 1,448 held-out hours $R^2 = 0.900$ and RMSE $= 8.00$~\ugm{}, against $1.000$ on
 the 4,345 training hours. Wind direction and speed, the boundary-layer height and the
 trend carry the most splits.}{fig:model}""", fill(r"""\screenshot{ui_model.png}{MY1 trained with LightGBM (10 search trials, random split):
 on the @test_n@ held-out hours $R^2 = @test_r2@$ and RMSE $= @test_rmse@$~\ugm{}, against
@@ -389,45 +392,49 @@ passage(EN, "no Chronos-2 settings", r"""\section{Chronos-2}\label{sec:chronosui
 
 # -- normalising, decomposing, rolling ---------------------------------------------------------
 patch(EN, "samples", r"""  \item[Samples] Monte-Carlo draws, 300 by default (8 on Chronos-2;
-        Section~\ref{sec:normalise} on how many are enough).""", r"""  \item[Samples] Monte-Carlo draws, 300 by default (Section~\ref{sec:normalise} on how
+        Section~\ref{sec:normalise} on how many are enough). Under Chronos-2's
+        \code{icn} method the count is the counterfactual weather trajectories per
+        anchor.""", r"""  \item[Samples] Monte-Carlo draws, 300 by default (Section~\ref{sec:normalise} on how
         many are enough).""")
 patch(EN, "cycle profiles", r"""above is shown at. In a script: \code{nm.cycle\_profiles(result, ["observed",
 "normalised"])}.""", r"""above is shown at. In R: \code{nm\_cycle\_profiles(result, c("observed",
 "normalised"))}.""")
-patch(EN, "normalise numbers", r"""and the mean of normalised $-$ observed over the record: here $-0.26$~\ugm{}, since over""",
+patch(EN, "normalise numbers", r"""and the mean of normalised $-$ observed over the record: here $+0.02$~\ugm{}, since over""",
       fill(r"""and the mean of normalised $-$ observed over the record: here @norm_diff@~\ugm{}, since over"""))
 patch(EN, "monthly means", r"""observed   & 60.3 & 65.2 & 51.7 & 34.5 & 30.7 & 35.1 & 31.6 & 36.6 \\
-normalised & 59.7 & 64.7 & 54.0 & 34.7 & 32.1 & 32.5 & 32.1 & 33.8 \\""",
+normalised & 59.3 & 66.1 & 54.4 & 33.9 & 32.1 & 32.6 & 32.3 & 35.1 \\""",
       fill(r"""observed   & @obs@ \\
 normalised & @norm@ \\"""))
-patch(EN, "spring drop", r"""From February to April the normalised series falls by 30.0~\ugm{} (46\,\%), against
+patch(EN, "spring drop", r"""From February to April the normalised series falls by 32.2~\ugm{} (49\,\%), against
 30.7~\ugm{} observed: almost none of the spring drop was the weather. In March the weather
-was cleaner than usual (observed 2.3 below normalised), in June and August dirtier.""",
+was cleaner than usual (observed 2.7 below normalised), in June and August dirtier.""",
       fill(r"""From February to April the normalised series falls by @feb_apr_norm@ (@feb_apr_pct@), against
 @feb_apr_obs@ observed: almost none of the spring drop was the weather. In March the weather
 was cleaner than usual (observed @mar_cleaner@ below normalised), in June and August dirtier."""))
-patch(EN, "no Chronos-2 rows", r"""\note{On Chronos-2 the first \code{context\_length} rows are seeded with the observed
-values; they are shaded grey on the figure, the line under it says how many there are,
-and the mean is taken over the rest.}
+patch(EN, "no Chronos-2 rows", r"""\note{On Chronos-2 with the \code{deweather} method the first \code{context\_length} rows
+are seeded with the observed values; they are shaded grey on the figure, the line under it
+says how many there are, and the mean is taken over the rest. With \code{icn} nothing is
+seeded: the bidirectional passes cover the record, and only hours no anchor sees are left
+blank.}
 
 """, "")
-patch(EN, "emission caption", r"""normalisation; baseline 43.1~\ugm{}). The lockdown appears as a step in both the trend
-($\sigma = 9.56$) and the seasonal component ($\sigma = 4.74$): a one-off event is not a
-season, and the record is too short to tell them apart. The diurnal cycle (right) is the
-largest ($\sigma = 9.92$):""", fill(r"""normalisation; baseline @emi_base@~\ugm{}). The lockdown appears as a step in both the trend
+patch(EN, "emission caption", r"""normalisation; baseline 43.06~\ugm{}). The lockdown appears as a step in both the trend
+($\sigma = 9.1$) and the seasonal component ($\sigma = 5.6$): a one-off event is not a
+season, and the record is too short to tell them apart. The trend is the largest component;
+the diurnal cycle (right) comes next ($\sigma = 8.81$):""", fill(r"""normalisation; baseline @emi_base@~\ugm{}). The lockdown appears as a step in both the trend
 ($\sigma = @emi_trend@$) and the seasonal component ($\sigma = @emi_season@$): a one-off event is not a
 season, and the record is too short to tell them apart. The diurnal cycle (right) is the
 largest ($\sigma = @emi_diurnal@$):"""))
-patch(EN, "weekly", r"""($\sigma = 3.36$) dips at the weekend.}{fig:emission}""",
+patch(EN, "weekly", r"""($\sigma = 3.57$) dips at the weekend.}{fig:emission}""",
       fill(r"""($\sigma = @emi_weekly@$) dips at the weekend.}{fig:emission}"""))
-patch(EN, "met caption", r"""$\sigma = 16.79$~\ugm{}) split among four groups by exact Shapley values (16 coalitions):
-wind (\code{ws}, \code{wd}; $\sigma = 9.92$), thermodynamics (\code{temp}, \code{RH};
-5.24), mixing (\code{blh}, \code{atmos\_pres}; 4.89) and sky (\code{tcc}, \code{tp},
-\code{ssrd}; 3.44).}{fig:metdecomp}""", fill(r"""$\sigma = @met_total@$~\ugm{}) split among four groups by exact Shapley values (16 coalitions):
+patch(EN, "met caption", r"""$\sigma = 16.72$~\ugm{}) split among four groups by exact Shapley values (16 coalitions):
+wind (\code{ws}, \code{wd}; $\sigma = 9.73$), thermodynamics (\code{temp}, \code{RH};
+4.98), mixing (\code{blh}, \code{atmos\_pres}; 5.10) and sky (\code{tcc}, \code{tp},
+\code{ssrd}; 4.12).}{fig:metdecomp}""", fill(r"""$\sigma = @met_total@$~\ugm{}) split among four groups by exact Shapley values (16 coalitions):
 wind (\code{ws}, \code{wd}; $\sigma = @met_wind@$), thermodynamics (\code{temp}, \code{RH};
 @met_thermo@), mixing (\code{blh}, \code{atmos\_pres}; @met_mixing@) and sky (\code{tcc}, \code{tp},
 \code{ssrd}; @met_sky@).}{fig:metdecomp}"""))
-patch(EN, "multiscale caption", r"""synoptic band carries the most ($D_\text{fast}$, $\sigma \approx 3.0$), then the intra-seasonal""",
+patch(EN, "multiscale caption", r"""synoptic band carries the most ($D_\text{fast}$, $\sigma \approx 2.9$), then the intra-seasonal""",
       fill(r"""synoptic band carries the most ($D_\text{fast}$, $\sigma \approx @ms_fast@$), then the intra-seasonal"""))
 
 # -- the SCM Studio --------------------------------------------------------------------------
@@ -455,8 +462,7 @@ patch(EN, "similarity", r"""  \item[Rank donors by similarity] (needs the \code{
         \emph{Tick the top N} and \emph{Apply} make those the pool.
 """, "")
 patch(EN, "ML backend", r"""\emph{Backend} chooses the estimator (Section~\ref{sec:scmtheory}); \emph{ML backend} and
-\emph{Time budget} (15~s) apply to \code{mlscm}, \emph{Draws} (1000) to
-\code{bayesian}.""", r"""\emph{Backend} chooses the estimator (Section~\ref{sec:scmtheory}); \emph{ML backend}
+\emph{Search trials} apply to \code{mlscm}, \emph{Draws} (1000) to \code{bayesian}.""", r"""\emph{Backend} chooses the estimator (Section~\ref{sec:scmtheory}); \emph{ML backend}
 (\code{lightgbm} or \code{h2o}) and \emph{Search trials} (5; for H2O \emph{Search
 models}, 3) apply to \code{mlscm}, \emph{Draws} (1000) to \code{bayesian}.""")
 patch(EN, "fit caption", r"""\screenshot{ui_scm_fit.png}{The augmented SCM (\code{scm}) fit for MY1: ATT $=
@@ -754,6 +760,8 @@ patch(ZH, "features: training", r"""  \item AutoML 训练：FLAML 在墙钟\emph
       r"""  \item 训练：LightGBM（随机超参数搜索），或 H2O AutoML 在固定\emph{模型数}内搜索算法；以
         $R^2$、RMSE 及另外九项统计量报告留出集上的拟合。""")
 patch(ZH, "features: no Chronos-2", r"""  \item 用 Chronos-2 时间序列基础模型做零样本去气象化，结果格式与上面相同——不必训练。
+        上下文内归一化（ICN）把模型自身的预报误差变成成对的去气象化估计，可选“意外”
+        门控，并可保存抽样库，在 CPU 上重新聚合而不必再跑 GPU。
 """, "")
 patch(ZH, "figures made by", r"""书中的图都是真实窗口的截图，由 \code{docs/manual/make\_figures.py} 在 \nm{} 自带的记录上""",
       r"""书中的图都是真实窗口的截图，由 \code{gui/tools/walk\_gui.py} 在 \nm{} 自带的记录上""")
@@ -886,15 +894,15 @@ patch(ZH, "model page", r"""  \item[模型] 后端、划分、训练集比例、
         （第\ref{ch:train}章）。""")
 patch(ZH, "run buttons", r"""训练模型 / 载入 Chronos-2 & 一张表，至少勾选一个预测变量 & \code{build\_model} \\
 微调 Chronos-2        & 已载入 Chronos-2         & \code{finetune} \\
-运行归一化            & 一个模型，至少一个重采样变量 & \code{normalise} \\
-运行分解              & 一个模型                 & \code{decompose} \\
+运行归一化            & 一个模型，至少一个重采样变量 & 按引擎：\code{normalise}、\code{dml\_normalise}、\code{normalise\_ox\_invariant} 或 \code{normalise\_regime\_conditioned} \\
+运行分解              & 一个模型                 & \code{decompose}；ICN 引擎为 \code{icn\_decompose} \\
 运行滚动归一化        & 一个 AutoML 模型         & \code{rolling} \\
 多尺度分解            & 一个 AutoML 模型，一次归一化 & \code{rolling} $\times 3$ \\
 趋势分析              & 一个 AutoML 模型（有分解时检验分解的序列） & \code{trend}（1 段）/\code{detect\_trend\_breaks}（更多） \\
 查找事件              & 一个模型（给分量打分时须有分解） & \code{anomaly\_scores}、\code{detect\_events} \\
 计算 PDP              & 一个 AutoML 模型，至少勾选一个变量 & \code{pdp} \\""",
       r"""训练模型              & 一张表，至少勾选一个预测变量 & \code{nm\_build\_model} \\
-运行归一化            & 一个模型，至少一个重采样变量 & \code{nm\_normalise} \\
+运行归一化            & 一个模型，至少一个重采样变量 & 按引擎：\code{nm\_normalise}、\code{nm\_dml\_normalise}、\code{nm\_normalise\_ox\_invariant} 或 \code{nm\_normalise\_regime\_conditioned} \\
 运行分解              & 一个模型                 & \code{nm\_decompose} \\
 运行滚动归一化        & 一个模型                 & \code{nm\_rolling} \\
 多尺度分解            & 一个模型，一次归一化     & \code{nm\_rolling} $\times 3$ \\
@@ -909,9 +917,9 @@ patch(ZH, "events section names",
 patch(ZH, "events caption",
       r"""\screenshot{ui_events.png}{MY1 排放分量（第~\ref{sec:emission}~节）的\tab{事件}标签页：每个
 时刻的 iqr 分数，$k=2$ 阈值画成一条线——方框默认的 $k=3$ 在这条去气象化序列上一个窗口都标
-不出，所以取 2 作为第一个能标出的值——被标记的 26 个窗口打着阴影，图上方是按最高分排序的
-窗口表，最高分 2.36。阴影恰好是曲线越过那条线的地方：阈值低时，标出来的正是普通天气的尾巴，
-表顶是 2020-03-10 07:00--18:00 那一段，整整一天。}{fig:events}""",
+不出，所以取 2 作为第一个能标出的值——被标记的 7 个窗口打着阴影，图上方是按最高分排序的
+窗口表，最高分 2.17。阴影恰好是曲线越过那条线的地方：阈值低时，标出来的正是普通天气的尾巴，
+表顶是 2020-02-19 15:00--17:00 那一段，三个小时。}{fig:events}""",
       r"""\screenshot{ui_events.png}{MY1 排放分量（第~\ref{sec:emission}~节）的\tab{事件}标签页：每个
 时刻的 iqr 分数，$k=2$ 阈值画成一条线——方框默认的 $k=3$ 在这条去气象化序列上一个窗口都标
 不出，所以取 2 作为第一个能标出的值——被标记的 3 个窗口打着阴影，图上方是按最高分排序的
@@ -924,10 +932,10 @@ patch(ZH, "trend script names",
       "（脚本里是\n\\code{trend\\_breaks\\_call}，不是 \\code{trend\\_call}）",
       "（脚本里是\n\\code{nm\\_trend\\_breaks}，不是 \\code{nm\\_trend}）")
 patch(ZH, "trend breaks caption",
-      r"""\screenshot{ui_trend_breaks.png}{段数 2、对 MY1 分离出的长期趋势做分段拟合：搜索在 2020-03-18 19:00（2020-03-23
-封控的前奏）找到断点——相对单段的 SSE 下降 88.7\,\%，搜索的块自助法 p 为 0.001，要引用的是它。第 1 段
-斜率 +0.0812 每天（95\,\% [0.0761, 0.0863]），第 2 段降到 $-$0.0121 每天（95\,\% [$-$0.0134, $-$0.0108]）。
-图上方的评估结论和每段一行的表格，就是\tab{趋势}标签页的内容。}{fig:trend_breaks}""",
+      r"""\screenshot{ui_trend_breaks.png}{段数 2、对 MY1 分离出的长期趋势做分段拟合：搜索在 2020-03-18 20:00（2020-03-23
+封控的前奏）找到断点——相对单段的 SSE 下降 91.2\,\%，搜索的块自助法 p 为 0.001，要引用的是它。第 1 段
+斜率 +0.0792 每天（95\,\% [0.0747, 0.0836]），第 2 段放缓到 $+0.0028$ 每天（95\,\% [0.0015, 0.0041]）
+——从每年 28.9 降到每年 1.0。图上方的评估结论和每段一行的表格，就是\tab{趋势}标签页的内容。}{fig:trend_breaks}""",
       r"""\screenshot{ui_trend_breaks.png}{段数 2、对 MY1 分离出的长期趋势做分段拟合：搜索在 2020-03-18 12:00（2020-03-23
 封控的前奏）找到断点——相对单段的 SSE 下降 82.8\,\%，搜索的块自助法 p 为 0.001，要引用的是它。第 1 段
 斜率 +0.13049 每天（95\,\% [0.12433, 0.13641]），第 2 段放缓到 +0.00835 每天（95\,\% [0.00696, 0.00972]）。
@@ -968,7 +976,7 @@ patch(ZH, "train runs", r"""\emph{训练模型}运行 \code{build\_model}——�
 patch(ZH, "model table", r"""表格是训练行、测试行和全部行的 \code{modStats}""", r"""表格是训练行、测试行和全部行的 \code{nm\_modStats}""")
 patch(ZH, "importance", r"""条形图是模型的特征重要性（LightGBM 为分裂次数）。""", r"""条形图是模型的特征重要性（各预测变量在 LightGBM 增益中所占的份额）。""")
 patch(ZH, "model caption", r"""\screenshot{ui_model.png}{用 FLAML（LightGBM，30~s 预算，随机划分）训练 MY1：在 1,448 个
-留出小时上 $R^2 = 0.883$、RMSE $= 8.66$~\ugm{}，而在 4,345 个训练小时上为 $0.976$。
+留出小时上 $R^2 = 0.900$、RMSE $= 8.00$~\ugm{}，而在 4,345 个训练小时上为 $1.000$。
 风向风速、边界层高度和趋势承担了最多的分裂。}{fig:model}""", fill(r"""\screenshot{ui_model.png}{用 LightGBM（10 次搜索，随机划分）训练 MY1：在 @test_n@ 个
 留出小时上 $R^2 = @test_r2@$、RMSE $= @test_rmse@$~\ugm{}，而在 @train_n@ 个训练小时上为 $@train_r2@$。
 日历——一年中的第几天、趋势和小时——以及风向承担了最多的增益。}{fig:model}"""))
@@ -977,37 +985,39 @@ passage(ZH, "no Chronos-2 settings", r"""\section{Chronos-2}\label{sec:chronosui
         r"""% ============================ 7. NORMALISATION ================================""", "")
 
 patch(ZH, "samples", r"""  \item[样本数] 蒙特卡洛抽样次数，默认 300（Chronos-2 为 8；抽多少才够，见
-        第~\ref{sec:normalise}~节）。""", r"""  \item[样本数] 蒙特卡洛抽样次数，默认 300（抽多少才够，见
+        第~\ref{sec:normalise}~节）。走 Chronos-2 的 \code{icn} 方法时，这个数是每个
+        锚点的反事实气象轨迹条数。""", r"""  \item[样本数] 蒙特卡洛抽样次数，默认 300（抽多少才够，见
         第~\ref{sec:normalise}~节）。""")
 patch(ZH, "cycle profiles", r"""脚本里写作：\code{nm.cycle\_profiles(result, ["observed",
 "normalised"])}。""", r"""用 R 表示：\code{nm\_cycle\_profiles(result, c("observed",
 "normalised"))}。""")
-patch(ZH, "normalise numbers", r"""$-0.26$~\ugm{}，八个月下来天气的影响大致相互抵消。""", fill(r"""@norm_diff@~\ugm{}，八个月下来天气的影响大致相互抵消。"""))
+patch(ZH, "normalise numbers", r"""$+0.02$~\ugm{}，八个月下来天气的影响大致相互抵消。""", fill(r"""@norm_diff@~\ugm{}，八个月下来天气的影响大致相互抵消。"""))
 patch(ZH, "monthly means", r"""观测     & 60.3 & 65.2 & 51.7 & 34.5 & 30.7 & 35.1 & 31.6 & 36.6 \\
-归一化   & 59.7 & 64.7 & 54.0 & 34.7 & 32.1 & 32.5 & 32.1 & 33.8 \\""", fill(r"""观测     & @obs@ \\
+归一化   & 59.3 & 66.1 & 54.4 & 33.9 & 32.1 & 32.6 & 32.3 & 35.1 \\""", fill(r"""观测     & @obs@ \\
 归一化   & @norm@ \\"""))
-patch(ZH, "spring drop", r"""2 月到 4 月，归一化序列降了 30.0~\ugm{}（46\,\%），观测降了 30.7~\ugm{}：春季这场下降，
-几乎都不是天气造成的。3 月的天气比常年干净（观测比归一化低 2.3），6 月和 8 月则更脏。""",
+patch(ZH, "spring drop", r"""2 月到 4 月，归一化序列降了 32.2~\ugm{}（49\,\%），观测降了 30.7~\ugm{}：春季这场下降，
+几乎都不是天气造成的。3 月的天气比常年干净（观测比归一化低 2.7），6 月和 8 月则更脏。""",
       fill(r"""2 月到 4 月，归一化序列降了 @feb_apr_norm@（@feb_apr_pct@），观测降了 @feb_apr_obs@：春季这场下降，
 几乎都不是天气造成的。3 月的天气比常年干净（观测比归一化低 @mar_cleaner@），6 月和 8 月则更脏。"""))
-patch(ZH, "no Chronos-2 rows", r"""\note{用 Chronos-2 时，前 \code{context\_length} 行拿观测值填；图上用灰色阴影标出，图下方
-一行说明有多少行，均值只在其余行上算。}
+patch(ZH, "no Chronos-2 rows", r"""\note{用 Chronos-2 的 \code{deweather} 方法时，前 \code{context\_length} 行拿观测值填；
+图上用灰色阴影标出，图下方一行说明有多少行，均值只在其余行上算。走 \code{icn} 时什么都不
+填：双向两遍覆盖整条记录，只有没有锚点覆盖的小时留空。}
 
 """, "")
-patch(ZH, "emission caption", r"""43.1~\ugm{}）。封控同时表现为趋势（$\sigma = 9.56$）和季节分量（$\sigma = 4.74$）里的
-台阶：一次性事件不是季节，而记录太短，分不开二者。日变化（右）最大（$\sigma = 9.92$）：""",
+patch(ZH, "emission caption", r"""43.06~\ugm{}）。封控同时表现为趋势（$\sigma = 9.1$）和季节分量（$\sigma = 5.6$）里的
+台阶：一次性事件不是季节，而记录太短，分不开二者。趋势是最大的分量，其次是日变化
+（右，$\sigma = 8.81$）：""",
       fill(r"""@emi_base@~\ugm{}）。封控同时表现为趋势（$\sigma = @emi_trend@$）和季节分量（$\sigma = @emi_season@$）里的
 台阶：一次性事件不是季节，而记录太短，分不开二者。日变化（右）最大（$\sigma = @emi_diurnal@$）："""))
-patch(ZH, "weekly", r"""星期循环
-（$\sigma = 3.36$）周末下降。""", fill(r"""星期循环
-（$\sigma = @emi_weekly@$）周末下降。"""))
-patch(ZH, "met caption", r"""$\sigma = 16.79$~\ugm{}）按精确 Shapley 值（16 个联盟）摊到四个分组：风（\code{ws}、
-\code{wd}；$\sigma = 9.92$）、热力（\code{temp}、\code{RH}；5.24）、混合（\code{blh}、
-\code{atmos\_pres}；4.89）和天空（\code{tcc}、\code{tp}、\code{ssrd}；3.44）。}{fig:metdecomp}""",
+patch(ZH, "weekly", r"""星期循环（$\sigma = 3.57$）周末下降。""",
+      fill(r"""星期循环（$\sigma = @emi_weekly@$）周末下降。"""))
+patch(ZH, "met caption", r"""$\sigma = 16.72$~\ugm{}）按精确 Shapley 值（16 个联盟）摊到四个分组：风（\code{ws}、
+\code{wd}；$\sigma = 9.73$）、热力（\code{temp}、\code{RH}；4.98）、混合（\code{blh}、
+\code{atmos\_pres}；5.10）和天空（\code{tcc}、\code{tp}、\code{ssrd}；4.12）。}{fig:metdecomp}""",
       fill(r"""$\sigma = @met_total@$~\ugm{}）按精确 Shapley 值（16 个联盟）摊到四个分组：风（\code{ws}、
 \code{wd}；$\sigma = @met_wind@$）、热力（\code{temp}、\code{RH}；@met_thermo@）、混合（\code{blh}、
 \code{atmos\_pres}；@met_mixing@）和天空（\code{tcc}、\code{tp}、\code{ssrd}；@met_sky@）。}{fig:metdecomp}"""))
-patch(ZH, "multiscale caption", r"""$\sigma \approx 3.0$），其次是季节内和慢频带。""", fill(r"""$\sigma \approx @ms_fast@$），其次是季节内和慢频带。"""))
+patch(ZH, "multiscale caption", r"""$\sigma \approx 2.9$），其次是季节内和慢频带。""", fill(r"""$\sigma \approx @ms_fast@$），其次是季节内和慢频带。"""))
 
 patch(ZH, "ULEZ in R", r"""\begin{lstlisting}[language=Python]
 import normet as nm
@@ -1031,8 +1041,8 @@ patch(ZH, "similarity", r"""  \item[按相似度排列供体]（需要 \code{fou
         记录，按它们与处理单元的动态余弦相似度排序，显示在\tab{相似度}标签页；\emph{勾选
         前 N 个}加\emph{应用}把它们设为供体池。
 """, "")
-patch(ZH, "ML backend", r"""\emph{后端}选估计器（第~\ref{sec:scmtheory}~节）；\emph{机器学习后端}和\emph{时间预算}
-（15~s）给 \code{mlscm} 用，\emph{抽样次数}（1000）给 \code{bayesian}。""",
+patch(ZH, "ML backend", r"""\emph{后端}选估计器（第~\ref{sec:scmtheory}~节）；\emph{机器学习后端}和\emph{搜索次数}
+给 \code{mlscm} 用，\emph{抽样次数}（1000）给 \code{bayesian}。""",
       r"""\emph{后端}选估计器（第~\ref{sec:scmtheory}~节）；\emph{机器学习后端}（\code{lightgbm} 或
 \code{h2o}）和\emph{搜索次数}（5；H2O 则为\emph{搜索模型数}，3）给 \code{mlscm} 用，
 \emph{抽样次数}（1000）给 \code{bayesian}。""")
@@ -1273,9 +1283,10 @@ patch("docs/manual/build.sh", "figures", r"""# The figures are screenshots of th
 #     NORMET_UI_LANGUAGE=zh QT_QPA_PLATFORM=offscreen python tools/walk_gui.py""")
 
 # The SCM Studio has no Similarity tab: its ranking of donors was Chronos-2's.
-patch(EN, "SCM tabs: no Similarity", r"""\tab{All Units}, \tab{Similarity}), and""", r"""\tab{All Units}), and""")
+patch(EN, "SCM tabs: no Similarity", r"""\tab{Uncertainty}, \tab{All Units}, \tab{Similarity}, \tab{Spatial}), and""", r"""\tab{Uncertainty}, \tab{All Units}, \tab{Spatial}), and""")
 patch(ZH, "SCM tabs: no Similarity", r"""\tab{全部单元}、
-\tab{相似度}），""", r"""\tab{全部单元}），""")
+\tab{相似度}、\tab{空间}），""", r"""\tab{全部单元}、
+\tab{空间}），""")
 
 # == uncertainty decomposition (normet-py PR #58) ==========================================
 # The box, the tab and the step as normet-py's book tells them; what differs is the R
@@ -1292,7 +1303,7 @@ that member's budget each).""",
       r"""page's budget as its trials) or \code{h2o} (an H2O AutoML search per member,
 at that member's model count each; needs Java and the h2o R package).""")
 patch(EN, "unc numbers",
-      r"""the median spread is 96\,\% met resampling, 3\,\% the interaction and 0\,\%
+      r"""the median spread is 95\,\% met resampling, 4\,\% the interaction and 1\,\%
 model form --- the fitted model is nearly certain about what the weather does,""",
       fill(r"""the median spread is @unc_w@\,\% met resampling, @unc_i@\,\% the interaction and
 @unc_m@\,\% model form --- the fitted model is nearly certain about what the weather does,"""))
@@ -1306,9 +1317,9 @@ patch(EN, "unc R pipeline name",
       r"""\code{nm\_do\_all\_unc} run, and no more""")
 patch(EN, "unc caption",
       r"""\screenshot{ui_uncertainty.png}{The attribution of MY1's per-date spread: the
-stacked bands (met resampling, model form, the interaction) total 144.3
+stacked bands (met resampling, model form, the interaction) total 137.0
 (\ugm{})$^{2}$ of variance in the median, and the verdict above says where it
-goes --- 96\,\% met resampling, 3\,\% interaction, 0\,\% model form (three
+goes --- 95\,\% met resampling, 4\,\% interaction, 1\,\% model form (three
 members sharing 50 met draws, lightgbm members).""",
       fill(r"""\screenshot{ui_uncertainty.png}{The attribution of MY1's per-date spread: the
 stacked bands (met resampling, model form, the interaction) total @unc_total@
@@ -1325,8 +1336,8 @@ patch(ZH, "unc member backend",
       r"""\code{flaml}（每个成员各跑一次 AutoML 搜索，各花各的预算）。""",
       r"""\code{h2o}（每个成员各跑一次 H2O AutoML 搜索，各用各的模型数；需要 Java 与 h2o R 包）。""")
 patch(ZH, "unc numbers",
-      r"""中位总离散里 96\,\% 来自气象重采样，交互 3\,\%，模型
-形式 0\,\%——""",
+      r"""中位总离散里 95\,\% 来自气象重采样，交互 4\,\%，模型
+形式 1\,\%——""",
       fill(r"""中位总离散里 @unc_w@\,\% 来自气象重采样，交互 @unc_i@\,\%，模型
 形式 @unc_m@\,\%——"""))
 patch(ZH, "unc command log name",
@@ -1336,8 +1347,8 @@ patch(ZH, "unc R pipeline name",
       r"""和一次 \code{do\_all\_unc} 的预测量一样""",
       r"""和一次 \code{nm\_do\_all\_unc} 的预测量一样""")
 patch(ZH, "unc caption",
-      r"""交互）的中位总方差为 144.3 (\ugm{})$^{2}$，图上方的结论说明它去了哪里——96\,\% 气象重采样、
-3\,\% 交互、0\,\% 模型形式（三个成员共享 50 次抽样，lightgbm）。比这个区间还小的效果，模型""",
+      r"""交互）的中位总方差为 137.0 (\ugm{})$^{2}$，图上方的结论说明它去了哪里——95\,\% 气象重采样、
+4\,\% 交互、1\,\% 模型形式（三个成员共享 50 次抽样，lightgbm）。比这个区间还小的效果，模型""",
       fill(r"""交互）的中位总方差为 @unc_total@ (\ugm{})$^{2}$，图上方的结论说明它去了哪里——@unc_w@\,\% 气象重采样、
 @unc_i@\,\% 交互、@unc_m@\,\% 模型形式（三个成员共享 50 次抽样，lightgbm）。比这个区间还小的效果，模型"""))
 # The API table's row, as in the English book, rides in the scripting passage's rewrite.
@@ -1349,3 +1360,180 @@ patch(EN, "staggered R name",
 patch(ZH, "staggered R name",
       r"""\code{run\_scm\_staggered} 为每个处理单元按各自的干预前/后时段单独拟合，并把""",
       r"""\code{nm\_run\_scm\_staggered} 为每个处理单元按各自的干预前/后时段单独拟合，并把""")
+
+# == the 0.3.0 manual rebuild (normet-py d5c851e) ==========================================
+# The rebuilt book documents the v3 engines, the benchmarks, the physics features and the
+# staged SCM backends. What this window lacks is Chronos-2 and its ICN paths; its R names
+# and its version differ, and its MCP server carries three tools more than normet-py's.
+
+patch(EN, "version", r"""{\large Version 0.3.0\par}""", r"""{\large Version 1.0.0\par}""")
+patch(ZH, "version", r"""{\large 版本 0.3.0\par}""", r"""{\large 版本 1.0.0\par}""")
+
+patch(EN, "MCP tool count",
+      r"""        exposes 26 \nm{} tools to any Model-Context-Protocol client.""",
+      r"""        exposes 29 \nm{} tools to any Model-Context-Protocol client.""")
+patch(ZH, "MCP tool count",
+      r"""        另有一个 MCP 服务器，把 26 个 \nm{} 工具开放给任何 Model Context Protocol
+        客户端。""",
+      r"""        另有一个 MCP 服务器，把 29 个 \nm{} 工具开放给任何 Model Context Protocol
+        客户端。""")
+
+patch(EN, "no Chronos-2 in the panel summary",
+      r"""        \emph{Control variates} and \emph{Block resampling} (independent or markov,
+        with the block length) are on the standard engine. With Chronos-2 loaded, a
+        \emph{Chronos mode} selector (\code{deweather} or \code{icn}) adds the ICN
+        estimate (\code{level} or \code{paired}), the log-space switch, \emph{Surprise
+        tau}, and a \emph{Draw bank} row with Save\dots/Load\dots{} buttons.""",
+      r"""        \emph{Control variates} and \emph{Block resampling} (independent or markov,
+        with the block length) are on the standard engine.""")
+patch(ZH, "no Chronos-2 in the panel summary",
+      r"""        和\emph{分块重采样}（independent 或 markov，及块长）。载入 Chronos-2 后，
+        \emph{Chronos 模式}（\code{deweather} 或 \code{icn}）再加 ICN 估计
+        （\code{level} 或 \code{paired}）、对数空间开关、\emph{意外 tau}，以及带
+        Save\dots/Load\dots\ 按钮的\emph{抽样库}一行。""",
+      r"""        和\emph{分块重采样}（independent 或 markov，及块长）。""")
+
+patch(EN, "no ICN decompose engine",
+      r"""  \item[Decompose] Emission or meteorology; an \emph{Engine} selector (\code{standard}
+        or \code{icn}, the latter for Chronos-2), a \emph{Pairwise interactions}
+        checkbox, and for meteorology the attribution and the groups""",
+      r"""  \item[Decompose] Emission or meteorology; an \emph{Engine} selector (\code{standard}),
+        a \emph{Pairwise interactions} checkbox, and for meteorology the attribution
+        and the groups""")
+patch(ZH, "no ICN decompose engine",
+      r"""  \item[分解] 排放或气象；\emph{引擎}可选 \code{standard} 或 \code{icn}（后者用于
+        Chronos-2），另有\emph{成对交互}复选框；气象分解还有归因方式和分组""",
+      r"""  \item[分解] 排放或气象；\emph{引擎}可选 \code{standard}，另有\emph{成对交互}
+        复选框；气象分解还有归因方式和分组""")
+
+patch(EN, "no ICN met engine",
+      r"""\emph{Engine} chooses \code{standard} (nested normalisations of the trained AutoML
+model) or \code{icn} (in-context group Shapley with the loaded Chronos-2 estimator,
+batched over shared weather draws, Section~\ref{sec:icntheory}). \emph{Pairwise
+interactions} adds exact second-order Grabisch--Roubens indices --- on the standard
+engine with Shapley attribution, on the ICN engine from its coalition bank --- which
+report where two variables act together more (or less) than additively.""",
+      r"""\emph{Engine} chooses \code{standard} (nested normalisations of the trained model).
+\emph{Pairwise interactions} adds exact second-order Grabisch--Roubens indices on the
+standard engine with Shapley attribution, which report where two variables act
+together more (or less) than additively.""")
+patch(ZH, "no ICN met engine",
+      r"""（第~\ref{sec:metdecomp}~节）。\emph{引擎}选 \code{standard}（对已训练的 AutoML 模型
+做嵌套归一化）或 \code{icn}（用已载入的 Chronos-2 估计器做上下文内分组 Shapley，各联盟
+共用同一批天气抽样，第~\ref{sec:icntheory}~节）。\emph{成对交互}再加上精确的二阶
+Grabisch--Roubens 指数——标准引擎在 Shapley 归因下、ICN 引擎从其联盟库算出——报告两个
+变量一起作用时比可加性多（或少）出了什么。""",
+      r"""（第~\ref{sec:metdecomp}~节）。\emph{引擎}选 \code{standard}（对已训练的模型做嵌套
+归一化）。\emph{成对交互}再加上精确的二阶 Grabisch--Roubens 指数——在 Shapley 归因下
+计算——报告两个变量一起作用时比可加性多（或少）出了什么。""")
+
+# -- the new theory text, in R's spelling ---------------------------------------------------
+patch(EN, "control variates R syntax",
+      r"""expectation. With \code{control\_variates=True} each prediction""",
+      r"""expectation. With \code{control\_variates = TRUE} each prediction""")
+patch(ZH, "control variates R syntax",
+      r"""\code{control\_variates=True} 时""", r"""\code{control\_variates = TRUE} 时""")
+patch(EN, "markov R syntax",
+      r"""\code{block\_mode="markov"} chooses each next block's start""",
+      r"""\code{block\_mode = "markov"} chooses each next block's start""")
+patch(ZH, "markov R syntax",
+      r"""这种组合。\code{block\_mode="markov"} 从池中挑""",
+      r"""这种组合。\code{block\_mode = "markov"} 从池中挑""")
+patch(EN, "dml R name",
+      r"""Section~\ref{sec:benchtheory} measure. \code{dml\_normalise}""",
+      r"""Section~\ref{sec:benchtheory} measure. \code{nm\_dml\_normalise}""")
+patch(ZH, "dml R name",
+      r"""第~\ref{sec:benchtheory}~节的合成基准所度量的。\code{dml\_normalise}""",
+      r"""第~\ref{sec:benchtheory}~节的合成基准所度量的。\code{nm\_dml\_normalise}""")
+patch(EN, "paired R syntax",
+      r"""was learned from a row inside the same episode. \code{paired="log\_ratio"} (the""",
+      r"""was learned from a row inside the same episode. \code{paired = "log\_ratio"} (the""")
+patch(ZH, "paired R syntax",
+      r"""\code{paired="log\_ratio"}（默认）""", r"""\code{paired = "log\_ratio"}（默认）""")
+patch(EN, "ox R name",
+      r"""photochemical change is attributed to the weather. \code{normalise\_ox\_invariant}
+de-weathers total""",
+      r"""photochemical change is attributed to the weather. \code{nm\_normalise\_ox\_invariant}
+de-weathers total""")
+patch(ZH, "ox R name",
+      r"""变化就被算到了天气头上。\code{normalise\_ox\_invariant} 先在摩尔单位下""",
+      r"""变化就被算到了天气头上。\code{nm\_normalise\_ox\_invariant} 先在摩尔单位下""")
+patch(EN, "regime R name",
+      r"""\code{normalise\_regime\_conditioned} handles a secondary pollutant""",
+      r"""\code{nm\_normalise\_regime\_conditioned} handles a secondary pollutant""")
+patch(ZH, "regime R name",
+      r"""\code{normalise\_regime\_conditioned} 面向天气响应""",
+      r"""\code{nm\_normalise\_regime\_conditioned} 面向天气响应""")
+patch(EN, "shapley interactions R name",
+      r"""of the dependence. \code{shapley\_interactions} computes""",
+      r"""of the dependence. \code{nm\_shapley\_interactions} computes""")
+patch(ZH, "shapley interactions R name",
+      r"""它们的依赖。\code{shapley\_interactions} 计算""",
+      r"""它们的依赖。\code{nm\_shapley\_interactions} 计算""")
+patch(EN, "n_permutations R syntax",
+      r"""(\code{n\_permutations=None}) and the same""",
+      r"""(\code{n\_permutations = NULL}) and the same""")
+patch(ZH, "n_permutations R syntax",
+      r"""（\code{n\_permutations=None}），也沿用""",
+      r"""（\code{n\_permutations = NULL}），也沿用""")
+patch(EN, "benchmark R name",
+      r"""event mask. \code{evaluate\_benchmark} scores""",
+      r"""event mask. \code{nm\_evaluate\_benchmark} scores""")
+patch(ZH, "benchmark R name",
+      r"""项和事件掩码。\code{evaluate\_benchmark} 对任何归一化序列打分""",
+      r"""项和事件掩码。\code{nm\_evaluate\_benchmark} 对任何归一化序列打分""")
+patch(EN, "physics features R name",
+      r"""\code{add\_met\_physics\_features} derives, from the standard meteorological""",
+      r"""\code{nm\_add\_met\_physics\_features} derives, from the standard meteorological""")
+patch(ZH, "physics features R name",
+      r"""再分析的气象列并不总是边界层真正响应的量。\code{add\_met\_physics\_features} 从标准""",
+      r"""再分析的气象列并不总是边界层真正响应的量。\code{nm\_add\_met\_physics\_features} 从标准""")
+patch(EN, "include_memory R syntax",
+      r"""  \item with \code{include\_memory=True}, causal first-order residence integrals""",
+      r"""  \item with \code{include\_memory = TRUE}, causal first-order residence integrals""")
+patch(ZH, "include_memory R syntax",
+      r"""  \item 设 \code{include\_memory=True} 时，给出因果一阶驻留积分""",
+      r"""  \item 设 \code{include\_memory = TRUE} 时，给出因果一阶驻留积分""")
+
+# -- Chronos-2's SCM backend, which needs the Python foundation extra ------------------------
+patch(EN, "SCM: no chronos backend",
+      r"""  \item[\code{chronos}] Zero-shot covariate-conditioned SCM: the counterfactual is a
+        Chronos-2 forecast of the treated unit conditional on the pre-cutoff record
+        and on the donors' outcomes (and optional meteorology) as known-future
+        covariates, with native predictive bands rather than donor weights. Nothing
+        is fitted on the pre-period, so the small-sample donor overfitting of the
+        other estimators cannot arise; it needs the \code{foundation} extra.
+""", "")
+patch(ZH, "SCM: no chronos backend",
+      r"""  \item[\code{chronos}] 零样本协变量条件 SCM：反事实是 Chronos-2 在处理单元干预前记录
+        和（作为已知未来协变量的）供体结果（及可选气象）条件下的预报，自带预测区间，
+        而不是供体加权组合。干预前什么都不拟合，其他估计器的小样本供体过拟合因此无从
+        发生；需要 \code{foundation} 扩展。
+""", "")
+patch(EN, "SCM fitting: no chronos",
+      r"""\code{chronos} needs the
+\code{foundation} extra; \code{deweathered} and \code{transport} are experimental.""",
+      r"""\code{deweathered} and \code{transport} are experimental.""")
+patch(ZH, "SCM fitting: no chronos",
+      r"""\code{chronos} 需要 \code{foundation} 附加包；\code{deweathered} 和 \code{transport}
+是实验性的。""", r"""\code{deweathered} 和 \code{transport} 是实验性的。""")
+patch(EN, "SCM verdict: no chronos",
+      r"""\code{mlscm}, \code{bayesian}, \code{chronos}, \code{deweathered} and \code{transport}
+are too slow to fit twice; their verdict is read from the pre-cutoff $R^2$ alone (and""",
+      r"""\code{mlscm}, \code{bayesian}, \code{deweathered} and \code{transport}
+are too slow to fit twice; their verdict is read from the pre-cutoff $R^2$ alone (and""")
+patch(ZH, "SCM verdict: no chronos",
+      r"""\code{mlscm}、\code{bayesian}、\code{chronos}、\code{deweathered} 和 \code{transport}
+太慢，拟不了两次；""",
+      r"""\code{mlscm}、\code{bayesian}、\code{deweathered} 和 \code{transport}
+太慢，拟不了两次；""")
+
+# -- the defaults appendix's ICN rows -------------------------------------------------------
+patch(EN, "defaults: no ICN rows", r"""ICN design                     & \code{ICNDesign.v1()} from the checkpoint & \code{v1()}: block 336, stride 168, 5 resamples \\
+ICN surprise / min context     & 0 (off) / --- & 0 (off) / \code{None} \\
+ICN support gate / aggregate   & 0.5 / trimmed & 0.5 / trimmed \\
+""", "")
+patch(ZH, "defaults: no ICN rows", r"""ICN 设计                       & 由检查点构建的 \code{ICNDesign.v1()} & \code{v1()}：块 336、步长 168、5 次抽样 \\
+ICN 意外加权 / 最短上下文      & 0（关）/ --- & 0（关）/ \code{None} \\
+ICN 支持度门槛 / 聚合          & 0.5 / trimmed & 0.5 / trimmed \\
+""", "")
