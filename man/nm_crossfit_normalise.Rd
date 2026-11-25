@@ -34,7 +34,9 @@ nm_crossfit_normalise(
   impute = "train_median",
   max_gap = 6L,
   circular_cols = NULL,
-  verbose = FALSE
+  verbose = FALSE,
+  block_mode = "independent",
+  control_variates = FALSE
 )
 }
 \arguments{
@@ -99,6 +101,10 @@ this cross-fit context), \code{"time_interp"}, or \code{"none"}.}
 the circle.}
 
 \item{verbose}{Emit progress logs.}
+
+\item{block_mode, control_variates}{Forwarded to \code{\link{nm_normalise}}:
+the block join mode (\code{"independent"} or \code{"markov"}; the latter
+needs \code{block_hours > 1}) and the zero-mean control variate.}
 }
 \value{
 A list of class \code{nm_crossfit_result} with elements

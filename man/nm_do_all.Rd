@@ -143,7 +143,10 @@ pool column (see \code{\link{nm_normalise}}).}
 caching is disabled. When set, a hit on a matching cache key skips training
 and normalisation entirely.}
 
-\item{...}{Additional arguments passed to underlying functions (e.g. \code{output_dir}).}
+\item{...}{Additional arguments passed to underlying functions (e.g.
+\code{output_dir}, and the normalise controls \code{block_mode} and
+\code{control_variates}; \code{block_mode = "markov"} needs
+\code{block_hours > 1}).}
 }
 \value{
 A list containing:

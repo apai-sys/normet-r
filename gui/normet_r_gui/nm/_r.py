@@ -462,7 +462,9 @@ def normalise_ox_invariant(
         df,
         o3_col=str(o3_col),
         no2_col=str(no2_col),
-        no_col=None if no_col is None else str(no_col),
+        # R's default is "NO"; the window's "(none)" arrives as None, and
+        # _rpc.call drops None kwargs, so send the empty-string no-NO sentinel.
+        no_col="" if no_col is None else str(no_col),
         covariates=list(covariates) if covariates else None,
         variables_resample=list(variables_resample) if variables_resample else None,
         unit=str(unit),

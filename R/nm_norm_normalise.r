@@ -224,6 +224,12 @@ nm_normalise <- function(df, model, verbose = TRUE, cache_dir = NULL, log_transf
                          control_variates = FALSE, block_mode = "independent", ...) {
   log <- nm_get_logger("analysis.normalise")
 
+  # Validate before the cache lookup: a cached entry written while a markov
+  # call without a usable block length was accepted must not bypass the
+  # refusal the engine now gives.
+  block_mode <- .nm_block_mode(block_mode)
+  .nm_validate_markov_blocks(block_mode, list(...)$block_hours)
+
   # --- 0. Optional Cache Check ---
   cache_key <- NULL
   if (!is.null(cache_dir)) {

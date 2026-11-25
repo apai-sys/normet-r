@@ -28,6 +28,105 @@ test_that("an invalid block_mode is refused", {
   )
 })
 
+test_that("markov needs block_hours > 1", {
+  df <- data.frame(date = nm_opt_dates(20), value = rnorm(20), w = rnorm(20))
+  # With NULL or 1 the Markov bridge never engages and the draws would be
+  # independent resampling, so the setting must not pass silently.
+  expect_error(
+    nm_opt_engine(df, function(nd) nd$w, "w", resample_vars = "w",
+      n_samples = 2, block_mode = "markov"),
+    "needs `block_hours` > 1"
+  )
+  expect_error(
+    nm_opt_engine(df, function(nd) nd$w, "w", resample_vars = "w",
+      n_samples = 2, block_mode = "markov", block_hours = 1),
+    "needs `block_hours` > 1"
+  )
+  expect_s3_class(
+    nm_opt_engine(df, function(nd) nd$w, "w", resample_vars = "w",
+      n_samples = 2, block_mode = "markov", block_hours = 2),
+    "data.frame"
+  )
+  # NULL is the package's spelling of the default; factors and named vectors
+  # reduce to the text the engine branches on.
+  expect_s3_class(
+    nm_opt_engine(df, function(nd) nd$w, "w", resample_vars = "w",
+      n_samples = 2, block_mode = NULL),
+    "data.frame"
+  )
+  expect_s3_class(
+    nm_opt_engine(df, function(nd) nd$w, "w", resample_vars = "w",
+      n_samples = 2, block_mode = factor("markov"), block_hours = 2),
+    "data.frame"
+  )
+})
+
+test_that("the pipelines refuse markov without block_hours > 1", {
+  df <- data.frame(
+    date = nm_opt_dates(96),
+    value = 2 + sin(seq_len(96) / 5),
+    t2m = cos(seq_len(96) / 7)
+  )
+  expect_error(
+    nm_do_all(df, target = "value", covariates = "t2m", n_samples = 2,
+      block_mode = "markov", verbose = FALSE),
+    "needs `block_hours` > 1"
+  )
+  expect_error(
+    nm_do_all_unc(df, target = "value", covariates = "t2m", n_samples = 2,
+      n_models = 1, block_mode = "markov", verbose = FALSE),
+    "needs `block_hours` > 1"
+  )
+  expect_error(
+    nm_crossfit_normalise(df, covariates = "t2m", n_splits = 2,
+      block_mode = "markov"),
+    "needs `block_hours` > 1"
+  )
+})
+
+test_that("the pipelines forward markov and control variates", {
+  df <- data.frame(
+    date = nm_opt_dates(96),
+    value = 2 + sin(seq_len(96) / 5),
+    t2m = cos(seq_len(96) / 7)
+  )
+  base <- list(
+    df = df,
+    target = "value",
+    covariates = "t2m",
+    n_splits = 2,
+    embargo = 0,
+    n_samples = 10,
+    block_hours = 2,
+    seed = 42,
+    verbose = FALSE
+  )
+  indep <- do.call(nm_crossfit_normalise, base)
+  markov <- do.call(nm_crossfit_normalise, c(base, list(block_mode = "markov")))
+  expect_false(identical(indep$normalised$normalised, markov$normalised$normalised))
+  cv <- do.call(nm_crossfit_normalise, c(base, list(control_variates = TRUE)))
+  expect_false(identical(indep$normalised$normalised, cv$normalised$normalised))
+
+  # The pipeline's own cross-fit branch must carry the same options.
+  cf <- nm_do_all(df, target = "value", covariates = "t2m", cross_fit = TRUE,
+    cv_folds = 2, embargo = 0, n_samples = 10, block_hours = 2, seed = 42,
+    verbose = FALSE)
+  cf_markov <- nm_do_all(df, target = "value", covariates = "t2m", cross_fit = TRUE,
+    cv_folds = 2, embargo = 0, n_samples = 10, block_hours = 2, seed = 42,
+    block_mode = "markov", verbose = FALSE)
+  expect_false(identical(cf$res$normalised, cf_markov$res$normalised))
+
+  # The uncertainty pipeline's block-bootstrap branch calls nm_normalise
+  # directly; its legacy branch goes through nm_do_all.
+  unc <- nm_do_all_unc(df, target = "value", covariates = "t2m", n_models = 1,
+    n_samples = 10, block_hours = 2, block_length = 4, seed = 42,
+    unc_method = "block_bootstrap", verbose = FALSE)
+  unc_markov <- nm_do_all_unc(df, target = "value", covariates = "t2m", n_models = 1,
+    n_samples = 10, block_hours = 2, block_length = 4, seed = 42,
+    unc_method = "block_bootstrap", block_mode = "markov", verbose = FALSE)
+  expect_false(identical(unc$res$normalised, unc_markov$res$normalised))
+})
+
 test_that("block draws keep contiguous blocks inside the pool", {
   n_pool <- 60L
   n_rows <- 100L

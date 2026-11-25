@@ -1510,6 +1510,38 @@ as a single block.
   in `tests/test_r_bridge_surfaces.py`). No R package or manual file changes, so the
   R suite/check are not rerun and there is no figure walk or PDF rebuild.
 
+## Sync with normet-py main at 8c6ee64 (PR #15: the remaining-todo audit fixes)
+
+- Vendored from normet-py `8c6ee64` (PR #15 `f620ae6`). Five files change and
+  all patches apply: `_panel_analyse.py` (the conserved-Ox NO selector gains
+  an explicit "(none)"), `_run_analyse.py` (Markov resampling needs Block
+  hours > 1, and "(none)" maps to no NO column), `scm_window.py` (the design
+  frame now carries the SCM covariates and the spillover column the staged
+  backends read), `tests/test_gui_extra.py` (the NO-combo test) and
+  `tests/test_gui_smoke.py` (the design-frame assertions).
+- Not ported (no R side): `_chronos.py`'s draw-bank `surprise_tau`, the CLI's
+  `invert-footprints` date parsing and `normalise-ox --no-col none`
+  sentinel, the MCP/agent option handling and their `test_surface_wiring.py`
+  tests; this window has no CLI and no Chronos-2 draw bank.
+- R package: `nm_normalise()`, `nm_do_all()`, `nm_do_all_unc()` and
+  `nm_crossfit_normalise()` now refuse `block_mode = "markov"` without
+  `block_hours > 1` instead of silently drawing independently;
+  `nm_do_all_unc()` and `nm_crossfit_normalise()` gain the
+  `block_mode`/`control_variates` pass-through they lacked, and
+  `nm_do_all()`'s cross-fit branch and outer cache key carry both.
+  `nm_normalise()` validates before its cache lookup, and the R bridge sends
+  `no_col = ""` when the window's NO selector says "(none)" (a `None` kwarg
+  is dropped before the RPC, which left R's default `"NO"` in force). Tests
+  are in `test-normalise-options.r` and `test_r_bridge_surfaces.py`.
+- Gates: `vendor_py_gui.py --check` **0 of 111** (against a clean `8c6ee64`
+  tree; the sibling checkout's manual sources were being edited locally);
+  GUI suite **277 passed, 1 skipped** (276 before, plus the NO-combo test);
+  R suite **FAIL 0 | ERROR 0 | WARN 72 | SKIP 0 | PASS 2367** (2355 before,
+  plus the new expectations and the forwarding comparisons);
+  `R CMD build` and `R CMD check --as-cran` **0 ERROR, 0 WARNING,
+  3 NOTEs** (the same three as before).
+- Manual: PR #15 changes no manual file, so no figure walk or PDF rebuild.
+
 ## Local setup used here
 - R 4.3 + normet installed from this repo (`R CMD INSTALL .`), lightgbm R package
   built from GitHub source (`Rscript build_r.R` in microsoft/LightGBM).

@@ -669,6 +669,16 @@
 
 ### Fixed
 
+* **`block_mode = "markov"` needs `block_hours > 1`**: with `NULL` or `1`
+  the Markov bridge never engages, so the setting was a silent no-op equal
+  to independent resampling. `nm_normalise()`, `nm_do_all()`,
+  `nm_do_all_unc()` and `nm_crossfit_normalise()` now refuse it;
+  `nm_do_all_unc()` and `nm_crossfit_normalise()` also gain the
+  `block_mode`/`control_variates` pass-through they lacked. Mirrors
+  `normet-py`'s remaining-todo audit (PR #15). The window's SCM design frame
+  now carries the meteorological covariates and the spillover exposure the
+  staged backends read, and the conserved-Ox NO selector offers an explicit
+  "(none)" entry, as normet-py's does (PR #15).
 * **`cluster` is declared**: `nm_silhouette_curve()` scores with
   `cluster::silhouette()` but the package was undeclared, so `R CMD check`
   failed its examples and tests on macOS and Windows (recommended packages

@@ -68,7 +68,8 @@ cd gui && $PY tools/vendor_py_gui.py ../../normet-py --check   # 0 of 111 would 
 cd gui && OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 $PY -m pytest -q -p no:cacheprovider tests/
 ```
 
-The GUI suite baseline is **276 passed / 1 skipped** (the PR #14 sync adds
+The GUI suite baseline is **277 passed / 1 skipped** (the PR #15 sync adds
+`test_chem_combo_offers_an_explicit_no_column`; the PR #14 sync adds
 `test_add_met_features_ingests_the_enriched_table` and its R-own forwarding test;
 the PR #12 sync adds
 `test_multisite_tdump_directories_name_their_sites`,

@@ -118,6 +118,13 @@ def test_ox_engine_returns_its_species_frame(calls):
     assert kw["no_col"] == "" and kw["unit"] == "ppb" and kw["method"] == "crossfit"
     assert list(out.species.columns)[:2] == ["O3_observed", "O3_normalised"]
     assert out.conservation_max_err == pytest.approx(1e-12)
+    # The window's "(none)" reaches the bridge as None; R's default is "NO",
+    # so the empty-string sentinel must be sent explicitly (a None kwarg is
+    # dropped before the request is written).
+    _r.normalise_ox_invariant(
+        _frame(O3=[1.0], NO2=[2.0], NO=[0.5]), no_col=None, covariates=["ws"]
+    )
+    assert seen[1][2]["no_col"] == ""
 
 
 def test_regime_engine_returns_the_conditioned_series(calls):

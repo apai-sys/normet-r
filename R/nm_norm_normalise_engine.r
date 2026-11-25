@@ -708,6 +708,38 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
 # Shared normalisation engine
 # ---------------------------------------------------------------------------
 
+# The name the engine and the draw code branch on (identical(mode, "markov")).
+# NULL is the package's default spelling; factors and named vectors reduce to
+# their text so what passes validation is what the draws honour.
+.nm_block_mode <- function(block_mode) {
+  if (is.null(block_mode)) return("independent")
+  as.character(block_mode)
+}
+
+# The Markov bridge only engages for block_hours > 1; with NULL or 1 the
+# draws are the same as independent resampling, so `block_mode = "markov"`
+# would be a silent no-op.
+.nm_validate_markov_blocks <- function(block_mode, block_hours) {
+  mode <- .nm_block_mode(block_mode)
+  if (length(mode) != 1L || is.na(mode) ||
+      !mode %in% c("independent", "markov")) {
+    stop(sprintf(
+      "`block_mode` must be 'independent' or 'markov', got '%s'.",
+      paste(mode, collapse = ", ")
+    ))
+  }
+  if (identical(mode, "markov")) {
+    bh <- suppressWarnings(as.integer(block_hours)[1])
+    if (is.null(block_hours) || is.na(bh) || bh <= 1L) {
+      stop(
+        "`block_mode = 'markov'` needs `block_hours` > 1; with NULL or 1 the ",
+        "draws are the same as independent resampling."
+      )
+    }
+  }
+  invisible(NULL)
+}
+
 # Runs one normalise() call for a backend. `predict_fn` takes a data frame and
 # returns predictions; `predictors` is the model's trained feature list.
 .nm_normalise_engine <- function(df, model, predictors, predict_fn,
@@ -735,6 +767,7 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
     stop("`back_transform` must be 'arithmetic', 'smearing', or 'geometric'.")
   }
   sampling <- match.arg(sampling, c("iid", "balanced"))
+  block_mode <- .nm_block_mode(block_mode)
   if (length(block_mode) != 1L || is.na(block_mode) ||
       !block_mode %in% c("independent", "markov")) {
     stop(sprintf(
@@ -753,6 +786,7 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
     if (is.na(bh) || bh < 1) stop("`block_hours` must be a positive integer or NULL.")
     block_hours <- bh
   }
+  .nm_validate_markov_blocks(block_mode, block_hours)
   if (!is.null(smearing_factor)) {
     sf <- suppressWarnings(as.numeric(smearing_factor))[1]
     if (is.na(sf) || !is.finite(sf) || sf <= 0) {

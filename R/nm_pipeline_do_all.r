@@ -72,7 +72,10 @@
 #' @param cache_dir Character. Directory for on-disk result caching. If NULL (default),
 #'        caching is disabled. When set, a hit on a matching cache key skips training
 #'        and normalisation entirely.
-#' @param ... Additional arguments passed to underlying functions (e.g. `output_dir`).
+#' @param ... Additional arguments passed to underlying functions (e.g.
+#'        `output_dir`, and the normalise controls `block_mode` and
+#'        `control_variates`; \code{block_mode = "markov"} needs
+#'        \code{block_hours > 1}).
 #'
 #' @return A list containing:
 #' \describe{
@@ -119,6 +122,12 @@ nm_do_all <- function(df = NULL, target = "value", backend = "lightgbm", covaria
   log <- nm_get_logger("workflow.do_all")
   start_time <- Sys.time()
 
+  # `block_mode`/`control_variates` are normalise options passed through
+  # `...`; reject a markov no-op before the model is trained rather than at
+  # the normalise step.
+  dots <- list(...)
+  .nm_validate_markov_blocks(dots$block_mode, block_hours)
+
   if (verbose) {
     log$info("Starting pipeline | backend=%s | target=%s | n_samples=%d", backend, target, n_samples)
   }
@@ -137,15 +146,22 @@ nm_do_all <- function(df = NULL, target = "value", backend = "lightgbm", covaria
     # nm_normalise(): the result depends on which variables are involved, not
     # on the order they are listed in. (nm_train_model() keeps the order now,
     # but its own cache key covers that.)
-    cache_key <- nm_config_hash(
-      nm_dataframe_hash(df, include_index = FALSE),
-      target, backend, sort(covariates), sort(resample_vars), n_samples,
-      aggregate, seed, split_method, train_fraction, model_config, log_transform,
-      impute, max_gap, embargo, cross_fit, cv_folds,
-      back_transform, smearing_factor, paired, paired_floor,
-      return_quantiles, return_mc_se, stratify_by, conditional_k,
-      conditional_on, pool_key, sampling, block_hours
-    )
+    extra_key <- list()
+    mode_dots <- .nm_block_mode(dots$block_mode)
+    if (!identical(mode_dots, "independent")) extra_key$block_mode <- mode_dots
+    if (isTRUE(dots$control_variates)) extra_key$control_variates <- TRUE
+    cache_key <- do.call(nm_config_hash, c(
+      list(
+        nm_dataframe_hash(df, include_index = FALSE),
+        target, backend, sort(covariates), sort(resample_vars), n_samples,
+        aggregate, seed, split_method, train_fraction, model_config, log_transform,
+        impute, max_gap, embargo, cross_fit, cv_folds,
+        back_transform, smearing_factor, paired, paired_floor,
+        return_quantiles, return_mc_se, stratify_by, conditional_k,
+        conditional_on, pool_key, sampling, block_hours
+      ),
+      if (length(extra_key)) list(extra_key)
+    ))
     cached <- nm_cache_load(cache_dir, cache_key)
     if (!is.null(cached)) {
       if (verbose) log$info("Cache hit (%s). Returning cached result.", cache_key)
@@ -181,7 +197,10 @@ nm_do_all <- function(df = NULL, target = "value", backend = "lightgbm", covaria
       conditional_on = conditional_on, resample_pools = resample_pools,
       resample_df = resample_df, return_quantiles = return_quantiles,
       return_mc_se = return_mc_se, sampling = sampling,
-      block_hours = block_hours, seed = seed, n_cores = n_cores,
+      block_hours = block_hours,
+      block_mode = .nm_block_mode(dots$block_mode),
+      control_variates = isTRUE(dots$control_variates),
+      seed = seed, n_cores = n_cores,
       memory_save = memory_save, cache_dir = cache_dir,
       impute = impute, max_gap = max_gap, verbose = verbose
     )
@@ -358,6 +377,10 @@ nm_do_all <- function(df = NULL, target = "value", backend = "lightgbm", covaria
 #' @param back_transform,smearing_factor,paired,paired_floor,return_quantiles,return_mc_se,stratify_by,conditional_k,conditional_on,resample_pools,sampling,block_hours
 #'        Normalisation controls forwarded to \code{\link{nm_normalise}} (see
 #'        \code{\link{nm_do_all}}).
+#' @param block_mode,control_variates Resampling controls forwarded to
+#'        \code{\link{nm_normalise}}: the block join mode (\code{"independent"}
+#'        or \code{"markov"}; the latter needs \code{block_hours > 1}) and the
+#'        zero-mean control variate. The defaults keep existing results.
 #'
 #' @return A list containing:
 #' \describe{
@@ -383,9 +406,14 @@ nm_do_all_unc <- function(df = NULL, target = "value", backend = "lightgbm", cov
                           return_quantiles = NULL, return_mc_se = FALSE,
                           stratify_by = NULL, conditional_k = NULL,
                           conditional_on = NULL, resample_pools = NULL,
-                          sampling = "iid", block_hours = NULL) {
+                          sampling = "iid", block_hours = NULL,
+                          block_mode = "independent", control_variates = FALSE) {
 
   log <- nm_get_logger("workflow.do_all_unc")
+
+  block_mode <- .nm_block_mode(block_mode)
+  .nm_validate_markov_blocks(block_mode, block_hours)
+  control_variates <- isTRUE(control_variates)
 
   weighted_method <- tolower(as.character(weighted_method)[1])
   if (!weighted_method %in% c("r2", "rmse", "inv_mse", "uniform")) {
@@ -543,7 +571,8 @@ nm_do_all_unc <- function(df = NULL, target = "value", backend = "lightgbm", cov
         return_mc_se = return_mc_se, stratify_by = stratify_by,
         conditional_k = conditional_k, conditional_on = conditional_on,
         resample_pools = resample_pools, sampling = sampling,
-        block_hours = block_hours
+        block_hours = block_hours, control_variates = control_variates,
+        block_mode = block_mode
       )
       if (!any(oob_mask)) df_eval_i$set <- "testing"
       stats_i <- tryCatch(
@@ -589,7 +618,8 @@ nm_do_all_unc <- function(df = NULL, target = "value", backend = "lightgbm", cov
         conditional_k = conditional_k, conditional_on = conditional_on,
         resample_pools = resample_pools, resample_df = resample_df,
         return_quantiles = return_quantiles, return_mc_se = return_mc_se,
-        sampling = sampling, block_hours = block_hours, seed = s,
+        sampling = sampling, block_hours = block_hours,
+        control_variates = control_variates, block_mode = block_mode, seed = s,
         n_cores = n_cores, memory_save = memory_save,
         impute = impute, max_gap = max_gap,
         verbose = isTRUE(verbose) && i == 1L
@@ -624,7 +654,8 @@ nm_do_all_unc <- function(df = NULL, target = "value", backend = "lightgbm", cov
           return_quantiles = return_quantiles, return_mc_se = return_mc_se,
           stratify_by = stratify_by, conditional_k = conditional_k,
           conditional_on = conditional_on, resample_pools = resample_pools,
-          sampling = sampling, block_hours = block_hours
+          sampling = sampling, block_hours = block_hours,
+          control_variates = control_variates, block_mode = block_mode
         ),
         error = function(e) structure(list(message = conditionMessage(e)),
                                       class = "nm_member_error")

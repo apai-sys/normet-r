@@ -157,6 +157,9 @@
 #' @param stratify_by,conditional_k,conditional_on,resample_pools,resample_df,return_quantiles,return_mc_se,sampling,block_hours
 #'   Forwarded to \code{\link{nm_normalise}} on each fold's validation
 #'   block.
+#' @param block_mode,control_variates Forwarded to \code{\link{nm_normalise}}:
+#'   the block join mode (\code{"independent"} or \code{"markov"}; the latter
+#'   needs \code{block_hours > 1}) and the zero-mean control variate.
 #' @param seed Random seed. Each fold's model is fitted with
 #'   \code{seed + k}; its normalisation uses \code{seed}.
 #' @param n_cores Workers for resampling.
@@ -196,7 +199,12 @@ nm_crossfit_normalise <- function(df, target = "value", covariates,
                                   n_cores = NULL, memory_save = FALSE,
                                   cache_dir = NULL, impute = "train_median",
                                   max_gap = 6L, circular_cols = NULL,
-                                  verbose = FALSE) {
+                                  verbose = FALSE,
+                                  block_mode = "independent",
+                                  control_variates = FALSE) {
+  block_mode <- .nm_block_mode(block_mode)
+  .nm_validate_markov_blocks(block_mode, block_hours)
+  control_variates <- isTRUE(control_variates)
   if (missing(covariates) || length(covariates) == 0) {
     stop("`covariates` must be a non-empty character vector.")
   }
@@ -300,7 +308,9 @@ nm_crossfit_normalise <- function(df, target = "value", covariates,
         NULL
       },
       paired = paired, paired_floor = paired_floor, sampling = sampling,
-      block_hours = block_hours, memory_save = memory_save,
+      block_hours = block_hours, control_variates = control_variates,
+      block_mode = block_mode,
+      memory_save = memory_save,
       cache_dir = cache_dir, verbose = FALSE
     )
     norm_k$fold <- as.integer(k - 1L)

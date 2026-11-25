@@ -44,7 +44,9 @@ nm_do_all_unc(
   conditional_on = NULL,
   resample_pools = NULL,
   sampling = "iid",
-  block_hours = NULL
+  block_hours = NULL,
+  block_mode = "independent",
+  control_variates = FALSE
 )
 }
 \arguments{
@@ -117,6 +119,11 @@ Student-t interval around the ensemble mean).}
 
 \item{back_transform, smearing_factor, paired, paired_floor, return_quantiles, return_mc_se, stratify_by, conditional_k, conditional_on, resample_pools, sampling, block_hours}{Normalisation controls forwarded to \code{\link{nm_normalise}} (see
 \code{\link{nm_do_all}}).}
+
+\item{block_mode, control_variates}{Resampling controls forwarded to
+\code{\link{nm_normalise}}: the block join mode (\code{"independent"}
+or \code{"markov"}; the latter needs \code{block_hours > 1}) and the
+zero-mean control variate. The defaults keep existing results.}
 }
 \value{
 A list containing:
