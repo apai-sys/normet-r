@@ -1581,6 +1581,30 @@ as a single block.
   after 3 passes); `test_manual.py` **2 passed**; GUI suite **277 passed,
   1 skipped** as before (manual-only sync). The R package is untouched.
 
+## Sync with normet-py main at e25e8dc (the post-0.3.0 manual audit)
+
+- Vendored from normet-py `e25e8dc` ("docs(manual): correct the post-0.3.0
+  audit findings in both books"). Manual-only: `normet_manual.tex` and
+  `normet_manual_zh.tex` change; no GUI module and no test changes.
+- The corrected passages carry over: FLAML is a trial-bounded search (30
+  trials; LightGBM 6 in the window, 50 in the library) with the
+  `time_budget`/`max_iter` rule, the model caption names 30 trials, the
+  result tabs follow workflow order, `ICNDesign` is exported as
+  `foundation.ICNDesign` with both presets and the defaults table entry, and
+  the SCM placebo caption explains Abadie's RMSPE-ratio line (treated
+  115.65, rank 53 of 54, p = 0.981) as not being the verdict.
+- Re-anchored 23 patch bindings (EN and ZH) to the corrected source text. The
+  Chinese conformal term is 保形 throughout, including the API table row that
+  the R-side patch rewrites (`nm_scm_diagnostics`,
+  `nm_conformal_effect_interval`); one 共形 had survived there and is fixed.
+- The Chronos-2/ICN removals and the R spellings still apply unchanged. The
+  captions keep this window's own R-run numbers, so no figure walk was needed
+  and the figures are unchanged.
+- Gates: `vendor_py_gui.py --check` **0 of 111**; books rebuilt **EN 68
+  pages, ZH 69 pages** (both settled after 3 passes); `test_manual.py`
+  **2 passed**; GUI suite **277 passed, 1 skipped** as before (manual-only
+  sync). The R package is untouched.
+
 ## Local setup used here
 - R 4.3 + normet installed from this repo (`R CMD INSTALL .`), lightgbm R package
   built from GitHub source (`Rscript build_r.R` in microsoft/LightGBM).

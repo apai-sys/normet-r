@@ -915,12 +915,12 @@ Data        & overview, cycles, wind and pollution roses, statistics; rows left 
 Model       & verdict, statistics table, parity plot, feature importance, walk-forward CV & Train model; Walk-forward CV \\
 Normalise   & observed and normalised series, the quantile band, their cycles & Run normalisation \\
 Decompose   & the emission or meteorological components, the cycles & Run decomposition \\
-Rolling     & the mean of the rolling windows, with their spread & Run rolling normalisation \\
 Multi-scale & the scale-space cascade and the energy in each band & Multi-scale \\
 Trend       & the tested series with its Theil--Sen line, or its segments and marked break, the verdict and the p value & Trend analysis \\
 Events      & the anomaly-score strip with the flagged windows shaded, and the event table & Find events \\
-PDP         & one partial-dependence panel per variable & Compute PDP \\
 Uncertainty & the per-date spread stacked by source (weather, model, interaction) and the median's shares & Uncertainty decomposition \\
+Rolling     & the mean of the rolling windows, with their spread & Run rolling normalisation \\
+PDP         & one partial-dependence panel per variable & Compute PDP \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -1180,7 +1180,7 @@ A single random split flatters the model: every test hour's neighbours sit in th
 training rows, so an autocorrelated series can be forecast locally without being
 forecast well. \emph{Walk-forward CV} checks that number: the same backend retrains on
 an expanding window and scores the block of hours immediately after it, five times by
-default (\emph{CV folds}); it takes the training budget once per fold. The tab gains a
+default (\emph{CV folds}); it repeats the search once per fold. The tab gains a
 \emph{View} selector between the split's figures and the folds --- a bar of $R^2$ per
 fold with the split's value drawn across the bars, and a table of each fold's test
 window, its size and its $R^2$, RMSE and mean bias. When the split's line sits well
@@ -1419,8 +1419,8 @@ the ensemble on average does not. The three summands sum to the total per-date
 variance exactly --- an identity the package pins in a test --- so the
 attribution cannot quietly stop adding up. The \emph{Member backend} chooses how each member
 is trained: \code{lightgbm} (the default: a fast random search with the Model
-page's budget as its trials) or \code{h2o} (an H2O AutoML search per member,
-at that member's model count each; needs Java and the h2o R package).
+page's \emph{Search trials} as its trial count) or \code{h2o} (an H2O AutoML search
+per member, each with that many models; needs Java and the h2o R package).
 
 The \tab{Uncertainty} tab (Figure~\ref{fig:uncertainty}) stacks the per-date
 variance, weather under model under interaction, the line over the stack the
@@ -1653,8 +1653,12 @@ should report the spread, not one number.
 
 \screenshot{ui_scm_placebo.png}{Placebo in space for the ULEZ: no donor's placebo effect
 comes near MY1's, so $p = 1/54 = 0.019$, the smallest 53 placebos allow. Every placebo is
-fitted by the same estimator, so this comparison is fair even where the pre-period fit
-is not informative.}{fig:scmplacebo}
+fitted by the same estimator, so the effect comparison is fair even where the pre-period
+fit is not informative. The screenshot's second line reports Abadie's RMSPE-ratio test:
+the treated post/pre RMSPE ratio is 115.65, rank 53 of 54 ($p = 0.981$). It divides by
+the pre-cutoff RMSPE; MY1's is 0.16 against 0.001--0.045 for every placebo (MY1 is the
+one unit above every donor), so it ranks MY1 low even though its post-cutoff effect is
+the largest. The verdict reads the placebo-effect comparison, not this line.}{fig:scmplacebo}
 
 \screenshot{ui_scm_bands.png}{Jackknife bands: the effect is recomputed 53 times, leaving
 out one donor each time. The mean post-cutoff effect is $-18.15$~\ugm{}, and the band
@@ -2040,7 +2044,7 @@ references.}{fig:methods}
 
 \section{Configurations and history}\label{sec:config}
 \tab{File $\rightarrow$ Save Config\ldots} writes every setting of the panel to JSON ---
-target, predictors, backend, split, budget, estimators, seed, and every step's settings
+target, predictors, backend, split, search trials, estimators, seed, and every step's settings
 --- and \tab{Load Config\ldots} sets the panel from one; the data are not part of it.
 \tab{File $\rightarrow$ Run History\ldots} lists every run with its time, task, target, backend, rows and a
 detail (the held-out $R^2$ for a training run, the samples for a normalisation).
@@ -2271,8 +2275,8 @@ text size and the report's language are kept in the settings store with the rest
         \code{date}. Panel data (several units) belongs in the SCM Studio.
   \item[The model's verdict is red] The predictors do not explain the target. Check that
         the meteorology is ticked and on the same time base as the target, raise the
-        search trials, or try H2O. Normalising with a poor model returns little more than
-        the observed series.
+        search trials, or try H2O. Normalising with a poor model returns little
+        more than the observed series.
   \item[A meteorological column is not ticked] Only the names in
         Section~\ref{sec:columns} are recognised; tick others by hand, on the \tab{Data}
         and \tab{Normalise} pages.

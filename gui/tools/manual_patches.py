@@ -102,7 +102,7 @@ assistant over the Model Context Protocol (Chapter~\ref{ch:script}). The window 
 down each call it makes, so an analysis done by clicking can be saved as an R script that
 repeats it (Section~\ref{sec:commandlog}). The window is normet-py's, the same screen for
 screen; what it runs is R.""")
-patch(EN, "features: training", r"""  \item AutoML training with FLAML (an estimator search within a time budget) or a
+patch(EN, "features: training", r"""  \item AutoML training with FLAML (an estimator search over a fixed number of trials) or a
         tuned LightGBM, with the held-out fit reported as $R^2$, RMSE and nine
         further statistics.""", r"""  \item Training with LightGBM (a random hyperparameter search) or H2O AutoML (an
         algorithm search over a set number of models), with the held-out fit reported
@@ -116,9 +116,8 @@ patch(EN, "features: no Chronos-2", r"""  \item Zero-shot de-weathering with the
 patch(EN, "figures made by", r"""The figures are screenshots of the real window, made by
 \code{docs/manual/make\_figures.py} on the record""", r"""The figures are screenshots of the real window, made by
 \code{gui/tools/walk\_gui.py} on the record""")
-patch(EN, "a run of your own", r"""A run of your own will differ in the last digit or two: the AutoML
-search is bounded by wall-clock time, so it does not visit exactly the same candidates
-twice.""", r"""A run of your own should match them closely: both searches are bounded by a
+patch(EN, "a run of your own", r"""A run of your own reproduces these numbers: the search is bounded by trials rather than
+wall-clock time, and the split and the Monte-Carlo draws are seeded.""", r"""A run of your own should match them closely: both searches are bounded by a
 count and every draw is seeded, though LightGBM's threads may move a last digit.""")
 
 # -- installation: R and the package, then the window --------------------------------------
@@ -261,7 +260,7 @@ Data set & Contents & Used for \\
 """)
 
 # -- the interface: R's functions, R's backends, Cancel ends R --------------------------------
-patch(EN, "model page", r"""  \item[Model] Backend, split, training fraction, time budget (or search trials),
+patch(EN, "model page", r"""  \item[Model] Backend, split, training fraction, search trials,
         estimators, seed; for Chronos-2 the device and fine-tuning instead
         (Chapter~\ref{ch:train}).""", r"""  \item[Model] Backend, split, training fraction, search trials (or, for H2O, the model
         count and the algorithms), seed (Chapter~\ref{ch:train}).""")
@@ -335,7 +334,7 @@ break are in the figure; the per-segment table and the verdict above it are the
 Trend tab's.}{fig:trend_breaks}""")
 patch(EN, "task clock", r"""Where the task says how far it has come
 --- the rolling windows, the decomposition's steps, LightGBM's trials, the receptor times
-HYSPLIT runs, FLAML's time budget --- the progress bar fills with it,""", r"""Where the task says how far it has come
+HYSPLIT runs, FLAML's trials --- the progress bar fills with it,""", r"""Where the task says how far it has come
 --- R reports the Monte-Carlo batches, the rolling windows, the decomposition's steps,
 LightGBM's trials and the receptor times HYSPLIT runs; for H2O the window estimates from
 its model count --- the progress bar fills with it,""")
@@ -378,14 +377,14 @@ patch(EN, "train runs", r"""\emph{Train model} runs \code{build\_model} --- prep
 patch(EN, "model table", r"""is \code{modStats} for the training rows, the testing rows and all rows""",
       r"""is \code{nm\_modStats} for the training rows, the testing rows and all rows""")
 patch(EN, "importance", r"""importance (split counts for LightGBM).""", r"""importance (each predictor's share of LightGBM's gain).""")
-patch(EN, "model caption", r"""\screenshot{ui_model.png}{MY1 trained with FLAML (LightGBM, 30~s budget, random split):
-on the 1,448 held-out hours $R^2 = 0.900$ and RMSE $= 8.00$~\ugm{}, against $1.000$ on
-the 4,345 training hours. Wind direction and speed, the boundary-layer height and the
-trend carry the most splits.}{fig:model}""", fill(r"""\screenshot{ui_model.png}{MY1 trained with LightGBM (10 search trials, random split):
+patch(EN, "model caption", r"""\screenshot{ui_model.png}{MY1 trained with FLAML (LightGBM, 30 search trials, random
+split): on the 1,448 held-out hours $R^2 = 0.900$ and RMSE $= 8.00$~\ugm{}, against
+$1.000$ on the 4,345 training hours. Wind speed and direction, relative humidity and the
+boundary-layer height carry the most splits.}{fig:model}""", fill(r"""\screenshot{ui_model.png}{MY1 trained with LightGBM (10 search trials, random split):
 on the @test_n@ held-out hours $R^2 = @test_r2@$ and RMSE $= @test_rmse@$~\ugm{}, against
 $@train_r2@$ on the @train_n@ training hours. The calendar --- the day of the year, the trend
 and the hour --- and the wind direction carry the most gain.}{fig:model}"""))
-patch(EN, "a poor fit", r"""moderate or poor model, try more predictors, a longer budget or more estimators.""",
+patch(EN, "a poor fit", r"""moderate or poor model, try more predictors, more search trials or more estimators.""",
       r"""moderate or poor model, try more predictors, more search trials, or H2O.""")
 passage(EN, "no Chronos-2 settings", r"""\section{Chronos-2}\label{sec:chronosui}""",
         r"""% ============================ 7. NORMALISATION ================================""", "")
@@ -631,10 +630,10 @@ same tools.
 """)
 
 # -- appendices ------------------------------------------------------------------------------------
-patch(EN, "defaults: training", r"""FLAML time budget              & 60 s & 90 s \\
+patch(EN, "defaults: training", r"""FLAML search trials            & 30 & 30 \\
 FLAML estimators               & lgbm & lgbm \\
 FLAML metric                   & $R^2$ & $R^2$ \\
-LightGBM search trials         & 20 & --- \\""", r"""LightGBM search trials         & 20 & 50, each scored by 5-fold CV \\
+LightGBM search trials         & 6 & 50 \\""", r"""LightGBM search trials         & 20 & 50, each scored by 5-fold CV \\
 H2O search models              & 5, 600 s safety cap & ---, 60 s cap \\
 H2O algorithms                 & GBM & GBM \\""")
 patch(EN, "defaults: samples", r"""Normalisation samples          & 300 (Chronos-2: 8) & 300 (Chronos-2: 8) \\""",
@@ -647,8 +646,8 @@ patch(EN, "files: settings", r"""Window geometry, appearance, language, Assistan
 patch(EN, "files: jobs", r"""MCP jobs                     & \code{\$NORMET\_MCP\_HOME}, default \code{\textasciitilde/.normet/mcp} \\
 Chronos-2 weights            & the Hugging Face cache \\""", r"""MCP jobs                     & \code{\$NORMET\_MCP\_HOME}, default \code{\textasciitilde/.normet/mcp-r} \\
 Each call into R, its tables and models & a temporary folder, removed when the window closes \\""")
-patch(EN, "trouble: red model", r"""the meteorology is ticked and on the same time base as the target, lengthen the
-        budget, or add estimators.""", r"""the meteorology is ticked and on the same time base as the target, raise the
+patch(EN, "trouble: red model", r"""the meteorology is ticked and on the same time base as the target, ask for more
+        search trials, or add estimators.""", r"""the meteorology is ticked and on the same time base as the target, raise the
         search trials, or try H2O.""")
 patch(EN, "trouble: R", r"""  \item[``'rdata' is required but not installed''] \emph{Find stations} reads the UK
         archives with \code{rdata}, part of the \code{data} extra:
@@ -671,7 +670,7 @@ patch(EN, "trouble: similarity", r"""Placebo in space and by other estimators, o
         longer pre-period.""")
 patch(EN, "trouble: cancel", r"""  \item[A task runs too long] \emph{Cancel} frees the window at once; the computation
         finishes in the background and its result is discarded. Lower the samples, the
-        budget, or the number of variables decomposed.""", r"""  \item[A task runs too long] \emph{Cancel} stops it, and the R process running it. Lower
+        search trials, or the number of variables decomposed.""", r"""  \item[A task runs too long] \emph{Cancel} stops it, and the R process running it. Lower
         the samples, the search trials, or the number of variables decomposed.""")
 patch(EN, "trouble: failed", r"""  \item[A task failed] The dialog shows its last line; the full traceback is in the
         \tab{Log} dock.""", r"""  \item[A task failed] The dialog shows R's error; the full traceback is in the
@@ -755,7 +754,7 @@ patch(ZH, "calls into R", r"""窗口里的每一个操作，背后都是对 \nm{
 （第\ref{ch:script}章）。窗口会记下自己做过的每一次调用，所以点出来的分析也能存成一个
 R 脚本，原样重跑（第~\ref{sec:commandlog}~节）。窗口就是 normet-py 的窗口，逐屏相同；
 它运行的则是 R。""")
-patch(ZH, "features: training", r"""  \item AutoML 训练：FLAML 在墙钟\emph{预算}内搜索估计器，或使用调参的 LightGBM；以
+patch(ZH, "features: training", r"""  \item AutoML 训练：FLAML 在固定\emph{搜索次数}内搜索估计器，或使用调参的 LightGBM；以
         $R^2$、RMSE 及另外九项统计量报告留出集上的拟合。""",
       r"""  \item 训练：LightGBM（随机超参数搜索），或 H2O AutoML 在固定\emph{模型数}内搜索算法；以
         $R^2$、RMSE 及另外九项统计量报告留出集上的拟合。""")
@@ -765,8 +764,8 @@ patch(ZH, "features: no Chronos-2", r"""  \item 用 Chronos-2 时间序列基础
 """, "")
 patch(ZH, "figures made by", r"""书中的图都是真实窗口的截图，由 \code{docs/manual/make\_figures.py} 在 \nm{} 自带的记录上""",
       r"""书中的图都是真实窗口的截图，由 \code{gui/tools/walk\_gui.py} 在 \nm{} 自带的记录上""")
-patch(ZH, "a run of your own", r"""跑出来的结果会在最后一两位上不同：AutoML 搜索以墙钟时间为界，两次访问的候选模型不会完全
-一样。""",
+patch(ZH, "a run of your own", r"""跑出来的结果应与这些数字一致：搜索以试验次数而不是墙钟时间为界，划分和蒙特卡洛抽样又都有
+种子。""",
       r"""跑出来的结果应当非常接近：两种搜索都以次数为界，且每次抽样都带有种子，只是 LightGBM
 的多线程可能改变最后一位。""")
 
@@ -861,9 +860,9 @@ patch(ZH, "noise fits", r"""把处理序列换成随机噪声，5 个供体拟�
 20 个得 0.69，53 个得 0.997；经典 SCM 拿 40 个随机游走供体拟合 12 个月，打乱的序列也能得
 0.60。因此""", r"""把处理序列换成随机噪声，5 个供体拟出 $R^2 = 0.06$，
 20 个得 0.81，53 个得 0.999。因此""")
-patch(ZH, "conformal", r"""  \item[共形区间] \code{conformal\_effect\_interval} 给出干预后平均效应的有限样本区间
+patch(ZH, "conformal", r"""  \item[保形区间] \code{conformal\_effect\_interval} 给出干预后平均效应的有限样本区间
         （Chernozhukov、W\"uthrich 和 Zhu，2021）；\code{rmspe\_ratio\_test} 给出 Abadie""",
-      r"""  \item[共形区间] \code{nm\_conformal\_effect\_interval} 给出干预后平均效应的有限样本区间
+      r"""  \item[保形区间] \code{nm\_conformal\_effect\_interval} 给出干预后平均效应的有限样本区间
         （Chernozhukov、W\"uthrich 和 Zhu，2021）；\code{nm\_rmspe\_ratio\_test} 给出 Abadie""")
 
 patch(ZH, "my1", r"""（即下表
@@ -889,7 +888,7 @@ passage(ZH, "data sets", r"""论文里的真实记录随包提供，脚本中这
 \end{center}
 """)
 
-patch(ZH, "model page", r"""  \item[模型] 后端、划分、训练集比例、时间预算（或搜索次数）、估计器、随机种子；换到
+patch(ZH, "model page", r"""  \item[模型] 后端、划分、训练集比例、搜索次数、估计器、随机种子；换到
         Chronos-2 则是设备和微调（第\ref{ch:train}章）。""", r"""  \item[模型] 后端、划分、训练集比例、搜索次数（H2O 则为模型数和算法）、随机种子
         （第\ref{ch:train}章）。""")
 patch(ZH, "run buttons", r"""训练模型 / 载入 Chronos-2 & 一张表，至少勾选一个预测变量 & \code{build\_model} \\
@@ -941,7 +940,7 @@ patch(ZH, "trend breaks caption",
 斜率 +0.13049 每天（95\,\% [0.12433, 0.13641]），第 2 段放缓到 +0.00835 每天（95\,\% [0.00696, 0.00972]）。
 图上方的评估结论和每段一行的表格，就是\tab{趋势}标签页的内容。}{fig:trend_breaks}""")
 patch(ZH, "task clock", r"""任务能报进度时——滚动窗口、分解的各步、LightGBM 的各次试验、HYSPLIT 的各个受体时刻、FLAML
-的时间预算——进度条跟着走，""", r"""任务能报进度时——R 报告蒙特卡罗的各批、滚动窗口、分解的各步、LightGBM 的各次
+的搜索次数——进度条跟着走，""", r"""任务能报进度时——R 报告蒙特卡罗的各批、滚动窗口、分解的各步、LightGBM 的各次
 试验和 HYSPLIT 的各个受体时刻；H2O 则由窗口按模型数估算——进度条跟着走，""")
 patch(ZH, "cancel", r"""取消会\emph{放弃}该任务：窗口
 立刻空出来，但计算停不下来，它会在后台跑完，结果丢掉。""", r"""取消会停止该任务：执行它的 R 进程连同它启动的东西（比如一次 HYSPLIT 运行）
@@ -975,12 +974,12 @@ patch(ZH, "train runs", r"""\emph{训练模型}运行 \code{build\_model}——�
       r"""\emph{训练模型}运行 \code{nm\_build\_model}——准备数据、划分、搜索——""")
 patch(ZH, "model table", r"""表格是训练行、测试行和全部行的 \code{modStats}""", r"""表格是训练行、测试行和全部行的 \code{nm\_modStats}""")
 patch(ZH, "importance", r"""条形图是模型的特征重要性（LightGBM 为分裂次数）。""", r"""条形图是模型的特征重要性（各预测变量在 LightGBM 增益中所占的份额）。""")
-patch(ZH, "model caption", r"""\screenshot{ui_model.png}{用 FLAML（LightGBM，30~s 预算，随机划分）训练 MY1：在 1,448 个
+patch(ZH, "model caption", r"""\screenshot{ui_model.png}{用 FLAML（LightGBM，30 次搜索，随机划分）训练 MY1：在 1,448 个
 留出小时上 $R^2 = 0.900$、RMSE $= 8.00$~\ugm{}，而在 4,345 个训练小时上为 $1.000$。
-风向风速、边界层高度和趋势承担了最多的分裂。}{fig:model}""", fill(r"""\screenshot{ui_model.png}{用 LightGBM（10 次搜索，随机划分）训练 MY1：在 @test_n@ 个
+风速风向、相对湿度和边界层高度承担了最多的分裂。}{fig:model}""", fill(r"""\screenshot{ui_model.png}{用 LightGBM（10 次搜索，随机划分）训练 MY1：在 @test_n@ 个
 留出小时上 $R^2 = @test_r2@$、RMSE $= @test_rmse@$~\ugm{}，而在 @train_n@ 个训练小时上为 $@train_r2@$。
 日历——一年中的第几天、趋势和小时——以及风向承担了最多的增益。}{fig:model}"""))
-patch(ZH, "a poor fit", r"""试试更多预测变量、更长的预算或更多估计器。""", r"""试试更多预测变量、更多搜索次数，或用 H2O。""")
+patch(ZH, "a poor fit", r"""试试更多预测变量、更多搜索次数或更多估计器。""", r"""试试更多预测变量、更多搜索次数，或用 H2O。""")
 passage(ZH, "no Chronos-2 settings", r"""\section{Chronos-2}\label{sec:chronosui}""",
         r"""% ============================ 7. NORMALISATION ================================""", "")
 
@@ -1144,7 +1143,7 @@ curves <- nm_pdp(df_prep, model, var_list = c("ws", "temp"))
 \code{nm\_run\_scm}, \code{nm\_scm\_all} & 一次合成控制；把每个单元都当作处理单元 \\
 \code{nm\_placebo\_in\_space}, \code{nm\_placebo\_in\_time} & 安慰剂检验 \\
 \code{nm\_uncertainty\_bands}, \code{nm\_effect\_bands\_space} & 刀切法/自助法区间和安慰剂区间 \\
-\code{nm\_scm\_diagnostics}, \code{nm\_conformal\_effect\_interval} & 拟合诊断；共形区间 \\
+\code{nm\_scm\_diagnostics}, \code{nm\_conformal\_effect\_interval} & 拟合诊断；保形区间 \\
 \code{nm\_bayesian\_scm}      & 贝叶斯 SCM \\
 \code{nm\_detect\_events}, \code{nm\_anomaly\_scores} & 归一化序列中的事件 \\
 \code{nm\_plot\_normalise}, \code{nm\_plot\_decomposition\_stack}, \code{nm\_plot\_scm\_dashboard} & 图（ggplot2） \\
@@ -1186,10 +1185,10 @@ claude mcp add normet -- Rscript -e "normet::nm_mcp_server()"     # Claude Code
 
 """)
 
-patch(ZH, "defaults: training", r"""FLAML 时间预算                 & 60 s & 90 s \\
+patch(ZH, "defaults: training", r"""FLAML 搜索次数                 & 30 & 30 \\
 FLAML 估计器                   & lgbm & lgbm \\
 FLAML 指标                     & $R^2$ & $R^2$ \\
-LightGBM 搜索次数              & 20 & --- \\""", r"""LightGBM 搜索次数              & 20 & 50，每次 5 折交叉验证 \\
+LightGBM 搜索次数              & 6 & 50 \\""", r"""LightGBM 搜索次数              & 20 & 50，每次 5 折交叉验证 \\
 H2O 搜索模型数                 & 5，600 s 安全阀 & ---，60 s 上限 \\
 H2O 算法                       & GBM & GBM \\""")
 patch(ZH, "defaults: samples", r"""归一化抽样次数                 & 300（Chronos-2：8） & 300（Chronos-2：8） \\""",
@@ -1203,7 +1202,7 @@ patch(ZH, "files: jobs", r"""MCP 任务                       & \code{\$NORMET\_
 Chronos-2 权重                 & Hugging Face 缓存 \\""", r"""MCP 任务                       & \code{\$NORMET\_MCP\_HOME}，默认 \code{\textasciitilde/.normet/mcp-r} \\
 每次对 R 的调用及其表格和模型  & 一个临时文件夹，窗口关闭时删除 \\""")
 patch(ZH, "trouble: red model", r"""检查气象是否已勾选、与目标的时间基准
-        是否一致，延长预算，或加入估计器。""", r"""检查气象是否已勾选、与目标的时间基准
+        是否一致，增加搜索次数，或加入估计器。""", r"""检查气象是否已勾选、与目标的时间基准
         是否一致，增加搜索次数，或改用 H2O。""")
 patch(ZH, "trouble: R", r"""  \item[“'rdata' is required but not installed”] \emph{查找站点}用 \code{rdata} 读取英国
         档案，它属于 \code{data} 扩展：\code{pip install "normet[data]"}。安装包已包含它。""",
@@ -1219,7 +1218,7 @@ patch(ZH, "trouble: no Chronos-2", r"""  \item[滚动和 PDP 被禁用] 它们�
 patch(ZH, "trouble: similarity", r"""或者用更少、更精选的供体（相似度排序可以帮忙），或者
         更长的干预前时段。""", r"""或者用更少、更精选的供体，或者更长的干预前时段。""")
 patch(ZH, "trouble: cancel", r"""  \item[任务运行太久] \emph{取消}立刻释放窗口；计算在后台跑完，结果被丢弃。减少抽样次数、
-        预算或分解的变量数。""", r"""  \item[任务运行太久] \emph{取消}停止它，连同运行它的 R 进程。减少抽样次数、搜索次数或
+        搜索次数或分解的变量数。""", r"""  \item[任务运行太久] \emph{取消}停止它，连同运行它的 R 进程。减少抽样次数、搜索次数或
         分解的变量数。""")
 patch(ZH, "trouble: failed", r"""  \item[任务失败] 对话框显示最后一行；完整回溯在\tab{日志}停靠窗里。""",
       r"""  \item[任务失败] 对话框显示 R 的错误；完整回溯在\tab{日志}停靠窗里。""")
@@ -1298,10 +1297,10 @@ patch(EN, "unc run-buttons row",
       r"""Uncertainty decomposition & an AutoML model & \code{decompose\_uncertainty} \\""",
       r"""Uncertainty decomposition & a model & \code{nm\_decompose\_uncertainty} \\""")
 patch(EN, "unc member backend",
-      r"""page's budget as its trials) or \code{flaml} (an AutoML search per member, at
-that member's budget each).""",
-      r"""page's budget as its trials) or \code{h2o} (an H2O AutoML search per member,
-at that member's model count each; needs Java and the h2o R package).""")
+      r"""page's \emph{Search trials} as its trial count) or \code{flaml} (an AutoML search per
+member, each with that many trials).""",
+      r"""page's \emph{Search trials} as its trial count) or \code{h2o} (an H2O AutoML search
+per member, each with that many models; needs Java and the h2o R package).""")
 patch(EN, "unc numbers",
       r"""the median spread is 95\,\% met resampling, 4\,\% the interaction and 1\,\%
 model form --- the fitted model is nearly certain about what the weather does,""",
@@ -1333,7 +1332,7 @@ patch(ZH, "unc run-buttons row",
       r"""不确定度分解          & 一个 AutoML 模型 & \code{decompose\_uncertainty} \\""",
       r"""不确定度分解          & 一个模型 & \code{nm\_decompose\_uncertainty} \\""")
 patch(ZH, "unc member backend",
-      r"""\code{flaml}（每个成员各跑一次 AutoML 搜索，各花各的预算）。""",
+      r"""\code{flaml}（每个成员各跑一次 AutoML 搜索，次数相同）。""",
       r"""\code{h2o}（每个成员各跑一次 H2O AutoML 搜索，各用各的模型数；需要 Java 与 h2o R 包）。""")
 patch(ZH, "unc numbers",
       r"""中位总离散里 95\,\% 来自气象重采样，交互 4\,\%，模型
@@ -1529,11 +1528,11 @@ patch(ZH, "SCM verdict: no chronos",
 太慢，拟不了两次；""")
 
 # -- the defaults appendix's ICN rows -------------------------------------------------------
-patch(EN, "defaults: no ICN rows", r"""ICN design                     & \code{ICNDesign.v1()} from the checkpoint & \code{v1()}: block 336, stride 168, 5 resamples \\
+patch(EN, "defaults: no ICN rows", r"""ICN design                     & \code{ICNDesign.v1()} from the checkpoint & \code{ICNDesign()}: block 168, stride 168, forward, 20 resamples; \code{v1()}: block 336, stride 168, bidirectional, 5 \\
 ICN surprise / min context     & 0 (off) / --- & 0 (off) / \code{None} \\
 ICN support gate / aggregate   & 0.5 / trimmed & 0.5 / trimmed \\
 """, "")
-patch(ZH, "defaults: no ICN rows", r"""ICN 设计                       & 由检查点构建的 \code{ICNDesign.v1()} & \code{v1()}：块 336、步长 168、5 次抽样 \\
+patch(ZH, "defaults: no ICN rows", r"""ICN 设计                       & 由检查点构建的 \code{ICNDesign.v1()} & \code{ICNDesign()}：块 168、步长 168、单向、20 次抽样；\code{v1()} 预置：块 336、步长 168、双向、5 次 \\
 ICN 意外加权 / 最短上下文      & 0（关）/ --- & 0（关）/ \code{None} \\
 ICN 支持度门槛 / 聚合          & 0.5 / trimmed & 0.5 / trimmed \\
 """, "")
