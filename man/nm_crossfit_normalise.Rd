@@ -36,7 +36,10 @@ nm_crossfit_normalise(
   circular_cols = NULL,
   verbose = FALSE,
   block_mode = "independent",
-  control_variates = FALSE
+  control_variates = FALSE,
+  method = "auto",
+  n_strata = 160L,
+  return_discretisation_band = FALSE
 )
 }
 \arguments{
@@ -105,6 +108,9 @@ the circle.}
 \item{block_mode, control_variates}{Forwarded to \code{\link{nm_normalise}}:
 the block join mode (\code{"independent"} or \code{"markov"}; the latter
 needs \code{block_hours > 1}) and the zero-mean control variate.}
+
+\item{method, n_strata, return_discretisation_band}{Fast-track integration
+controls forwarded to \code{\link{nm_normalise}} on every fold.}
 }
 \value{
 A list of class \code{nm_crossfit_result} with elements

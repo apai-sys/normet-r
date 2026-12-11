@@ -35,7 +35,10 @@ nm_decompose(
   include_diagnostics = FALSE,
   return_uncertainty = FALSE,
   scale = "additive",
-  log_transform = FALSE
+  log_transform = FALSE,
+  normalise_method = "auto",
+  n_strata = 160L,
+  return_discretisation_band = FALSE
 )
 }
 \arguments{
@@ -109,6 +112,11 @@ for \code{method = "emission"}).}
 \item{exact_base, include_diagnostics, return_uncertainty, scale, log_transform}{Forwarded to \code{\link{nm_decom_met}} or
 \code{\link{nm_decom_emi}}; \code{exact_base} applies to
 \code{method = "emission"} only. See those functions.}
+
+\item{normalise_method, n_strata, return_discretisation_band}{Fast-track
+integration controls forwarded to \code{\link{nm_decom_emi}} /
+\code{\link{nm_decom_met}} and their \code{\link{nm_normalise}}
+calls.}
 }
 \value{
 A data frame with the decomposed components.

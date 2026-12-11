@@ -40,6 +40,12 @@ nm_do_all(
   sampling = "iid",
   block_hours = NULL,
   cache_dir = NULL,
+  normalise_method = "standard",
+  dml_cutoff_days = 90,
+  dml_n_harmonics = 2L,
+  method = "auto",
+  n_strata = 160L,
+  return_discretisation_band = FALSE,
   ...
 )
 }
@@ -142,6 +148,27 @@ pool column (see \code{\link{nm_normalise}}).}
 \item{cache_dir}{Character. Directory for on-disk result caching. If NULL (default),
 caching is disabled. When set, a hit on a matching cache key skips training
 and normalisation entirely.}
+
+\item{normalise_method}{De-weathering engine: \code{"standard"} (default) or
+\code{"dml"} (dispatches to \code{\link{nm_dml_normalise}}).}
+
+\item{dml_cutoff_days}{Low-pass smoothness cutoff in days forwarded to
+\code{\link{nm_dml_normalise}} when \code{normalise_method = "dml"}.
+Default 90.}
+
+\item{dml_n_harmonics}{Optional number of slow cosine harmonics forwarded to
+\code{\link{nm_dml_normalise}} when \code{normalise_method = "dml"}.
+Default 2L.}
+
+\item{method}{Integration method forwarded to \code{\link{nm_normalise}}:
+\code{"auto"} (default), \code{"fast"}, \code{"quantized"}, or
+\code{"mc"}.}
+
+\item{n_strata}{Integer >= 2 (default 160L). Number of tail-refined weather
+strata for fast-track normalisation.}
+
+\item{return_discretisation_band}{Logical. Default FALSE. When TRUE on the
+fast track, appends a per-date \code{discretisation_band} column.}
 
 \item{...}{Additional arguments passed to underlying functions (e.g.
 \code{output_dir}, and the normalise controls \code{block_mode} and

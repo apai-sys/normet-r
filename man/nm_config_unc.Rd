@@ -9,7 +9,10 @@ nm_config_unc(
   n_models = 10,
   confidence_level = 0.95,
   weighted_method = "r2",
-  cleanup_every = 5
+  cleanup_every = 5,
+  unc_method = "legacy",
+  ci_method = "quantile",
+  block_length = NULL
 )
 }
 \arguments{
@@ -19,9 +22,16 @@ nm_config_unc(
 
 \item{confidence_level}{The confidence level for uncertainty estimation.}
 
-\item{weighted_method}{Method for model weighting ("r2" or "rmse").}
+\item{weighted_method}{Method for model weighting ("r2", "rmse", "inv_mse", or "uniform").}
 
 \item{cleanup_every}{Frequency of H2O memory cleanup.}
+
+\item{unc_method}{Ensemble strategy: \code{"legacy"}, \code{"block_bootstrap"}, or
+\code{"crossfit_ensemble"}.}
+
+\item{ci_method}{Confidence-interval method: \code{"quantile"} or \code{"student_t"}.}
+
+\item{block_length}{Optional block length for \code{unc_method = "block_bootstrap"}.}
 }
 \value{
 A named list of configuration options for \code{nm_do_all_unc}.

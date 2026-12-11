@@ -36,7 +36,10 @@ nm_rolling(
   cache_dir = NULL,
   include_summary = FALSE,
   refit_per_window = FALSE,
-  min_pool_rows = 30
+  min_pool_rows = 30,
+  method = "auto",
+  n_strata = 160L,
+  return_discretisation_band = FALSE
 )
 }
 \arguments{
@@ -103,6 +106,9 @@ full-record model.}
 
 \item{min_pool_rows}{Windows with fewer rows than this are counted and a
 warning reports how many of them there were. Default 30.}
+
+\item{method, n_strata, return_discretisation_band}{Fast-track integration
+controls forwarded to every \code{\link{nm_normalise}} call.}
 }
 \value{
 A data frame with one row per timestamp and one column per rolling

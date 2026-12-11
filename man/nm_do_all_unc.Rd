@@ -46,7 +46,13 @@ nm_do_all_unc(
   sampling = "iid",
   block_hours = NULL,
   block_mode = "independent",
-  control_variates = FALSE
+  control_variates = FALSE,
+  normalise_method = "standard",
+  dml_cutoff_days = 90,
+  dml_n_harmonics = 2L,
+  method = "auto",
+  n_strata = 160L,
+  return_discretisation_band = FALSE
 )
 }
 \arguments{
@@ -124,6 +130,12 @@ Student-t interval around the ensemble mean).}
 \code{\link{nm_normalise}}: the block join mode (\code{"independent"}
 or \code{"markov"}; the latter needs \code{block_hours > 1}) and the
 zero-mean control variate. The defaults keep existing results.}
+
+\item{normalise_method, dml_cutoff_days, dml_n_harmonics, method, n_strata, return_discretisation_band}{Engine and fast-track integration controls forwarded to
+\code{\link{nm_do_all}}, \code{\link{nm_crossfit_normalise}}, or
+\code{\link{nm_normalise}} (see \code{\link{nm_do_all}}).
+\code{normalise_method = "dml"} is supported under
+\code{unc_method = "legacy"}.}
 }
 \value{
 A list containing:

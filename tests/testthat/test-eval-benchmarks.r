@@ -1,10 +1,12 @@
-# Synthetic ground-truth benchmarks (F1-F5): nm_make_synthetic_benchmark and
-# nm_evaluate_benchmark. The generators follow normet-py's eval/benchmarks.py.
-# R's RNG is not numpy's, so these tests assert structure, exact-truth
-# identities and reproducibility rather than Python's draw values.
+# Synthetic ground-truth benchmarks (F1-F6): nm_make_synthetic_benchmark,
+# nm_benchmark_interaction_diagnostics and nm_evaluate_benchmark. The
+# generators follow normet-py's eval/benchmarks.py. R's RNG is not numpy's,
+# so random tests assert structure, exact-truth identities and
+# reproducibility, while deterministic tests pin formulas to normet-py.
 
 families <- c(
-  "F1_additive", "F2_multiplicative", "F3_titration", "F4_nonstationary", "F5_transport"
+  "F1_additive", "F2_multiplicative", "F3_titration", "F4_nonstationary",
+  "F5_transport", "F6_interaction_dial"
 )
 
 test_that("every family has the documented structure and perfect truth recovers", {
@@ -31,13 +33,15 @@ test_that("every family has the documented structure and perfect truth recovers"
     expect_identical(
       names(scores),
       c("nrmse_pct", "bias_pct", "event_recovery_pct", "absorption_pct",
-        "wrf_linear", "pearson_r")
+        "wrf_linear", "pearson_r", "cf_r2", "factual_copy_r2")
     )
     expect_lt(scores$nrmse_pct, 1e-8)
     expect_lt(abs(scores$bias_pct), 1e-8)
     expect_equal(scores$event_recovery_pct, 100, tolerance = 1e-6)
     expect_equal(scores$absorption_pct, 0, tolerance = 1e-6)
     expect_equal(scores$pearson_r, 1, tolerance = 1e-6)
+    expect_equal(scores$cf_r2, 1, tolerance = 1e-6)
+    expect_lt(scores$factual_copy_r2, 1)
     # The weather covariates explain the observation error, not the estimate's.
     expect_equal(scores$wrf_linear, 1, tolerance = 1e-8)
   }
@@ -265,16 +269,185 @@ test_that("the scorer aligns by date and rejects bad input", {
   expect_error(nm_make_synthetic_benchmark("F1_additive", freq = "monthly"), "freq")
 })
 
-test_that("the shorthand family names map onto the F1-F5 mechanisms", {
+test_that("the shorthand family names map onto the F1-F6 mechanisms", {
   aliases <- c(
     additive = "F1_additive", multiplicative = "F2_multiplicative",
     ox_nox = "F3_titration", trend_break = "F4_nonstationary",
-    transport = "F5_transport"
+    transport = "F5_transport", interaction_dial = "F6_interaction_dial"
   )
   for (alias in names(aliases)) {
     bm <- nm_make_synthetic_benchmark(alias, n_days = 7, seed = 1)
     expect_identical(bm$family, unname(aliases[alias]))
   }
+})
+
+test_that("general sub-daily freq strings honour t_end = t0 + n_days - step", {
+  bm_6h <- nm_make_synthetic_benchmark("F1_additive", n_days = 10, freq = "6h", seed = 5)
+  expect_equal(nrow(bm_6h$df), 40L)
+  expect_equal(nrow(bm_6h$truth), 40L)
+  expect_equal(format(bm_6h$df$date[1L], "%Y-%m-%d %H:%M", tz = "UTC"), "2023-01-01 00:00")
+  expect_equal(format(bm_6h$df$date[40L], "%Y-%m-%d %H:%M", tz = "UTC"), "2023-01-10 18:00")
+  expect_equal(as.numeric(difftime(bm_6h$df$date[2L], bm_6h$df$date[1L], units = "hours")), 6)
+
+  bm_3h <- nm_make_synthetic_benchmark("F1_additive", n_days = 10, freq = "3h", seed = 5)
+  expect_equal(nrow(bm_3h$df), 80L)
+  expect_equal(format(bm_3h$df$date[80L], "%Y-%m-%d %H:%M", tz = "UTC"), "2023-01-10 21:00")
+
+  bm_30m <- nm_make_synthetic_benchmark("F1_additive", n_days = 10, freq = "30min", seed = 5)
+  expect_equal(nrow(bm_30m$df), 480L)
+  expect_equal(format(bm_30m$df$date[480L], "%Y-%m-%d %H:%M", tz = "UTC"), "2023-01-10 23:30")
+
+  bm_1h <- nm_make_synthetic_benchmark("F1_additive", n_days = 10, freq = "1h", seed = 5)
+  expect_equal(nrow(bm_1h$df), 240L)
+
+  expect_error(nm_make_synthetic_benchmark("F1_additive", n_days = 10, freq = "0h"), "freq")
+  expect_error(nm_make_synthetic_benchmark("F1_additive", n_days = 10, freq = "bad"), "freq")
+})
+
+test_that("F6_interaction_dial varies interaction rho monotonically and supports floor clipping", {
+  bm_0 <- nm_make_synthetic_benchmark(
+    "F6_interaction_dial", n_days = 45, noise_sd = 0.8, seed = 21, interaction_lambda = 0.0
+  )
+  bm_half <- nm_make_synthetic_benchmark(
+    "F6_interaction_dial", n_days = 45, noise_sd = 0.8, seed = 21, interaction_lambda = 0.5
+  )
+  bm_1 <- nm_make_synthetic_benchmark(
+    "F6_interaction_dial", n_days = 45, noise_sd = 0.8, seed = 21, interaction_lambda = 1.0
+  )
+  bm_clip <- nm_make_synthetic_benchmark(
+    "F6_interaction_dial", n_days = 45, noise_sd = 0.8, seed = 21,
+    interaction_lambda = 1.0, floor_clip_quantile = 0.20
+  )
+
+  expect_equal(bm_0$metadata$interaction_lambda, 0.0)
+  expect_equal(bm_clip$metadata$floor_clip_quantile, 0.20)
+  expect_gt(bm_clip$metadata$floor_value, 0.5)
+  expect_true(all(bm_clip$df$value >= bm_clip$metadata$floor_value - 1e-12))
+
+  d_0 <- nm_benchmark_interaction_diagnostics(bm_0, n_draws = 128, seed = 0)
+  d_half <- nm_benchmark_interaction_diagnostics(bm_half, n_draws = 128, seed = 0)
+  d_1 <- nm_benchmark_interaction_diagnostics(bm_1, n_draws = 128, seed = 0)
+  d_clip <- nm_benchmark_interaction_diagnostics(bm_clip, n_draws = 128, seed = 0)
+
+  expected_diag_keys <- c(
+    "family", "rho_raw", "rho_log", "oracle_no_outcome_r2", "factual_copy_r2",
+    "ideal_residual_r2_raw", "ideal_residual_r2_log", "floor_saturation_rate"
+  )
+  expect_identical(names(d_0), expected_diag_keys)
+  expect_lt(d_0$rho_raw, 0.01)
+  expect_gt(d_half$rho_raw, d_0$rho_raw)
+  expect_gt(d_1$rho_raw, d_half$rho_raw)
+  expect_gt(d_1$rho_raw, d_0$rho_raw + 0.05)
+  expect_gte(d_clip$floor_saturation_rate, 0.18)
+  expect_gt(d_0$ideal_residual_r2_raw, d_0$factual_copy_r2)
+
+  # F3 titration and F5 transport also run cleanly through interaction diagnostics.
+  bm_f3 <- nm_make_synthetic_benchmark("F3_titration", n_days = 20, seed = 5)
+  d_f3 <- nm_benchmark_interaction_diagnostics(bm_f3, n_draws = 64, seed = 0)
+  expect_identical(d_f3$family, "F3_titration")
+  expect_true(is.finite(d_f3$rho_raw) && d_f3$rho_raw >= 0)
+
+  bm_f5 <- nm_make_synthetic_benchmark("F5_transport", n_days = 20, seed = 5)
+  d_f5 <- nm_benchmark_interaction_diagnostics(bm_f5, n_draws = 64, seed = 0)
+  expect_identical(d_f5$family, "F5_transport")
+  expect_lt(d_f5$rho_raw, 0.01)
+
+  expect_error(
+    nm_make_synthetic_benchmark("F6_interaction_dial", interaction_lambda = 1.5),
+    "interaction_lambda"
+  )
+  expect_error(
+    nm_make_synthetic_benchmark("F6_interaction_dial", floor_clip_quantile = 1.0),
+    "floor_clip_quantile"
+  )
+})
+
+test_that("evaluate_benchmark pins cf_r2, factual_copy_r2 and shuffle_control against normet-py", {
+  # Pin internal helpers against normet-py main reference outputs.
+  y_true <- c(10, 20, 30, 40, 50, 60)
+  y_est <- c(11, 19, 32, 38, 51, 59)
+  y_obs <- c(15, 14, 37, 33, 58, 52)
+  Z <- matrix(c(10, 20, 30, 12, 26, 41, 15, 34, 55), nrow = 3, ncol = 3)
+  expect_equal(normet:::.nm_bench_r2_score(y_true, y_est), 0.9931428571428571, tolerance = 1e-12)
+  expect_equal(normet:::.nm_bench_r2_score(y_true, y_obs), 0.836, tolerance = 1e-12)
+  expect_equal(
+    normet:::.nm_bench_anova_interaction_ratio(Z),
+    0.07082551594746717,
+    tolerance = 1e-12
+  )
+  expect_equal(
+    normet:::.nm_bench_anova_interaction_ratio(log1p(pmax(Z, 0))),
+    0.005980882722433595,
+    tolerance = 1e-12
+  )
+
+  # Deterministic fixed benchmark pinned against normet-py main evaluate_benchmark.
+  dates <- seq(from = as.POSIXct("2023-01-01 00:00:00", tz = "UTC"), by = 6 * 3600, length.out = 10)
+  df_fixed <- data.frame(
+    date = dates,
+    ws = seq(2, 8, length.out = 10),
+    wd = seq(100, 280, length.out = 10),
+    t2m = seq(5, 20, length.out = 10),
+    rh = seq(50, 80, length.out = 10),
+    blh = seq(300, 1200, length.out = 10),
+    ssrd = seq(0, 500, length.out = 10),
+    sp = rep(1013.25, 10),
+    tp = c(0, 0, 0.5, 1.0, 0, 0, 0.2, 0, 0, 0)
+  )
+  ch <- normet:::.nm_bench_weather_channels(df_fixed)
+  base <- seq(35, 45, length.out = 10)
+  ev_mask <- c(FALSE, FALSE, FALSE, FALSE, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE)
+  emi <- ifelse(ev_mask, 0.7 * base, base)
+  obs <- 0.5 * (emi + ch$weather_add) + 0.5 * (emi * ch$phi_dil)
+  truth_fixed <- data.frame(
+    date = dates,
+    observed = obs,
+    emission_true = emi,
+    baseline_true = base,
+    weather_true = 0.5 * ch$weather_add + 0.5 * emi * (ch$phi_dil - 1.0),
+    event_mask = ev_mask
+  )
+  met_covs <- c("ws", "wd", "t2m", "rh", "blh", "ssrd", "sp", "tp")
+  bm_fixed <- structure(
+    list(
+      family = "F6_interaction_dial",
+      df = df_fixed,
+      truth = truth_fixed,
+      covariates = met_covs,
+      met_covariates = met_covs,
+      target = "value",
+      event_start = dates[5L],
+      event_end = dates[8L],
+      metadata = list(interaction_lambda = 0.5, floor_value = 0.5, event_reduction_pct = -30.0)
+    ),
+    class = "nm_synthetic_benchmark"
+  )
+  res_fixed <- data.frame(date = dates, normalised = 0.9 * emi + 2.0)
+  ev <- nm_evaluate_benchmark(bm_fixed, res_fixed)
+  expect_equal(ev$nrmse_pct, 4.799837068907851, tolerance = 1e-10)
+  expect_equal(ev$bias_pct, -4.49793672627235, tolerance = 1e-10)
+  expect_equal(ev$event_recovery_pct, 90.0, tolerance = 1e-10)
+  expect_equal(ev$absorption_pct, 10.0, tolerance = 1e-10)
+  expect_equal(ev$wrf_linear, 0.9978989050932309, tolerance = 1e-10)
+  expect_equal(ev$pearson_r, 1.0, tolerance = 1e-10)
+  expect_equal(ev$cf_r2, 0.9179250911832478, tolerance = 1e-10)
+  expect_equal(ev$factual_copy_r2, -1.2425938402470655, tolerance = 1e-10)
+  expect_false("shuffle_control_r2" %in% names(ev))
+
+  # shuffle_control = TRUE adds shuffle_control_r2, is seed-reproducible and preserves caller RNG.
+  bm <- nm_make_synthetic_benchmark("F6_interaction_dial", n_days = 30, interaction_lambda = 0.0, seed = 21)
+  truth_est <- data.frame(normalised = bm$truth$emission_true, date = bm$truth$date)
+  set.seed(123)
+  u_before <- stats::runif(1)
+  set.seed(123)
+  s1 <- nm_evaluate_benchmark(bm, truth_est, shuffle_control = TRUE, seed = 4)
+  u_after <- stats::runif(1)
+  s2 <- nm_evaluate_benchmark(bm, truth_est, shuffle_control = TRUE, seed = 4)
+  expect_equal(u_after, u_before)
+  expect_identical(s1$shuffle_control_r2, s2$shuffle_control_r2)
+  expect_gt(s1$cf_r2, 0.99)
+  expect_gt(s1$cf_r2, s1$factual_copy_r2)
+  expect_gt(s1$cf_r2, s1$shuffle_control_r2)
 })
 
 test_that("print summarises the benchmark", {

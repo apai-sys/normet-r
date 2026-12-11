@@ -19,6 +19,9 @@ nm_normalise_auto(
   verbose = TRUE,
   return_history = FALSE,
   return_mc_se = FALSE,
+  method = "mc",
+  n_strata = 160L,
+  return_discretisation_band = FALSE,
   ...
 )
 }
@@ -64,6 +67,15 @@ useful for visualising/auditing the convergence path (e.g. the
 \item{return_mc_se}{Logical. If TRUE, append a per-date \code{mc_se} column
 (the Monte Carlo standard error of the cumulative mean over batches).
 Default FALSE.}
+
+\item{method}{Integration method forwarded to each batch's \code{\link[=nm_normalise]{nm_normalise()}}
+call. Defaults to \code{"mc"} because \code{nm_normalise_auto()} estimates
+convergence across independent Monte Carlo batches.}
+
+\item{n_strata}{Integer >= 2 (default 160L), forwarded to \code{\link[=nm_normalise]{nm_normalise()}}.}
+
+\item{return_discretisation_band}{Logical. Default FALSE, forwarded to
+\code{\link[=nm_normalise]{nm_normalise()}}.}
 
 \item{...}{Additional arguments forwarded to each batch's \code{\link[=nm_normalise]{nm_normalise()}}
 call (e.g. \code{n_cores}, \code{replace}, \code{memory_save},

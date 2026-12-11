@@ -229,6 +229,16 @@ nm_generate_resampled <- function(df, resample_vars, replace, seed, resample_df,
 #'        successive contiguous weather blocks are joined when
 #'        \code{block_hours > 1}. Non-default values join the cache key.
 #'        See \code{\link{nm_normalise_lgb}}.
+#' @param method Integration method: \code{"auto"} (default; selects
+#'        deterministic stratified quantisation when compatible and falls back
+#'        to Monte Carlo otherwise), \code{"fast"} / \code{"quantized"}, or
+#'        \code{"mc"}. Non-default values join the cache key.
+#' @param n_strata Integer >= 2 (default 160L). Number of tail-refined weather
+#'        strata used by the fast-track integrator. Non-default values join the
+#'        cache key.
+#' @param return_discretisation_band Logical. Default FALSE. When TRUE on the
+#'        fast track, appends a per-date \code{discretisation_band} sensitivity
+#'        column. Joins the cache key when TRUE.
 #' @param ... Additional arguments passed to the implementation function
 #'        (e.g., `n_samples`, `aggregate`, `resample_vars` for H2O).
 #'
@@ -256,8 +266,21 @@ nm_generate_resampled <- function(df, resample_vars, replace, seed, resample_df,
 #'
 #' @export
 nm_normalise <- function(df, model, verbose = TRUE, cache_dir = NULL, log_transform = FALSE,
-                         control_variates = FALSE, block_mode = "independent", ...) {
+                         control_variates = FALSE, block_mode = "independent",
+                         method = "auto", n_strata = 160L,
+                         return_discretisation_band = FALSE, ...) {
   log <- nm_get_logger("analysis.normalise")
+
+  if (missing(method) && !is.null(.nm_normalise_scoped_opts$method)) {
+    method <- .nm_normalise_scoped_opts$method
+  }
+  if (missing(n_strata) && !is.null(.nm_normalise_scoped_opts$n_strata)) {
+    n_strata <- .nm_normalise_scoped_opts$n_strata
+  }
+  if (missing(return_discretisation_band) &&
+      !is.null(.nm_normalise_scoped_opts$return_discretisation_band)) {
+    return_discretisation_band <- .nm_normalise_scoped_opts$return_discretisation_band
+  }
 
   # Validate before the cache lookup: a cached entry written while a markov
   # call without a usable block length was accepted must not bypass the
@@ -265,6 +288,10 @@ nm_normalise <- function(df, model, verbose = TRUE, cache_dir = NULL, log_transf
   dots_early <- list(...)
   block_mode <- .nm_block_mode(block_mode)
   .nm_validate_markov_blocks(block_mode, dots_early$block_hours)
+  method_spec <- .nm_validate_normalise_method(method, n_strata)
+  method <- method_spec$method
+  n_strata <- method_spec$n_strata
+  return_discretisation_band <- isTRUE(return_discretisation_band)
   if (!is.null(dots_early$return_quantiles) && length(dots_early$return_quantiles) > 0L) {
     .nm_quantile_column_names(dots_early$return_quantiles)
   }
@@ -343,6 +370,9 @@ nm_normalise <- function(df, model, verbose = TRUE, cache_dir = NULL, log_transf
     option_key <- list()
     if (isTRUE(control_variates)) option_key$control_variates <- TRUE
     if (!identical(block_mode, "independent")) option_key$block_mode <- block_mode
+    if (!identical(method, "auto")) option_key$method <- method
+    if (!identical(n_strata, 160L)) option_key$n_strata <- n_strata
+    if (isTRUE(return_discretisation_band)) option_key$discretisation_band <- TRUE
     cache_key <- do.call(nm_config_hash, c(
       list(
         key_dots,
@@ -369,7 +399,8 @@ nm_normalise <- function(df, model, verbose = TRUE, cache_dir = NULL, log_transf
     result <- nm_normalise_h2o(
       df = df, model = model, verbose = verbose,
       log_transform = log_transform, control_variates = control_variates,
-      block_mode = block_mode, ...
+      block_mode = block_mode, method = method, n_strata = n_strata,
+      return_discretisation_band = return_discretisation_band, ...
     )
 
   } else if (!is.null(model_backend) && model_backend == "lightgbm") {
@@ -377,7 +408,8 @@ nm_normalise <- function(df, model, verbose = TRUE, cache_dir = NULL, log_transf
     result <- nm_normalise_lgb(
       df = df, model = model, verbose = verbose,
       log_transform = log_transform, control_variates = control_variates,
-      block_mode = block_mode, ...
+      block_mode = block_mode, method = method, n_strata = n_strata,
+      return_discretisation_band = return_discretisation_band, ...
     )
 
   } else {
@@ -436,9 +468,9 @@ nm_normalise <- function(df, model, verbose = TRUE, cache_dir = NULL, log_transf
 #' @param resample_pools Named list of data frames, or NULL (default): extra
 #'   pools some resampled variables are drawn from instead of
 #'   \code{resample_df}; see \code{\link{nm_normalise_lgb}}.
-#' @param conditional_on,conditional_k,stratify_by,back_transform,smearing_factor,return_mc_se,paired,paired_floor,sampling,block_hours,block_mode,control_variates,log_transform
-#'   v2 options, forwarded to the shared normalisation engine; see
-#'   \code{\link{nm_normalise_lgb}} for their meaning.
+#' @param conditional_on,conditional_k,stratify_by,back_transform,smearing_factor,return_mc_se,paired,paired_floor,sampling,block_hours,block_mode,control_variates,log_transform,method,n_strata,return_discretisation_band
+#'   v2 and fast-track options, forwarded to the shared normalisation engine;
+#'   see \code{\link{nm_normalise_lgb}} for their meaning.
 #'
 #' @return A data frame (if aggregated or small raw) or file paths (if disk offloading).
 #' @export
@@ -455,7 +487,9 @@ nm_normalise_h2o <- function(df, model, resample_vars = NULL,
                              sampling = "iid", block_hours = NULL,
                              block_mode = "independent",
                              control_variates = FALSE,
-                             log_transform = FALSE) {
+                             log_transform = FALSE,
+                             method = "auto", n_strata = 160L,
+                             return_discretisation_band = FALSE) {
 
   log <- nm_get_logger("analysis.normalise.h2o")
   nm_require("h2o", hint = "install.packages('h2o')")
@@ -539,7 +573,9 @@ nm_normalise_h2o <- function(df, model, resample_vars = NULL,
     control_variates = control_variates, log_transform = log_transform,
     batch_size = samples_per_batch, cl = cl, cores_limit = 2L,
     output_dir = if (!aggregate) output_dir else NULL,
-    file_format = file_format
+    file_format = file_format,
+    method = method, n_strata = n_strata,
+    return_discretisation_band = return_discretisation_band
   )
 }
 
@@ -652,11 +688,22 @@ nm_normalise_h2o <- function(df, model, resample_vars = NULL,
 #' @param batch_size Integer, or NULL (default). Samples per batch; NULL
 #'   derives it from the frame's footprint when \code{memory_save=TRUE} and
 #'   uses one batch otherwise.
+#' @param method Integration method: \code{"auto"} (default; selects
+#'   deterministic stratified quantisation when compatible and falls back to
+#'   Monte Carlo otherwise), \code{"fast"} / \code{"quantized"}, or
+#'   \code{"mc"}.
+#' @param n_strata Integer >= 2 (default 160L). Number of tail-refined weather
+#'   strata used by the fast-track integrator.
+#' @param return_discretisation_band Logical. If TRUE on the fast track,
+#'   appends a per-date \code{discretisation_band} sensitivity column. Default
+#'   FALSE.
 #'
 #' @return A data frame with normalised results. If \code{return_quantiles}
 #'   is set, includes one \code{qXXX} column per requested quantile. If
 #'   \code{paired} is set, includes \code{factual}, \code{weather_effect}
 #'   and \code{paired}. If \code{return_mc_se} is set, includes \code{mc_se}.
+#'   If \code{return_discretisation_band} is set on the fast track, includes
+#'   \code{discretisation_band}.
 #' @export
 nm_normalise_lgb <- function(df, model, resample_vars = NULL,
                              n_samples = 300, replace = TRUE,
@@ -673,7 +720,9 @@ nm_normalise_lgb <- function(df, model, resample_vars = NULL,
                              sampling = "iid", block_hours = NULL,
                              block_mode = "independent",
                              control_variates = FALSE,
-                             log_transform = FALSE, batch_size = NULL) {
+                             log_transform = FALSE, batch_size = NULL,
+                             method = "auto", n_strata = 160L,
+                             return_discretisation_band = FALSE) {
   nm_require("data.table")
   nm_require("lightgbm")
 
@@ -695,7 +744,8 @@ nm_normalise_lgb <- function(df, model, resample_vars = NULL,
     paired = paired, paired_floor = paired_floor, sampling = sampling,
     block_hours = block_hours, block_mode = block_mode,
     control_variates = control_variates, log_transform = log_transform,
-    batch_size = batch_size
+    batch_size = batch_size, method = method, n_strata = n_strata,
+    return_discretisation_band = return_discretisation_band
   )
 }
 
@@ -757,6 +807,12 @@ nm_normalise_lgb <- function(df, model, resample_vars = NULL,
 #' @param return_mc_se Logical. If TRUE, append a per-date `mc_se` column
 #'   (the Monte Carlo standard error of the cumulative mean over batches).
 #'   Default FALSE.
+#' @param method Integration method forwarded to each batch's [nm_normalise()]
+#'   call. Defaults to `"mc"` because `nm_normalise_auto()` estimates
+#'   convergence across independent Monte Carlo batches.
+#' @param n_strata Integer >= 2 (default 160L), forwarded to [nm_normalise()].
+#' @param return_discretisation_band Logical. Default FALSE, forwarded to
+#'   [nm_normalise()].
 #' @param ... Additional arguments forwarded to each batch's [nm_normalise()]
 #'        call (e.g. `n_cores`, `replace`, `memory_save`,
 #'        `feature_names`, `back_transform`, `paired`, `sampling`,
@@ -783,6 +839,9 @@ nm_normalise_auto <- function(df, model, resample_vars = NULL,
                               verbose = TRUE,
                               return_history = FALSE,
                               return_mc_se = FALSE,
+                              method = "mc",
+                              n_strata = 160L,
+                              return_discretisation_band = FALSE,
                               ...) {
   # NOTE: `seed` is varied per batch below (seed + total_n) so each batch
   # draws an independent Monte-Carlo resample. Without this, every batch
@@ -793,6 +852,10 @@ nm_normalise_auto <- function(df, model, resample_vars = NULL,
   # via `...` -- it is intercepted below and ignored if supplied that way.
   dots <- list(...)
   dots$seed <- NULL
+  method_spec <- .nm_validate_normalise_method(method, n_strata)
+  method <- method_spec$method
+  n_strata <- method_spec$n_strata
+  return_discretisation_band <- isTRUE(return_discretisation_band)
 
   # Log-scale geometric back-transforms accumulate in log1p space so the
   # final expm1(mean) is invariant to batch_size and agrees with a single
@@ -849,6 +912,7 @@ nm_normalise_auto <- function(df, model, resample_vars = NULL,
   }
 
   # --- 2. Main Loop ---
+  last_band <- NULL
   while (total_n < max_samples) {
     # === Step A: Run Batch (Aggregate = TRUE) ===
     # seed = seed + total_n varies every batch (matches nm_rolling's
@@ -863,12 +927,18 @@ nm_normalise_auto <- function(df, model, resample_vars = NULL,
           n_samples = batch_size,
           aggregate = TRUE,
           seed = seed + total_n,
-          verbose = FALSE
+          verbose = FALSE,
+          method = method,
+          n_strata = n_strata,
+          return_discretisation_band = return_discretisation_band
         ), dots))
       },
       error = function(e) stop("Batch simulation failed: ", e$message))
 
     data.table::setDT(batch_res)
+    if (return_discretisation_band && "discretisation_band" %in% names(batch_res)) {
+      last_band <- batch_res[, .(date, discretisation_band)]
+    }
 
     # === Step B: Update Accumulators ===
     # batch_res$normalised is the mean of `batch_size` samples -- one batch
@@ -964,6 +1034,11 @@ nm_normalise_auto <- function(df, model, resample_vars = NULL,
       se_final <- rep(NA_real_, nrow(accumulator_dt))
     }
     final_data[, mc_se := se_final]
+  }
+  if (return_discretisation_band && !is.null(last_band)) {
+    band_aligned <- last_band$discretisation_band[match(final_data$date, last_band$date)]
+    if (is_log_geom_auto) band_aligned <- exp(mean_final) * band_aligned
+    data.table::set(final_data, j = "discretisation_band", value = band_aligned)
   }
   data.table::setDF(final_data)
 

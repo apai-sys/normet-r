@@ -797,11 +797,17 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
                                  control_variates = FALSE,
                                  log_transform = FALSE, batch_size = NULL,
                                  cl = NULL, cores_limit = 4L,
-                                 output_dir = NULL, file_format = "parquet") {
+                                 output_dir = NULL, file_format = "parquet",
+                                 method = "auto", n_strata = 160L,
+                                 return_discretisation_band = FALSE) {
   log <- nm_get_logger("analysis.normalise")
   nm_require("data.table")
 
   # --- Option validation -------------------------------------------------
+  method_spec <- .nm_validate_normalise_method(method, n_strata)
+  method <- method_spec$method
+  n_strata <- method_spec$n_strata
+  return_discretisation_band <- isTRUE(return_discretisation_band)
   if (!back_transform %in% c("arithmetic", "smearing", "geometric")) {
     stop("`back_transform` must be 'arithmetic', 'smearing', or 'geometric'.")
   }
@@ -985,9 +991,6 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
     )
   }
 
-  set.seed(seed)
-  random_seeds <- sample(1:1e6, n_samples, replace = FALSE)
-
   # --- No resampled variables: single pass ------------------------------
   if (length(resample_vars) == 0) {
     preds <- predict_fn(df)
@@ -1045,6 +1048,9 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
       if (verbose) log$info("Finished normalisation (no resampled variables; single pass).")
       return(df_out)
     }
+    random_seeds <- .nm_with_local_seed(seed, function() {
+      sample(1:1e6, n_samples, replace = FALSE)
+    })
     agg <- df_one[, .(
       observed = mean(observed, na.rm = TRUE),
       normalised = mean(normalised, na.rm = TRUE)
@@ -1058,6 +1064,52 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
     data.table::setDF(wide)
     return(wide)
   }
+
+  # --- Fast-track deterministic quantisation dispatch -------------------
+  mc_only_reasons <- character(0)
+  if (!isTRUE(aggregate)) mc_only_reasons <- c(mc_only_reasons, "aggregate=FALSE")
+  if (isTRUE(return_mc_se)) mc_only_reasons <- c(mc_only_reasons, "return_mc_se=TRUE")
+  if (!is.null(block_hours)) mc_only_reasons <- c(mc_only_reasons, "block_hours")
+  if (!is.null(conditional_k)) mc_only_reasons <- c(mc_only_reasons, "conditional_k")
+  if (!is.null(resample_pools)) mc_only_reasons <- c(mc_only_reasons, "resample_pools")
+  if (length(strat_cols) > 0L) mc_only_reasons <- c(mc_only_reasons, "stratify_by")
+
+  mc_soft_flags <- !isTRUE(replace) ||
+    !identical(sampling, "iid") ||
+    isTRUE(control_variates) ||
+    !is.null(batch_size) ||
+    !identical(block_mode, "independent")
+
+  if (method %in% c("fast", "quantized") ||
+      (identical(method, "auto") && length(mc_only_reasons) == 0L && !mc_soft_flags)) {
+    if (method %in% c("fast", "quantized") && length(mc_only_reasons) > 0L) {
+      nm_error_config(sprintf(
+        "`method = '%s'` cannot be combined with %s; use `method = 'mc'` (or `method = 'auto'`).",
+        method, paste(mc_only_reasons, collapse = ", ")
+      ))
+    }
+    return(.nm_normalise_quantized_fast(
+      df = df,
+      resample_df = resample_df,
+      predictors = predictors,
+      predict_fn = predict_fn,
+      resample_vars = resample_vars,
+      n_strata = n_strata,
+      phi = phi,
+      paired_mode = paired_mode,
+      paired_floor = pf,
+      is_log_arith = is_log_arith,
+      is_log_geom = is_log_geom,
+      log_transform = log_transform,
+      return_quantiles = return_quantiles,
+      return_discretisation_band = return_discretisation_band,
+      verbose = verbose
+    ))
+  }
+
+  random_seeds <- .nm_with_local_seed(seed, function() {
+    sample(1:1e6, n_samples, replace = FALSE)
+  })
 
   # --- Batching ----------------------------------------------------------
   if (is.null(batch_size)) {

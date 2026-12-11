@@ -152,6 +152,8 @@
 #' @param circular_cols Degree columns (e.g. wind direction) interpolated on
 #'   the circle.
 #' @param verbose Emit progress logs.
+#' @param method,n_strata,return_discretisation_band Fast-track integration
+#'   controls forwarded to \code{\link{nm_normalise}} on every fold.
 #'
 #' @return A list of class \code{nm_dml_result} with elements
 #'   \code{normalised} (the out-of-fold series with \code{observed},
@@ -179,8 +181,15 @@ nm_dml_normalise <- function(df, target = "value", covariates,
                              n_cores = NULL, memory_save = FALSE,
                              cache_dir = NULL, impute = "train_median",
                              max_gap = 6L, circular_cols = NULL,
-                             verbose = FALSE) {
+                             verbose = FALSE,
+                             method = "auto", n_strata = 160L,
+                             return_discretisation_band = FALSE) {
   log <- nm_get_logger("analysis.normalise")
+
+  method_spec <- .nm_validate_normalise_method(method, n_strata)
+  method <- method_spec$method
+  n_strata <- method_spec$n_strata
+  return_discretisation_band <- isTRUE(return_discretisation_band)
 
   if (missing(covariates) || length(covariates) == 0) {
     stop("`covariates` must be a non-empty character vector.")
@@ -374,6 +383,8 @@ nm_dml_normalise <- function(df, target = "value", covariates,
       paired = FALSE, paired_floor = paired_floor, sampling = sampling,
       control_variates = control_variates,
       block_hours = block_hours, block_mode = block_mode,
+      method = method, n_strata = n_strata,
+      return_discretisation_band = return_discretisation_band,
       memory_save = memory_save,
       cache_dir = cache_dir, verbose = FALSE
     )
@@ -456,6 +467,14 @@ nm_dml_normalise <- function(df, target = "value", covariates,
         mc_se_raw <- smear_use * exp(m_te_aligned) * mc_se_raw
       }
       fold_out$mc_se <- mc_se_raw
+    }
+    if (isTRUE(return_discretisation_band) &&
+        "discretisation_band" %in% colnames(p$g_norm_df)) {
+      band_raw <- as.numeric(p$g_norm_df$discretisation_band)
+      if (isTRUE(log_transform)) {
+        band_raw <- smear_use * exp(m_te_aligned) * band_raw
+      }
+      fold_out$discretisation_band <- band_raw
     }
     if (!is.null(return_quantiles)) {
       q_requested <- sort(unique(as.numeric(return_quantiles)))

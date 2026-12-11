@@ -39,7 +39,10 @@ nm_dml_normalise(
   impute = "train_median",
   max_gap = 6L,
   circular_cols = NULL,
-  verbose = FALSE
+  verbose = FALSE,
+  method = "auto",
+  n_strata = 160L,
+  return_discretisation_band = FALSE
 )
 }
 \arguments{
@@ -142,6 +145,9 @@ this cross-fit context), \code{"time_interp"}, or \code{"none"}.}
 the circle.}
 
 \item{verbose}{Emit progress logs.}
+
+\item{method, n_strata, return_discretisation_band}{Fast-track integration
+controls forwarded to \code{\link{nm_normalise}} on every fold.}
 }
 \value{
 A list of class \code{nm_dml_result} with elements

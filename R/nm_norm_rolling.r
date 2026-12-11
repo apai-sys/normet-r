@@ -43,6 +43,8 @@
 #'   full-record model.
 #' @param min_pool_rows Windows with fewer rows than this are counted and a
 #'   warning reports how many of them there were. Default 30.
+#' @param method,n_strata,return_discretisation_band Fast-track integration
+#'   controls forwarded to every \code{\link{nm_normalise}} call.
 #'
 #' @return A data frame with one row per timestamp and one column per rolling
 #'   window, containing the normalised (de-weathered) values for that window.
@@ -101,10 +103,17 @@ nm_rolling <- function(df,
                        cache_dir = NULL,
                        include_summary = FALSE,
                        refit_per_window = FALSE,
-                       min_pool_rows = 30) {
+                       min_pool_rows = 30,
+                       method = "auto",
+                       n_strata = 160L,
+                       return_discretisation_band = FALSE) {
 
   log <- nm_get_logger("analysis.rolling")
   nm_require("data.table")
+  method_spec <- .nm_validate_normalise_method(method, n_strata)
+  method <- method_spec$method
+  n_strata <- method_spec$n_strata
+  return_discretisation_band <- isTRUE(return_discretisation_band)
 
   # --- 1. Setup & Validation ---
   df <- data.table::as.data.table(nm_process_date(df))
@@ -253,7 +262,10 @@ nm_rolling <- function(df,
           sampling = sampling,
           block_hours = block_hours,
           paired = paired,
-          cache_dir = cache_dir
+          cache_dir = cache_dir,
+          method = method,
+          n_strata = n_strata,
+          return_discretisation_band = return_discretisation_band
         ))
 
         res_dt <- data.table::as.data.table(dfar)

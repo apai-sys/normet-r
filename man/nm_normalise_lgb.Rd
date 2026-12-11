@@ -31,7 +31,10 @@ nm_normalise_lgb(
   block_mode = "independent",
   control_variates = FALSE,
   log_transform = FALSE,
-  batch_size = NULL
+  batch_size = NULL,
+  method = "auto",
+  n_strata = 160L,
+  return_discretisation_band = FALSE
 )
 }
 \arguments{
@@ -163,12 +166,26 @@ selected \code{back_transform}.}
 \item{batch_size}{Integer, or NULL (default). Samples per batch; NULL
 derives it from the frame's footprint when \code{memory_save=TRUE} and
 uses one batch otherwise.}
+
+\item{method}{Integration method: \code{"auto"} (default; selects
+deterministic stratified quantisation when compatible and falls back to
+Monte Carlo otherwise), \code{"fast"} / \code{"quantized"}, or
+\code{"mc"}.}
+
+\item{n_strata}{Integer >= 2 (default 160L). Number of tail-refined weather
+strata used by the fast-track integrator.}
+
+\item{return_discretisation_band}{Logical. If TRUE on the fast track,
+appends a per-date \code{discretisation_band} sensitivity column. Default
+FALSE.}
 }
 \value{
 A data frame with normalised results. If \code{return_quantiles}
 is set, includes one \code{qXXX} column per requested quantile. If
 \code{paired} is set, includes \code{factual}, \code{weather_effect}
 and \code{paired}. If \code{return_mc_se} is set, includes \code{mc_se}.
+If \code{return_discretisation_band} is set on the fast track, includes
+\code{discretisation_band}.
 }
 \description{
 A lightweight normalisation path for lightgbm models. Unlike the H2O path,

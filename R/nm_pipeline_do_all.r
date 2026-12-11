@@ -72,6 +72,21 @@
 #' @param cache_dir Character. Directory for on-disk result caching. If NULL (default),
 #'        caching is disabled. When set, a hit on a matching cache key skips training
 #'        and normalisation entirely.
+#' @param normalise_method De-weathering engine: \code{"standard"} (default) or
+#'        \code{"dml"} (dispatches to \code{\link{nm_dml_normalise}}).
+#' @param dml_cutoff_days Low-pass smoothness cutoff in days forwarded to
+#'        \code{\link{nm_dml_normalise}} when \code{normalise_method = "dml"}.
+#'        Default 90.
+#' @param dml_n_harmonics Optional number of slow cosine harmonics forwarded to
+#'        \code{\link{nm_dml_normalise}} when \code{normalise_method = "dml"}.
+#'        Default 2L.
+#' @param method Integration method forwarded to \code{\link{nm_normalise}}:
+#'        \code{"auto"} (default), \code{"fast"}, \code{"quantized"}, or
+#'        \code{"mc"}.
+#' @param n_strata Integer >= 2 (default 160L). Number of tail-refined weather
+#'        strata for fast-track normalisation.
+#' @param return_discretisation_band Logical. Default FALSE. When TRUE on the
+#'        fast track, appends a per-date \code{discretisation_band} column.
 #' @param ... Additional arguments passed to underlying functions (e.g.
 #'        `output_dir`, and the normalise controls `block_mode` and
 #'        `control_variates`; \code{block_mode = "markov"} needs
@@ -118,15 +133,34 @@ nm_do_all <- function(df = NULL, target = "value", backend = "lightgbm", covaria
                       stratify_by = NULL, conditional_k = NULL,
                       conditional_on = NULL, resample_pools = NULL,
                       sampling = "iid", block_hours = NULL,
-                      cache_dir = NULL, ...) {
+                      cache_dir = NULL,
+                      normalise_method = "standard",
+                      dml_cutoff_days = 90, dml_n_harmonics = 2L,
+                      method = "auto", n_strata = 160L,
+                      return_discretisation_band = FALSE, ...) {
   log <- nm_get_logger("workflow.do_all")
   start_time <- Sys.time()
 
   # `block_mode`/`control_variates` are normalise options passed through
-  # `...`; reject a markov no-op before the model is trained rather than at
-  # the normalise step.
+  # `...`; reject invalid engine options before any model is trained.
   dots <- list(...)
   .nm_validate_markov_blocks(dots$block_mode, block_hours)
+  if (!is.character(normalise_method) || length(normalise_method) != 1L ||
+      is.na(normalise_method) || !normalise_method %in% c("standard", "dml")) {
+    nm_error_config(sprintf(
+      "`normalise_method` must be 'standard' or 'dml', got '%s'.",
+      paste(as.character(normalise_method), collapse = ", ")
+    ))
+  }
+  if (identical(normalise_method, "dml") && isTRUE(cross_fit)) {
+    nm_error_config(
+      "`normalise_method = 'dml'` runs its own blocked out-of-fold pass; set `cross_fit = FALSE`."
+    )
+  }
+  method_spec <- .nm_validate_normalise_method(method, n_strata)
+  method <- method_spec$method
+  n_strata <- method_spec$n_strata
+  return_discretisation_band <- isTRUE(return_discretisation_band)
 
   if (verbose) {
     log$info("Starting pipeline | backend=%s | target=%s | n_samples=%d", backend, target, n_samples)
@@ -150,6 +184,14 @@ nm_do_all <- function(df = NULL, target = "value", backend = "lightgbm", covaria
     mode_dots <- .nm_block_mode(dots$block_mode)
     if (!identical(mode_dots, "independent")) extra_key$block_mode <- mode_dots
     if (isTRUE(dots$control_variates)) extra_key$control_variates <- TRUE
+    if (!identical(normalise_method, "standard")) {
+      extra_key$normalise_method <- normalise_method
+      extra_key$dml_cutoff_days <- as.numeric(dml_cutoff_days)
+      extra_key$dml_n_harmonics <- dml_n_harmonics
+    }
+    if (!identical(method, "auto")) extra_key$method <- method
+    if (!identical(n_strata, 160L)) extra_key$n_strata <- n_strata
+    if (return_discretisation_band) extra_key$discretisation_band <- TRUE
     cache_key <- do.call(nm_config_hash, c(
       list(
         nm_dataframe_hash(df, include_index = FALSE),
@@ -177,6 +219,59 @@ nm_do_all <- function(df = NULL, target = "value", backend = "lightgbm", covaria
 
   prep_embargo <- if (is.null(embargo)) 0L else as.integer(embargo)
 
+  # --- 1a. Orthogonal partially linear Double-ML normalisation ---
+  if (identical(normalise_method, "dml")) {
+    paired_opt <- if (isFALSE(paired) || is.null(paired)) {
+      if (isTRUE(log_transform)) "log_ratio" else "additive"
+    } else {
+      paired
+    }
+    dml_res <- nm_dml_normalise(
+      df = df, target = target, covariates = covariates,
+      variables_resample = resample_vars,
+      backend = backend, model_config = model_config,
+      cutoff_days = as.numeric(dml_cutoff_days),
+      n_harmonics = dml_n_harmonics,
+      n_splits = as.integer(cv_folds),
+      embargo = if (is.null(embargo)) 24L else as.integer(embargo),
+      paired = paired_opt, paired_floor = paired_floor,
+      n_samples = n_samples, log_transform = log_transform,
+      back_transform = back_transform,
+      stratify_by = stratify_by, conditional_k = conditional_k,
+      conditional_on = conditional_on, resample_pools = resample_pools,
+      resample_df = resample_df, return_quantiles = return_quantiles,
+      return_mc_se = return_mc_se, sampling = sampling,
+      control_variates = isTRUE(dots$control_variates),
+      block_hours = block_hours,
+      block_mode = .nm_block_mode(dots$block_mode),
+      seed = seed, n_cores = n_cores,
+      memory_save = memory_save, cache_dir = cache_dir,
+      impute = impute, max_gap = max_gap, verbose = verbose,
+      method = method, n_strata = n_strata,
+      return_discretisation_band = return_discretisation_band
+    )
+    df_prep_dml <- nm_prepare_data(
+      df = df, target = target, covariates = covariates,
+      split_method = split_method, train_fraction = train_fraction,
+      seed = seed, embargo = prep_embargo,
+      impute = impute, max_gap = max_gap, verbose = FALSE
+    )
+    if (isTRUE(log_transform)) df_prep_dml <- nm_log1p_target(df_prep_dml)
+    if (verbose) {
+      log$info("do_all finished (dml): %d timestamps", nrow(dml_res$normalised))
+    }
+    result <- list(
+      res = as.data.frame(dml_res$normalised),
+      model = dml_res,
+      df_prep = df_prep_dml
+    )
+    if (!is.null(cache_dir) && !is.null(cache_key)) {
+      nm_cache_save(cache_dir, cache_key, result)
+      if (verbose) log$info("Result cached to '%s'.", cache_dir)
+    }
+    return(result)
+  }
+
   # --- 1b. Cross-fitted, blocked out-of-fold normalisation ---
   if (isTRUE(cross_fit)) {
     paired_opt <- if (isFALSE(paired) || is.null(paired)) {
@@ -202,7 +297,9 @@ nm_do_all <- function(df = NULL, target = "value", backend = "lightgbm", covaria
       control_variates = isTRUE(dots$control_variates),
       seed = seed, n_cores = n_cores,
       memory_save = memory_save, cache_dir = cache_dir,
-      impute = impute, max_gap = max_gap, verbose = verbose
+      impute = impute, max_gap = max_gap, verbose = verbose,
+      method = method, n_strata = n_strata,
+      return_discretisation_band = return_discretisation_band
     )
     df_prep_cf <- nm_prepare_data(
       df = df, target = target, covariates = covariates,
@@ -270,6 +367,9 @@ nm_do_all <- function(df = NULL, target = "value", backend = "lightgbm", covaria
     resample_pools = resample_pools,
     sampling = sampling,
     block_hours = block_hours,
+    method = method,
+    n_strata = n_strata,
+    return_discretisation_band = return_discretisation_band,
     ...
   )
 
@@ -355,6 +455,12 @@ nm_do_all <- function(df = NULL, target = "value", backend = "lightgbm", covaria
 #'        \code{\link{nm_normalise}}: the block join mode (\code{"independent"}
 #'        or \code{"markov"}; the latter needs \code{block_hours > 1}) and the
 #'        zero-mean control variate. The defaults keep existing results.
+#' @param normalise_method,dml_cutoff_days,dml_n_harmonics,method,n_strata,return_discretisation_band
+#'        Engine and fast-track integration controls forwarded to
+#'        \code{\link{nm_do_all}}, \code{\link{nm_crossfit_normalise}}, or
+#'        \code{\link{nm_normalise}} (see \code{\link{nm_do_all}}).
+#'        \code{normalise_method = "dml"} is supported under
+#'        \code{unc_method = "legacy"}.
 #'
 #' @return A list containing:
 #' \describe{
@@ -381,13 +487,28 @@ nm_do_all_unc <- function(df = NULL, target = "value", backend = "lightgbm", cov
                           stratify_by = NULL, conditional_k = NULL,
                           conditional_on = NULL, resample_pools = NULL,
                           sampling = "iid", block_hours = NULL,
-                          block_mode = "independent", control_variates = FALSE) {
+                          block_mode = "independent", control_variates = FALSE,
+                          normalise_method = "standard",
+                          dml_cutoff_days = 90, dml_n_harmonics = 2L,
+                          method = "auto", n_strata = 160L,
+                          return_discretisation_band = FALSE) {
 
   log <- nm_get_logger("workflow.do_all_unc")
 
   block_mode <- .nm_block_mode(block_mode)
   .nm_validate_markov_blocks(block_mode, block_hours)
   control_variates <- isTRUE(control_variates)
+  if (!is.character(normalise_method) || length(normalise_method) != 1L ||
+      is.na(normalise_method) || !normalise_method %in% c("standard", "dml")) {
+    nm_error_config(sprintf(
+      "`normalise_method` must be 'standard' or 'dml', got '%s'.",
+      paste(as.character(normalise_method), collapse = ", ")
+    ))
+  }
+  method_spec <- .nm_validate_normalise_method(method, n_strata)
+  method <- method_spec$method
+  n_strata <- method_spec$n_strata
+  return_discretisation_band <- isTRUE(return_discretisation_band)
 
   weighted_method <- tolower(as.character(weighted_method)[1])
   if (!weighted_method %in% c("r2", "rmse", "inv_mse", "uniform")) {
@@ -396,6 +517,11 @@ nm_do_all_unc <- function(df = NULL, target = "value", backend = "lightgbm", cov
   unc_mode <- tolower(as.character(unc_method)[1])
   if (!unc_mode %in% c("legacy", "block_bootstrap", "crossfit_ensemble")) {
     stop("`unc_method` must be 'legacy', 'block_bootstrap', or 'crossfit_ensemble'.")
+  }
+  if (identical(normalise_method, "dml") && !identical(unc_mode, "legacy")) {
+    nm_error_config(
+      "`normalise_method = 'dml'` is available through `unc_method = 'legacy'` (which repeats `nm_do_all`) only."
+    )
   }
   ci_mode <- tolower(as.character(ci_method)[1])
   if (!ci_mode %in% c("quantile", "student_t")) {
@@ -440,6 +566,9 @@ nm_do_all_unc <- function(df = NULL, target = "value", backend = "lightgbm", cov
   force(return_quantiles); force(return_mc_se); force(stratify_by)
   force(conditional_k); force(conditional_on); force(resample_pools)
   force(sampling); force(block_hours)
+  force(cross_fit); force(cv_folds); force(embargo)
+  force(normalise_method); force(dml_cutoff_days); force(dml_n_harmonics)
+  force(method); force(n_strata); force(return_discretisation_band)
 
   series_list <- list()
   stats_list <- list()
@@ -546,7 +675,8 @@ nm_do_all_unc <- function(df = NULL, target = "value", backend = "lightgbm", cov
         conditional_k = conditional_k, conditional_on = conditional_on,
         resample_pools = resample_pools, sampling = sampling,
         block_hours = block_hours, control_variates = control_variates,
-        block_mode = block_mode
+        block_mode = block_mode, method = method, n_strata = n_strata,
+        return_discretisation_band = return_discretisation_band
       )
       if (!any(oob_mask)) df_eval_i$set <- "testing"
       stats_i <- tryCatch(
@@ -596,7 +726,9 @@ nm_do_all_unc <- function(df = NULL, target = "value", backend = "lightgbm", cov
         control_variates = control_variates, block_mode = block_mode, seed = s,
         n_cores = n_cores, memory_save = memory_save,
         impute = impute, max_gap = max_gap,
-        verbose = isTRUE(verbose) && i == 1L
+        verbose = isTRUE(verbose) && i == 1L,
+        method = method, n_strata = n_strata,
+        return_discretisation_band = return_discretisation_band
       )
       stats_i <- NULL
       if (nrow(cf_i$oof_metrics) > 0) {
@@ -614,23 +746,38 @@ nm_do_all_unc <- function(df = NULL, target = "value", backend = "lightgbm", cov
   } else {
     # Helper: run one nm_do_all iteration; on error, the error's message (to report)
     .run_one <- function(current_seed) {
+      call_args <- list(
+        df = df, target = target, backend = backend, covariates = covariates,
+        resample_vars = resample_vars, split_method = split_method, train_fraction = train_fraction,
+        model_config = model_config, n_samples = n_samples, seed = current_seed,
+        n_cores = NULL, resample_df = resample_df,
+        memory_save = memory_save, verbose = FALSE, aggregate = TRUE,
+        log_transform = log_transform,
+        impute = impute, max_gap = max_gap,
+        embargo = if (isTRUE(cross_fit) || identical(normalise_method, "dml")) embargo else prep_embargo,
+        back_transform = back_transform, smearing_factor = smearing_factor,
+        paired = paired, paired_floor = paired_floor,
+        return_quantiles = return_quantiles, return_mc_se = return_mc_se,
+        stratify_by = stratify_by, conditional_k = conditional_k,
+        conditional_on = conditional_on, resample_pools = resample_pools,
+        sampling = sampling, block_hours = block_hours,
+        control_variates = control_variates, block_mode = block_mode
+      )
+      if (isTRUE(cross_fit)) {
+        call_args$cross_fit <- TRUE
+        call_args$cv_folds <- cv_folds
+      }
+      if (!identical(normalise_method, "standard")) {
+        call_args$normalise_method <- normalise_method
+        call_args$dml_cutoff_days <- dml_cutoff_days
+        call_args$dml_n_harmonics <- dml_n_harmonics
+        call_args$cv_folds <- cv_folds
+      }
+      if (!identical(method, "auto")) call_args$method <- method
+      if (!identical(n_strata, 160L)) call_args$n_strata <- n_strata
+      if (return_discretisation_band) call_args$return_discretisation_band <- TRUE
       tryCatch(
-        nm_do_all(
-          df = df, target = target, backend = backend, covariates = covariates,
-          resample_vars = resample_vars, split_method = split_method, train_fraction = train_fraction,
-          model_config = model_config, n_samples = n_samples, seed = current_seed,
-          n_cores = NULL, resample_df = resample_df,
-          memory_save = memory_save, verbose = FALSE, aggregate = TRUE,
-          log_transform = log_transform,
-          impute = impute, max_gap = max_gap, embargo = prep_embargo,
-          back_transform = back_transform, smearing_factor = smearing_factor,
-          paired = paired, paired_floor = paired_floor,
-          return_quantiles = return_quantiles, return_mc_se = return_mc_se,
-          stratify_by = stratify_by, conditional_k = conditional_k,
-          conditional_on = conditional_on, resample_pools = resample_pools,
-          sampling = sampling, block_hours = block_hours,
-          control_variates = control_variates, block_mode = block_mode
-        ),
+        do.call(nm_do_all, call_args),
         error = function(e) structure(list(message = conditionMessage(e)),
                                       class = "nm_member_error")
       )
@@ -643,7 +790,7 @@ nm_do_all_unc <- function(df = NULL, target = "value", backend = "lightgbm", cov
       # deadlocks (seen in LGBM_DatasetCreateFromMat, CI run of 2026-11-06). A
       # PSOCK worker is a fresh process with its own pool, and works the same on
       # every platform. One member needs no worker at all.
-      mc_cores <- .nm_resolve_cores(n_tasks = n_models)
+      mc_cores <- .nm_resolve_cores(n_cores, n_tasks = n_models)
       if (verbose) log$info("lightgbm ensemble: running %d models in parallel (%d cores).", n_models, mc_cores)
 
       if (mc_cores <= 1L) {
@@ -701,11 +848,22 @@ nm_do_all_unc <- function(df = NULL, target = "value", backend = "lightgbm", cov
         next
       }
       stats_i <- tryCatch(
-        .nm_stats_for_member(
-          res_i$df_prep, res_i$model,
-          log_transform = log_transform, back_transform = back_transform,
-          smearing_factor = smearing_factor, seed_val = as.integer(current_seed)
-        ),
+        if (inherits(res_i$model, c("nm_crossfit_result", "nm_dml_result"))) {
+          if (nrow(res_i$model$oof_metrics) > 0) {
+            st <- as.data.frame(res_i$model$oof_metrics)
+            st$set <- ifelse(as.character(st$fold) == "all", "testing", as.character(st$fold))
+            st$seed <- as.integer(current_seed)
+            st
+          } else {
+            NULL
+          }
+        } else {
+          .nm_stats_for_member(
+            res_i$df_prep, res_i$model,
+            log_transform = log_transform, back_transform = back_transform,
+            smearing_factor = smearing_factor, seed_val = as.integer(current_seed)
+          )
+        },
         error = function(e) {
           log$warn("Failed to compute metrics: %s", e$message)
           NULL
@@ -733,8 +891,8 @@ nm_do_all_unc <- function(df = NULL, target = "value", backend = "lightgbm", cov
   P <- out[, pred_cols, drop = FALSE]
 
   out$mean   <- rowMeans(P, na.rm = TRUE)
-  out$std    <- apply(P, 1, sd, na.rm = TRUE)
-  out$median <- apply(P, 1, median, na.rm = TRUE)
+  out$std    <- apply(P, 1, stats::sd, na.rm = TRUE)
+  out$median <- apply(P, 1, stats::median, na.rm = TRUE)
 
   alpha <- (1.0 - confidence_level) / 2.0
   if (identical(ci_mode, "student_t")) {
@@ -746,8 +904,8 @@ nm_do_all_unc <- function(df = NULL, target = "value", backend = "lightgbm", cov
     out$lower_bound <- lower
     out$upper_bound <- upper
   } else {
-    out$lower_bound <- apply(P, 1, quantile, probs = alpha, na.rm = TRUE)
-    out$upper_bound <- apply(P, 1, quantile, probs = 1.0 - alpha, na.rm = TRUE)
+    out$lower_bound <- apply(P, 1, stats::quantile, probs = alpha, na.rm = TRUE)
+    out$upper_bound <- apply(P, 1, stats::quantile, probs = 1.0 - alpha, na.rm = TRUE)
   }
 
   # Performance-weighted consensus, keyed by seed so the weights line up with

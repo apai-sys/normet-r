@@ -33,7 +33,10 @@ nm_normalise_h2o(
   block_hours = NULL,
   block_mode = "independent",
   control_variates = FALSE,
-  log_transform = FALSE
+  log_transform = FALSE,
+  method = "auto",
+  n_strata = 160L,
+  return_discretisation_band = FALSE
 )
 }
 \arguments{
@@ -76,8 +79,8 @@ by the function itself is stopped and the sequential backend restored.}
 pools some resampled variables are drawn from instead of
 \code{resample_df}; see \code{\link{nm_normalise_lgb}}.}
 
-\item{conditional_on, conditional_k, stratify_by, back_transform, smearing_factor, return_mc_se, paired, paired_floor, sampling, block_hours, block_mode, control_variates, log_transform}{v2 options, forwarded to the shared normalisation engine; see
-\code{\link{nm_normalise_lgb}} for their meaning.}
+\item{conditional_on, conditional_k, stratify_by, back_transform, smearing_factor, return_mc_se, paired, paired_floor, sampling, block_hours, block_mode, control_variates, log_transform, method, n_strata, return_discretisation_band}{v2 and fast-track options, forwarded to the shared normalisation engine;
+see \code{\link{nm_normalise_lgb}} for their meaning.}
 }
 \value{
 A data frame (if aggregated or small raw) or file paths (if disk offloading).

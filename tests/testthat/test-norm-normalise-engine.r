@@ -153,16 +153,19 @@ test_that("balanced sampling is exact on a full cycle and lowers MC variance", {
   for (values in full) expect_equal(values, rep(pop_mean, n), tolerance = 1e-11)
 
   # Half-cycle: the finite-population correction lowers per-row MC variance
-  # relative to iid across seeds.
+  # relative to iid across seeds (pin method = "mc" so iid runs MC rather than
+  # the deterministic fast track).
   seeds <- 10:29
   iid <- vapply(seeds, function(s) {
     nm_engine(df, predict_fn, "w",
-      resample_vars = "w", n_samples = 8, sampling = "iid", seed = s
+      resample_vars = "w", n_samples = 8, sampling = "iid", seed = s,
+      method = "mc"
     )$normalised
   }, numeric(n))
   bal <- vapply(seeds, function(s) {
     nm_engine(df, predict_fn, "w",
-      resample_vars = "w", n_samples = 8, sampling = "balanced", seed = s
+      resample_vars = "w", n_samples = 8, sampling = "balanced", seed = s,
+      method = "mc"
     )$normalised
   }, numeric(n))
   expect_lt(mean(apply(bal, 1, stats::var)), mean(apply(iid, 1, stats::var)))
@@ -310,16 +313,17 @@ test_that("resample pools isolate variables and keep their rows paired", {
   ))
   expect_equal(pooled$b, two_pools$b, tolerance = 1e-12)
 
-  # A pool holding only fixed variables is ignored.
+  # A pool holding only fixed variables is ignored (pin method = "mc" so both
+  # calls run the Monte Carlo path rather than fast vs MC).
   frame <- nm_pool_frame()
   fixed <- nm_engine(
     frame, nm_pool_model, c("a", "b", "hour"),
     resample_vars = "a", resample_pools = list(clean = nm_pool_clean),
-    n_samples = 12, seed = 3
+    n_samples = 12, seed = 3, method = "mc"
   )
   no_pool <- nm_engine(
     frame, nm_pool_model, c("a", "b", "hour"),
-    resample_vars = "a", n_samples = 12, seed = 3
+    resample_vars = "a", n_samples = 12, seed = 3, method = "mc"
   )
   expect_equal(fixed$normalised, no_pool$normalised, tolerance = 1e-12)
 

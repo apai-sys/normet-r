@@ -12,6 +12,9 @@ nm_normalise(
   log_transform = FALSE,
   control_variates = FALSE,
   block_mode = "independent",
+  method = "auto",
+  n_strata = 160L,
+  return_discretisation_band = FALSE,
   ...
 )
 }
@@ -53,6 +56,19 @@ See \code{\link{nm_normalise_lgb}}.}
 successive contiguous weather blocks are joined when
 \code{block_hours > 1}. Non-default values join the cache key.
 See \code{\link{nm_normalise_lgb}}.}
+
+\item{method}{Integration method: \code{"auto"} (default; selects
+deterministic stratified quantisation when compatible and falls back
+to Monte Carlo otherwise), \code{"fast"} / \code{"quantized"}, or
+\code{"mc"}. Non-default values join the cache key.}
+
+\item{n_strata}{Integer >= 2 (default 160L). Number of tail-refined weather
+strata used by the fast-track integrator. Non-default values join the
+cache key.}
+
+\item{return_discretisation_band}{Logical. Default FALSE. When TRUE on the
+fast track, appends a per-date \code{discretisation_band} sensitivity
+column. Joins the cache key when TRUE.}
 
 \item{...}{Additional arguments passed to the implementation function
 (e.g., \code{n_samples}, \code{aggregate}, \code{resample_vars} for H2O).}

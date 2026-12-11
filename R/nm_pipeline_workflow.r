@@ -15,6 +15,9 @@
 #' @param memory_save Logical flag for memory-efficient normalisation.
 #' @param verbose Should the function print progress messages?
 #' @param resample_df External resampling pool.
+#' @param log_transform,impute,max_gap,embargo,cross_fit,cv_folds,back_transform,smearing_factor,paired,paired_floor,return_quantiles,return_mc_se,stratify_by,conditional_k,conditional_on,resample_pools,sampling,block_hours,block_mode,control_variates,cache_dir,normalise_method,dml_cutoff_days,dml_n_harmonics,method,n_strata,return_discretisation_band
+#'   Additional pipeline and normalisation options forwarded to
+#'   \code{\link{nm_do_all}}.
 #'
 #' @return A named list of configuration options for `nm_do_all`.
 #' @export
@@ -24,7 +27,22 @@ nm_config_single <- function(target, backend = "lightgbm", covariates = NULL,
                              aggregate = TRUE, seed = 7654321,
                              n_cores = NULL, max_mem_size = NULL,
                              memory_save = FALSE, verbose = TRUE,
-                             resample_df = NULL) {
+                             resample_df = NULL,
+                             log_transform = FALSE,
+                             impute = "median", max_gap = 6,
+                             embargo = NULL, cross_fit = FALSE, cv_folds = 5,
+                             back_transform = "geometric", smearing_factor = NULL,
+                             paired = FALSE, paired_floor = 1e-6,
+                             return_quantiles = NULL, return_mc_se = FALSE,
+                             stratify_by = NULL, conditional_k = NULL,
+                             conditional_on = NULL, resample_pools = NULL,
+                             sampling = "iid", block_hours = NULL,
+                             block_mode = "independent", control_variates = FALSE,
+                             cache_dir = NULL,
+                             normalise_method = "standard",
+                             dml_cutoff_days = 90, dml_n_harmonics = 2L,
+                             method = "auto", n_strata = 160L,
+                             return_discretisation_band = FALSE) {
   list(
     target = target, backend = backend, covariates = covariates,
     resample_vars = resample_vars, split_method = split_method,
@@ -32,7 +50,22 @@ nm_config_single <- function(target, backend = "lightgbm", covariates = NULL,
     aggregate = aggregate, seed = seed,
     n_cores = n_cores, max_mem_size = max_mem_size,
     memory_save = memory_save, verbose = verbose,
-    resample_df = resample_df
+    resample_df = resample_df,
+    log_transform = log_transform,
+    impute = impute, max_gap = max_gap,
+    embargo = embargo, cross_fit = cross_fit, cv_folds = cv_folds,
+    back_transform = back_transform, smearing_factor = smearing_factor,
+    paired = paired, paired_floor = paired_floor,
+    return_quantiles = return_quantiles, return_mc_se = return_mc_se,
+    stratify_by = stratify_by, conditional_k = conditional_k,
+    conditional_on = conditional_on, resample_pools = resample_pools,
+    sampling = sampling, block_hours = block_hours,
+    block_mode = block_mode, control_variates = control_variates,
+    cache_dir = cache_dir,
+    normalise_method = normalise_method,
+    dml_cutoff_days = dml_cutoff_days, dml_n_harmonics = dml_n_harmonics,
+    method = method, n_strata = n_strata,
+    return_discretisation_band = return_discretisation_band
   )
 }
 
@@ -41,13 +74,19 @@ nm_config_single <- function(target, backend = "lightgbm", covariates = NULL,
 #' @param ... Parameters passed to `nm_config_single`.
 #' @param n_models Number of models to train for uncertainty estimation.
 #' @param confidence_level The confidence level for uncertainty estimation.
-#' @param weighted_method Method for model weighting ("r2" or "rmse").
+#' @param weighted_method Method for model weighting ("r2", "rmse", "inv_mse", or "uniform").
 #' @param cleanup_every Frequency of H2O memory cleanup.
+#' @param unc_method Ensemble strategy: `"legacy"`, `"block_bootstrap"`, or
+#'   `"crossfit_ensemble"`.
+#' @param ci_method Confidence-interval method: `"quantile"` or `"student_t"`.
+#' @param block_length Optional block length for `unc_method = "block_bootstrap"`.
 #'
 #' @return A named list of configuration options for `nm_do_all_unc`.
 #' @export
 nm_config_unc <- function(..., n_models = 10, confidence_level = 0.95,
-                          weighted_method = "r2", cleanup_every = 5) {
+                          weighted_method = "r2", cleanup_every = 5,
+                          unc_method = "legacy", ci_method = "quantile",
+                          block_length = NULL) {
   # Get the base configuration from the single run config
   # Note: Since nm_config_single now accepts max_mem_size via ..., it flows through automatically
   base_config <- nm_config_single(...)
@@ -57,11 +96,15 @@ nm_config_unc <- function(..., n_models = 10, confidence_level = 0.95,
     n_models = n_models,
     confidence_level = confidence_level,
     weighted_method = weighted_method,
-    cleanup_every = cleanup_every
+    cleanup_every = cleanup_every,
+    unc_method = unc_method,
+    ci_method = ci_method,
+    block_length = block_length
   ))
 
-  # nm_do_all_unc manages its own aggregation logic internally
+  # nm_do_all_unc manages its own aggregation logic and does not take cache_dir
   unc_config$aggregate <- NULL
+  unc_config$cache_dir <- NULL
 
   return(unc_config)
 }
@@ -89,6 +132,8 @@ nm_config_unc <- function(..., n_models = 10, confidence_level = 0.95,
 #' @param memory_save Logical flag for memory-efficient normalisation.
 #' @param verbose Should the function print progress messages and logs?
 #' @param resample_df External resampling pool.
+#' @param method,n_strata,return_discretisation_band Fast-track integration
+#'   controls forwarded to \code{\link{nm_rolling}}.
 #'
 #' @return A named list of configuration options for `nm_rolling`.
 #' @export
@@ -98,7 +143,9 @@ nm_config_rolling <- function(target, backend = "lightgbm", covariates = NULL,
                               window_days = 14, rolling_every = 7, seed = 7654321,
                               n_cores = NULL, max_mem_size = NULL,
                               memory_save = FALSE, verbose = TRUE,
-                              resample_df = NULL) {
+                              resample_df = NULL,
+                              method = "auto", n_strata = 160L,
+                              return_discretisation_band = FALSE) {
   list(
     target = target, backend = backend, covariates = covariates,
     resample_vars = resample_vars, split_method = split_method,
@@ -106,7 +153,9 @@ nm_config_rolling <- function(target, backend = "lightgbm", covariates = NULL,
     window_days = window_days, rolling_every = rolling_every, seed = seed,
     n_cores = n_cores, max_mem_size = max_mem_size,
     memory_save = memory_save, verbose = verbose,
-    resample_df = resample_df
+    resample_df = resample_df,
+    method = method, n_strata = n_strata,
+    return_discretisation_band = return_discretisation_band
   )
 }
 

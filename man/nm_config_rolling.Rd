@@ -20,7 +20,10 @@ nm_config_rolling(
   max_mem_size = NULL,
   memory_save = FALSE,
   verbose = TRUE,
-  resample_df = NULL
+  resample_df = NULL,
+  method = "auto",
+  n_strata = 160L,
+  return_discretisation_band = FALSE
 )
 }
 \arguments{
@@ -55,6 +58,9 @@ nm_config_rolling(
 \item{verbose}{Should the function print progress messages and logs?}
 
 \item{resample_df}{External resampling pool.}
+
+\item{method, n_strata, return_discretisation_band}{Fast-track integration
+controls forwarded to \code{\link{nm_rolling}}.}
 }
 \value{
 A named list of configuration options for \code{nm_rolling}.

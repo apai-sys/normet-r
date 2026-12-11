@@ -64,6 +64,10 @@
 #'        Forwarded to \code{\link{nm_decom_met}} or
 #'        \code{\link{nm_decom_emi}}; `exact_base` applies to
 #'        `method = "emission"` only. See those functions.
+#' @param normalise_method,n_strata,return_discretisation_band Fast-track
+#'        integration controls forwarded to \code{\link{nm_decom_emi}} /
+#'        \code{\link{nm_decom_met}} and their \code{\link{nm_normalise}}
+#'        calls.
 #'
 #' @return A data frame with the decomposed components.
 #'
@@ -118,7 +122,10 @@ nm_decompose <- function(method = "emission",
                          include_diagnostics = FALSE,
                          return_uncertainty = FALSE,
                          scale = "additive",
-                         log_transform = FALSE) {
+                         log_transform = FALSE,
+                         normalise_method = "auto",
+                         n_strata = 160L,
+                         return_discretisation_band = FALSE) {
   # --- 1. Validate Common Inputs ---
   if (is.null(df) || is.null(target)) stop("`df` and `target` must be provided.")
   if (is.null(model) && is.null(covariates)) stop("Either `model` or `covariates` must be provided.")
@@ -154,7 +161,10 @@ nm_decompose <- function(method = "emission",
       conditional_k = conditional_k,
       exact_base = exact_base,
       scale = scale,
-      log_transform = log_transform
+      log_transform = log_transform,
+      normalise_method = normalise_method,
+      n_strata = n_strata,
+      return_discretisation_band = return_discretisation_band
     ))
   }
 
@@ -188,7 +198,10 @@ nm_decompose <- function(method = "emission",
       include_diagnostics = include_diagnostics,
       return_uncertainty = return_uncertainty,
       scale = scale,
-      log_transform = log_transform
+      log_transform = log_transform,
+      normalise_method = normalise_method,
+      n_strata = n_strata,
+      return_discretisation_band = return_discretisation_band
     ))
   }
 
@@ -297,6 +310,9 @@ nm_decompose <- function(method = "emission",
 #'        is the observed/predicted ratio.
 #' @param log_transform Logical. Fit and normalise on the `log1p` scale, then
 #'        report the decomposition in the original units.
+#' @param normalise_method,n_strata,return_discretisation_band Fast-track
+#'        integration controls forwarded to every \code{\link{nm_normalise}}
+#'        stage.
 #'
 #' @return A data frame containing:
 #' \itemize{
@@ -324,10 +340,17 @@ nm_decom_emi <- function(df = NULL, model = NULL, target = "value",
                          conditional_k = NULL,
                          exact_base = FALSE,
                          scale = "additive",
-                         log_transform = FALSE) {
+                         log_transform = FALSE,
+                         normalise_method = "auto",
+                         n_strata = 160L,
+                         return_discretisation_band = FALSE) {
 
   log <- nm_get_logger("analysis.decompose.emissions")
   .nm_validate_shared_options(scale, conditional_k)
+  method_spec <- .nm_validate_normalise_method(normalise_method, n_strata)
+  normalise_method <- method_spec$method
+  n_strata <- method_spec$n_strata
+  return_discretisation_band <- isTRUE(return_discretisation_band)
 
   # --- 1. Setup & Dependencies ---
   if (is.null(df)) stop("Input `df` must be provided.")
@@ -424,7 +447,10 @@ nm_decom_emi <- function(df = NULL, model = NULL, target = "value",
       aggregate = TRUE,
       n_cores = 1L,
       cache_dir = cache_dir,
-      log_transform = norm_log_flag
+      log_transform = norm_log_flag,
+      method = normalise_method,
+      n_strata = n_strata,
+      return_discretisation_band = return_discretisation_band
     )
     vals <- .nm_align_normalised(df_norm, df_work$date)
     if (scale == "multiplicative" && !is_log_space) vals <- log1p(pmax(vals, 0))
@@ -836,6 +862,9 @@ nm_decom_emi <- function(df = NULL, model = NULL, target = "value",
 #'        is the observed/predicted ratio.
 #' @param log_transform Logical. Fit and normalise on the `log1p` scale, then
 #'        report the decomposition in the original units.
+#' @param normalise_method,n_strata,return_discretisation_band Fast-track
+#'        integration controls forwarded to every \code{\link{nm_normalise}}
+#'        coalition call.
 #'
 #' @return A data frame containing:
 #' \itemize{
@@ -875,7 +904,10 @@ nm_decom_met <- function(df = NULL, model = NULL, target = "value",
                          include_diagnostics = FALSE,
                          return_uncertainty = FALSE,
                          scale = "additive",
-                         log_transform = FALSE) {
+                         log_transform = FALSE,
+                         normalise_method = "auto",
+                         n_strata = 160L,
+                         return_discretisation_band = FALSE) {
 
   log <- nm_get_logger("analysis.decompose.met")
 
@@ -884,6 +916,10 @@ nm_decom_met <- function(df = NULL, model = NULL, target = "value",
   # Options that do not depend on the model's features fail before any training.
   .nm_attribution_method(groups, attribution, n_permutations, variable_order)
   .nm_validate_shared_options(scale, conditional_k)
+  method_spec <- .nm_validate_normalise_method(normalise_method, n_strata)
+  normalise_method <- method_spec$method
+  n_strata <- method_spec$n_strata
+  return_discretisation_band <- isTRUE(return_discretisation_band)
 
   if (backend == "h2o") {
     # Pass both cores and memory settings
@@ -957,6 +993,9 @@ nm_decom_met <- function(df = NULL, model = NULL, target = "value",
     worker_env$is_mult <- scale == "multiplicative"
     worker_env$is_log_space <- is_log_space
     worker_env$dates <- df_work$date
+    worker_env$normalise_method <- normalise_method
+    worker_env$n_strata <- n_strata
+    worker_env$return_discretisation_band <- return_discretisation_band
     stage_fun <- function(resample) {
       df_norm <- nm_normalise(
         df = df_work, model = model, resample_vars = resample,
@@ -964,7 +1003,9 @@ nm_decom_met <- function(df = NULL, model = NULL, target = "value",
         conditional_on = conditional_on, stratify_by = stratify_by,
         conditional_k = conditional_k, n_samples = n_samples, seed = seed,
         memory_save = memory_save, verbose = FALSE, aggregate = TRUE,
-        n_cores = 1L, cache_dir = cache_dir, log_transform = norm_log_flag
+        n_cores = 1L, cache_dir = cache_dir, log_transform = norm_log_flag,
+        method = normalise_method, n_strata = n_strata,
+        return_discretisation_band = return_discretisation_band
       )
       vals <- .nm_align_normalised(df_norm, dates)
       if (is_mult && !is_log_space) vals <- log1p(pmax(vals, 0))
@@ -980,18 +1021,71 @@ nm_decom_met <- function(df = NULL, model = NULL, target = "value",
     }
   }
 
-  run <- .nm_run_met_attribution(
-    df_work = df_work, model = model, feat_sorted = feat_sorted,
-    players = plan$players, method = plan$method,
-    n_permutations = n_permutations, seed = seed, verbose = verbose,
-    n_samples = n_samples, resample_df = resample_df,
-    resample_pools = resample_pools, conditional_on = conditional_on,
-    stratify_by = stratify_by, conditional_k = conditional_k,
-    memory_save = memory_save, cache_dir = cache_dir, scale = scale,
-    log_transform = log_transform, is_log_space = is_log_space,
-    n_cores = n_cores, include_diagnostics = include_diagnostics,
-    return_uncertainty = return_uncertainty, observed = observed_series,
-    value_of_many = value_of_many
+  run <- .nm_with_normalise_opts(
+    method = normalise_method,
+    n_strata = n_strata,
+    return_discretisation_band = return_discretisation_band,
+    expr = .nm_run_met_attribution(
+      df_work = df_work, model = model, feat_sorted = feat_sorted,
+      players = plan$players, method = plan$method,
+      n_permutations = n_permutations, seed = seed, verbose = verbose,
+      n_samples = n_samples, resample_df = resample_df,
+      resample_pools = resample_pools, conditional_on = conditional_on,
+      stratify_by = stratify_by, conditional_k = conditional_k,
+      memory_save = memory_save, cache_dir = cache_dir, scale = scale,
+      log_transform = log_transform, is_log_space = is_log_space,
+      n_cores = n_cores, include_diagnostics = include_diagnostics,
+      return_uncertainty = return_uncertainty, observed = observed_series,
+      value_of_many = value_of_many
+    )
   )
   run$frame
+}
+
+
+#' Separated Long-Term Component of an Emission Decomposition
+#'
+#' Extract the emission decomposition's separated long-term component as a
+#' level (`date_unix + emi_base`). Recurring calendar cycles (`day_julian`,
+#' `weekday`, `hour`) stay in their own columns, leaving the long-term drift
+#' and structural breaks ready for trend or breakpoint analysis.
+#'
+#' @param decom_df Data frame returned by \code{\link{nm_decom_emi}} or
+#'   \code{\link{nm_decompose}(method = "emission")} containing at least
+#'   \code{date_unix} and \code{emi_base} columns (and optionally \code{date}).
+#'
+#' @return A data frame with column \code{long_term} equal to
+#'   \code{date_unix + emi_base}, preceded by \code{date} when present in
+#'   \code{decom_df}. Carries attribute
+#'   \code{series_name = "long-term trend (separated)"}.
+#'
+#' @export
+nm_long_term_series <- function(decom_df) {
+  if (!is.data.frame(decom_df)) {
+    nm_error_data("`decom_df` must be a data frame.")
+  }
+  for (col in c("date_unix", "emi_base")) {
+    if (!col %in% colnames(decom_df)) {
+      nm_error_data(sprintf("the table has no '%s' column", col))
+    }
+  }
+  vals <- as.numeric(decom_df[["date_unix"]]) + as.numeric(decom_df[["emi_base"]])
+  if ("date" %in% colnames(decom_df)) {
+    dates <- decom_df[["date"]]
+    if (!inherits(dates, c("POSIXct", "POSIXlt", "Date"))) {
+      dates <- suppressWarnings(as.POSIXct(dates, tz = "UTC"))
+    }
+    out <- data.frame(
+      date = dates,
+      long_term = vals,
+      stringsAsFactors = FALSE
+    )
+  } else {
+    out <- data.frame(
+      long_term = vals,
+      stringsAsFactors = FALSE
+    )
+  }
+  attr(out, "series_name") <- "long-term trend (separated)"
+  out
 }

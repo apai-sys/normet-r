@@ -8,7 +8,9 @@ nm_evaluate_benchmark(
   benchmark,
   result,
   col = "normalised",
-  target_truth_col = "emission_true"
+  target_truth_col = "emission_true",
+  shuffle_control = FALSE,
+  seed = 0L
 )
 }
 \arguments{
@@ -30,22 +32,33 @@ Default \code{"emission_true"}; for F3 the species-specific
 \code{"O3_true_deweathered"}, \code{"NO2_true_deweathered"},
 \code{"NO_true_deweathered"}, \code{"Ox_true_deweathered"} and
 \code{"NOx_true_deweathered"} are also available.}
+
+\item{shuffle_control}{Logical; if \code{TRUE}, include
+\code{shuffle_control_r2} computed by scoring a random permutation of
+the aligned estimate against the emission truth. Default \code{FALSE}.}
+
+\item{seed}{RNG seed used for \code{shuffle_control}. Default 0.}
 }
 \value{
-A named list of six numeric scalars: \code{nrmse_pct},
+A named list of numeric scalars: \code{nrmse_pct},
 \code{bias_pct}, \code{event_recovery_pct}, \code{absorption_pct},
-\code{wrf_linear} and \code{pearson_r}. \code{event_recovery_pct},
+\code{wrf_linear}, \code{pearson_r}, \code{cf_r2},
+\code{factual_copy_r2}, plus \code{shuffle_control_r2} when
+\code{shuffle_control = TRUE}. \code{event_recovery_pct},
 \code{absorption_pct} and \code{wrf_linear} are \code{NaN} when the
 record cannot identify them (no event on both sides, no observation
 error).
 }
 \description{
-Matches \code{result} to the benchmark on timestamps and returns the six
-scores the Python package reports: relative RMSE and bias against the
-emission truth, the percentage of the step event recovered (and therefore
-absorbed), the share of the observation error explained by the weather
-covariates (\code{wrf_linear}), and the Pearson correlation with the truth.
-Non-finite estimates and truths are dropped before scoring.
+Matches \code{result} to the benchmark on timestamps and returns the scores
+the Python package reports: relative RMSE and bias against the emission
+truth, the percentage of the step event recovered (and therefore absorbed),
+the share of the observation error explained by the weather covariates
+(\code{wrf_linear}), the Pearson correlation with the truth, the
+counterfactual \eqn{R^2} (\code{cf_r2}), the factual-copy baseline \eqn{R^2}
+(\code{factual_copy_r2}), and (when \code{shuffle_control = TRUE}) the
+time-shuffled control \eqn{R^2} (\code{shuffle_control_r2}). Non-finite
+estimates and truths are dropped before scoring.
 }
 \examples{
 bm <- nm_make_synthetic_benchmark("F1_additive", n_days = 7, seed = 1)

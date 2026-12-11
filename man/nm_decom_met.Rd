@@ -33,7 +33,10 @@ nm_decom_met(
   include_diagnostics = FALSE,
   return_uncertainty = FALSE,
   scale = "additive",
-  log_transform = FALSE
+  log_transform = FALSE,
+  normalise_method = "auto",
+  n_strata = 160L,
+  return_discretisation_band = FALSE
 )
 }
 \arguments{
@@ -151,6 +154,10 @@ is the observed/predicted ratio.}
 
 \item{log_transform}{Logical. Fit and normalise on the \code{log1p} scale, then
 report the decomposition in the original units.}
+
+\item{normalise_method, n_strata, return_discretisation_band}{Fast-track
+integration controls forwarded to every \code{\link{nm_normalise}}
+coalition call.}
 }
 \value{
 A data frame containing:

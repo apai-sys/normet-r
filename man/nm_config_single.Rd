@@ -19,7 +19,34 @@ nm_config_single(
   max_mem_size = NULL,
   memory_save = FALSE,
   verbose = TRUE,
-  resample_df = NULL
+  resample_df = NULL,
+  log_transform = FALSE,
+  impute = "median",
+  max_gap = 6,
+  embargo = NULL,
+  cross_fit = FALSE,
+  cv_folds = 5,
+  back_transform = "geometric",
+  smearing_factor = NULL,
+  paired = FALSE,
+  paired_floor = 1e-06,
+  return_quantiles = NULL,
+  return_mc_se = FALSE,
+  stratify_by = NULL,
+  conditional_k = NULL,
+  conditional_on = NULL,
+  resample_pools = NULL,
+  sampling = "iid",
+  block_hours = NULL,
+  block_mode = "independent",
+  control_variates = FALSE,
+  cache_dir = NULL,
+  normalise_method = "standard",
+  dml_cutoff_days = 90,
+  dml_n_harmonics = 2L,
+  method = "auto",
+  n_strata = 160L,
+  return_discretisation_band = FALSE
 )
 }
 \arguments{
@@ -52,6 +79,9 @@ nm_config_single(
 \item{verbose}{Should the function print progress messages?}
 
 \item{resample_df}{External resampling pool.}
+
+\item{log_transform, impute, max_gap, embargo, cross_fit, cv_folds, back_transform, smearing_factor, paired, paired_floor, return_quantiles, return_mc_se, stratify_by, conditional_k, conditional_on, resample_pools, sampling, block_hours, block_mode, control_variates, cache_dir, normalise_method, dml_cutoff_days, dml_n_harmonics, method, n_strata, return_discretisation_band}{Additional pipeline and normalisation options forwarded to
+\code{\link{nm_do_all}}.}
 }
 \value{
 A named list of configuration options for \code{nm_do_all}.

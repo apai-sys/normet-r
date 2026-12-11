@@ -147,6 +147,8 @@ reference:
   - as.data.frame.nm_unc_decomposition
   - nm_decom_emi
   - nm_decom_met
+  - nm_long_term_series
+  - nm_counterfactual_separability_audit
   - nm_multisite_apply
   - nm_trend
   - nm_trend_breaks
@@ -178,6 +180,7 @@ reference:
   - print.nm_pre_trend
   - nm_detect_events
   - nm_anomaly_scores
+  - nm_hindsight_episode_counterfactual
   - nm_conformal_effect_interval
   - nm_newey_west_se_mean
   - nm_newey_west_se_slope
@@ -247,6 +250,8 @@ reference:
   - nm_crps_from_samples
   - nm_crps_observed
   - nm_pinball_loss
+  - nm_adaptive_conformal_calibrate
+  - nm_benchmark_interaction_diagnostics
 
 - title: Utilities
   contents:
@@ -262,6 +267,8 @@ reference:
   - nm_error_data
   - nm_error_model
   - nm_warn_experimental
+  - nm_api_stability
+  - nm_list_apis_by_stability
   - nm_is_met
   - nm_is_pollutant
   - nm_Stats

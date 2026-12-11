@@ -14,7 +14,9 @@ nm_make_synthetic_benchmark(
   event_reduction_pct = -30,
   trend_pct_per_year = -5,
   noise_sd = 1.5,
-  seed = 42L
+  seed = 42L,
+  interaction_lambda = 0.5,
+  floor_clip_quantile = 0
 )
 }
 \arguments{
@@ -24,15 +26,21 @@ meteorological response + trend + step event),
 ventilation dilution), \code{"F3_titration"} (nonlinear NO-NO2-O3
 photochemical titration, with conserved Ox/NOx totals),
 \code{"F4_nonstationary"} (piecewise trend break + seasonal
-modulation) or \code{"F5_transport"} (local emissions + intermittent
-upwind transport plume). The shorthands \code{"additive"},
-\code{"multiplicative"}, \code{"ox_nox"}, \code{"trend_break"} and
-\code{"transport"} are accepted too. Default \code{"F1_additive"}.}
+modulation), \code{"F5_transport"} (local emissions + intermittent
+upwind transport plume) or \code{"F6_interaction_dial"} (convex blend
+of additive and multiplicative channels controlled by
+\code{interaction_lambda} with optional lower-tail floor clipping).
+The shorthands \code{"additive"}, \code{"multiplicative"},
+\code{"ox_nox"}, \code{"trend_break"}, \code{"transport"} and
+\code{"interaction_dial"} are accepted too. Default
+\code{"F1_additive"}.}
 
 \item{n_days}{Total record length in days; must be at least 7. Default 180.}
 
-\item{freq}{Sampling frequency: \code{"h"} (hourly, the default) or
-\code{"D"} (daily).}
+\item{freq}{Sampling frequency string such as \code{"h"} (hourly, the
+default), \code{"1h"}, \code{"3h"}, \code{"6h"}, \code{"30min"} or
+\code{"D"} (daily). The grid runs from \code{start_date} to
+\code{start_date + n_days - step}.}
 
 \item{start_date}{Starting timestamp, parsed as UTC. Default
 \code{"2023-01-01"}.}
@@ -54,6 +62,14 @@ Defaults to \code{min(14, max(2, n_days \%/\% 6))} (14 days when
 units (O3 ug/m3 for F3). Default 1.5.}
 
 \item{seed}{RNG seed for reproducibility. Default 42.}
+
+\item{interaction_lambda}{Blending weight in \code{[0, 1]} for
+\code{"F6_interaction_dial"} (\code{0} is purely additive, \code{1}
+is purely multiplicative). Default 0.5.}
+
+\item{floor_clip_quantile}{Lower-tail quantile in \code{[0, 1)} at which
+\code{"F6_interaction_dial"} clips observed values from below (with
+a minimum floor of 0.5). Default 0.0 (floor at 0.5 only).}
 }
 \value{
 A list of class \code{nm_synthetic_benchmark} with fields
@@ -69,7 +85,7 @@ columns for F3, and \code{event_mask}), \code{covariates},
 \code{event_end} and \code{metadata}.
 }
 \description{
-Generates a controlled air-quality time series from one of five known
+Generates a controlled air-quality time series from one of six known
 data-generating mechanisms, together with the emission trajectory, the
 meteorological contribution and the intervention mask an estimator can be
 scored against (see \code{\link{nm_evaluate_benchmark}}). The formulas

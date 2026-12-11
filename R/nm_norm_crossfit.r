@@ -160,6 +160,8 @@
 #' @param block_mode,control_variates Forwarded to \code{\link{nm_normalise}}:
 #'   the block join mode (\code{"independent"} or \code{"markov"}; the latter
 #'   needs \code{block_hours > 1}) and the zero-mean control variate.
+#' @param method,n_strata,return_discretisation_band Fast-track integration
+#'   controls forwarded to \code{\link{nm_normalise}} on every fold.
 #' @param seed Random seed. Each fold's model is fitted with
 #'   \code{seed + k}; its normalisation uses \code{seed}.
 #' @param n_cores Workers for resampling.
@@ -201,9 +203,16 @@ nm_crossfit_normalise <- function(df, target = "value", covariates,
                                   max_gap = 6L, circular_cols = NULL,
                                   verbose = FALSE,
                                   block_mode = "independent",
-                                  control_variates = FALSE) {
+                                  control_variates = FALSE,
+                                  method = "auto",
+                                  n_strata = 160L,
+                                  return_discretisation_band = FALSE) {
   block_mode <- .nm_block_mode(block_mode)
   .nm_validate_markov_blocks(block_mode, block_hours)
+  method_spec <- .nm_validate_normalise_method(method, n_strata)
+  method <- method_spec$method
+  n_strata <- method_spec$n_strata
+  return_discretisation_band <- isTRUE(return_discretisation_band)
   control_variates <- isTRUE(control_variates)
   if (missing(covariates) || length(covariates) == 0) {
     stop("`covariates` must be a non-empty character vector.")
@@ -310,6 +319,8 @@ nm_crossfit_normalise <- function(df, target = "value", covariates,
       paired = paired, paired_floor = paired_floor, sampling = sampling,
       block_hours = block_hours, control_variates = control_variates,
       block_mode = block_mode,
+      method = method, n_strata = n_strata,
+      return_discretisation_band = return_discretisation_band,
       memory_save = memory_save,
       cache_dir = cache_dir, verbose = FALSE
     )

@@ -124,7 +124,7 @@ test_that("the pipelines forward markov and control variates", {
   unc_markov <- nm_do_all_unc(df, target = "value", covariates = "t2m", n_models = 1,
     n_samples = 10, block_hours = 2, block_length = 4, seed = 42,
     unc_method = "block_bootstrap", block_mode = "markov", verbose = FALSE)
-  expect_false(identical(unc$res$normalised, unc_markov$res$normalised))
+  expect_false(identical(unc$res$mean, unc_markov$res$mean))
 })
 
 test_that("block draws keep contiguous blocks inside the pool", {

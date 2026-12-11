@@ -13,7 +13,11 @@ nm_diagnose_normalisation(
   resample_df = NULL,
   model = NULL,
   nonlinear_wrf = TRUE,
-  seed = 7654321
+  seed = 7654321,
+  temp_col = NULL,
+  audit_separability = TRUE,
+  audit_mediation = FALSE,
+  audit_eiv = FALSE
 )
 }
 \arguments{
@@ -37,10 +41,24 @@ Defaults to the aligned \code{df_met}.}
 \item{model}{Optional fitted model used to compute factual residuals when
 \code{df_norm} has no \code{factual} column.}
 
-\item{nonlinear_wrf}{Compute a nonlinear out-of-fold WRF in addition to
-the linear one. Default TRUE (NA without lightgbm).}
+\item{nonlinear_wrf}{Compute a nonlinear out-of-fold WRF (and nonlinear
+separability probes) in addition to linear models. Default TRUE.}
 
-\item{seed}{Seed for the nonlinear cross-validator.}
+\item{seed}{Seed for the nonlinear cross-validator and bootstrap checks.}
+
+\item{temp_col}{Optional temperature column name in \code{df_met} (reserved
+for thermal-mediation and diurnal-EIV causal-physics audits; when
+\code{NULL}, inferred from common temperature column names).}
+
+\item{audit_separability}{Logical; run
+\code{\link{nm_counterfactual_separability_audit}} when factual
+predictions are available. Default \code{TRUE}.}
+
+\item{audit_mediation}{Logical; reserved hook for thermal-mediation auditing.
+Default \code{FALSE}.}
+
+\item{audit_eiv}{Logical; reserved hook for diurnal errors-in-variables
+auditing. Default \code{FALSE}.}
 }
 \value{
 A list of class \code{nm_normalisation_diagnostics} with fields
@@ -50,14 +68,17 @@ A list of class \code{nm_normalisation_diagnostics} with fields
 \code{variable_correlations} (data frame), \code{overcorrection_flags},
 \code{support_fraction}, \code{support_per_col},
 \code{extrapolation_rate}, \code{mc_se_summary},
-\code{residual_diagnostics} and \code{warnings}. \code{summary()}
-returns a tidy metric/value table.
+\code{residual_diagnostics}, \code{counterfactual_diagnostics},
+\code{thermal_mediation}, \code{diurnal_eiv} and \code{warnings}.
+\code{summary()} returns a tidy metric/value table.
 }
 \description{
-Runs the weather-removal, over-correction, support and residual audits on
-a normalised series. Mirrors normet-py's \code{diagnose_normalisation}:
-linear (and optionally nonlinear) out-of-fold Weather Removal Fractions,
-per-variable Spearman attenuation with sign-flip detection, support and
-kNN extrapolation against the pool, a Monte Carlo SE summary, and
-out-of-sample residual checks.
+Runs the weather-removal, over-correction, support, residual and
+counterfactual separability audits on a normalised series. Mirrors
+normet-py's \code{diagnose_normalisation}: linear (and optionally nonlinear)
+out-of-fold Weather Removal Fractions, per-variable Spearman attenuation
+with sign-flip detection, support and kNN extrapolation against the pool, a
+Monte Carlo SE summary, out-of-sample residual checks, and
+\code{\link{nm_counterfactual_separability_audit}} when factual predictions
+are available.
 }
