@@ -3,7 +3,7 @@
 # Ported from Python normet utils/validate.py
 # Centralises common data frame boundary checks so analysis functions don't
 # reinvent the same guards. All checks signal an "nm_data_error" condition
-# (see nm_exceptions.r) on failure.
+# (see nm_core_exceptions.r) on failure.
 
 NULL
 
