@@ -8,7 +8,8 @@ nm_mcp_server(
   home = NULL,
   roots = NULL,
   input = file("stdin"),
-  output = stdout()
+  output = stdout(),
+  toolset = "all"
 )
 }
 \arguments{
@@ -18,6 +19,9 @@ nm_mcp_server(
 
 \item{input, output}{The connections the protocol is read from and written to
 (stdin and stdout).}
+
+\item{toolset}{Which toolset to expose: \code{"all"} (default, every tool) or
+\code{"core"} (the focused core subset).}
 }
 \value{
 Invisibly \code{NULL}, once the input has ended.

@@ -282,7 +282,13 @@ test_that("the server speaks MCP over stdio", {
     "normet_pre_trend_test", "normet_effect_bands_space", "normet_effect_bands_time",
     "normet_start_cv", "normet_job_status", "normet_cancel_job",
     "normet_list_jobs", "normet_read_run", "normet_read_result", "normet_trend",
-    "normet_trend_breaks", "normet_figure", "normet_write_report"
+    "normet_trend_breaks", "normet_figure", "normet_write_report",
+    "normet_start_normalise_ox", "normet_start_normalise_regime",
+    "normet_start_shapley_interactions", "normet_make_benchmark",
+    "normet_make_met_features", "normet_invert_multisite", "normet_start_events",
+    "normet_start_normalise_path", "normet_start_normalise_tracer",
+    "normet_start_simex_deweather", "normet_audit_mediation", "normet_audit_eiv",
+    "normet_calibrate_met", "normet_fuse_blh", "normet_start_world_model"
   ))
   status <- replies[[2]]$result$tools[[which(names == "normet_job_status")]]$inputSchema
   expect_equal(status$required, list("job_id"))
@@ -292,4 +298,341 @@ test_that("the server speaks MCP over stdio", {
   expect_match(replies[[5]]$result$messages[[1]]$content$text, "De-weathering my1 with normet", fixed = TRUE)
   expect_equal(replies[[6]]$error$code, -32601)
   expect_equal(replies[[7]]$error$code, -32700)
+})
+
+test_that("advisory running.lock prevents PID reuse, hides lock files, and tracks live child", {
+  skip_if_not_installed("filelock")
+  a <- agent_in()
+  store <- a$store
+
+  # (1) Synthetic dead job whose recorded PID was reused by this live R process,
+  # with an unlocked running.lock: must be reported as failed, hidden from files,
+  # and cancelled without signalling Sys.getpid().
+  dead_id <- "20200101-000000.000001-dead"
+  dead_dir <- file.path(store$root, dead_id)
+  dir.create(dead_dir, recursive = TRUE)
+  .nm_write_json(file.path(dead_dir, "job.json"), list(
+    id = dead_id, kind = "cv", label = "stale", script = "job.R",
+    command = "Rscript job.R", folder = dead_dir, submitted = as.numeric(Sys.time()) - 3600
+  ))
+  .nm_write_json(file.path(dead_dir, "started.json"), list(
+    pid = Sys.getpid(), started = as.numeric(Sys.time()) - 3500
+  ))
+  file.create(file.path(dead_dir, "running.lock"))
+  file.create(file.path(dead_dir, "running.lock.part"))
+  writeLines("artifact", file.path(dead_dir, "out.csv"))
+
+  expect_equal(.nm_job_state(store, dead_id), "failed")
+  st_dead <- .nm_job_status(store, dead_id)
+  expect_false(any(basename(st_dead$files) %in% c("running.lock", "running.lock.part")))
+  expect_true("out.csv" %in% basename(st_dead$files))
+
+  cancelled <- .nm_job_cancel(store, dead_id)
+  expect_equal(cancelled$state, "cancelled")
+
+  # Prune dry-run and actual removal of cancelled job.
+  pr_dry <- .nm_job_prune(store, dry_run = TRUE)
+  expect_true(dead_id %in% pr_dry$removed)
+  expect_true(dir.exists(dead_dir))
+  pr_real <- .nm_job_prune(store, dry_run = FALSE)
+  expect_true(dead_id %in% pr_real$removed)
+  expect_false(dir.exists(dead_dir))
+
+  # (2) Live child holding running.lock -> running until SIGKILLed -> failed.
+  live <- .nm_job_submit(store, "cv", "Sys.sleep(60)")
+  deadline <- Sys.time() + 30
+  while (!file.exists(file.path(live$folder, "running.lock")) && Sys.time() < deadline) {
+    Sys.sleep(0.1)
+  }
+  expect_true(file.exists(file.path(live$folder, "running.lock")))
+  expect_equal(.nm_job_state(store, live$id), "running")
+  st_live <- .nm_job_status(store, live$id)
+  expect_false(any(basename(st_live$files) %in% c("running.lock", "running.lock.part")))
+
+  started_live <- .nm_read_json(file.path(live$folder, "started.json"))
+  .nm_kill(started_live$pid, tools::SIGKILL)
+  deadline2 <- Sys.time() + 10
+  while (.nm_job_state(store, live$id) == "running" && Sys.time() < deadline2) {
+    Sys.sleep(0.1)
+  }
+  expect_equal(.nm_job_state(store, live$id), "failed")
+})
+
+test_that("0-row CSV and all-NA date tables are read without warnings", {
+  a <- agent_in()
+  empty_csv <- file.path(a$store$home, "empty.csv")
+  dir.create(dirname(empty_csv), recursive = TRUE, showWarnings = FALSE)
+  writeLines("date,NO2,ws", empty_csv)
+  said_empty <- expect_no_warning(.nm_agent_inspect_data(a, data = empty_csv, target = "NO2"))
+  expect_match(said_empty, "0 rows", fixed = TRUE)
+  expect_match(said_empty, "No rows to type or summarise", fixed = TRUE)
+
+  na_df <- data.frame(
+    date = c("not-a-date", "also-bad", ""),
+    NO2 = c(10, 20, 30),
+    ws = c(1.5, 2.5, 3.5),
+    stringsAsFactors = FALSE
+  )
+  said_na <- expect_no_warning(.nm_data_reading(na_df, target = "NO2", name = "bad_dates.csv"))
+  expect_match(said_na, "Dates unavailable; 3 unreadable.", fixed = TRUE)
+
+  na_posix <- data.frame(
+    date = as.POSIXct(c(NA, NA, NA), tz = "UTC"),
+    NO2 = c(10, 20, 30),
+    ws = c(1.5, 2.5, 3.5),
+    stringsAsFactors = FALSE
+  )
+  said_posix <- expect_no_warning(.nm_data_reading(na_posix, target = "NO2", name = "na_dates.csv"))
+  expect_match(said_posix, "Dates unavailable; 3 unreadable.", fixed = TRUE)
+})
+
+test_that("column role classification uses shared nm_is_met and nm_is_pollutant", {
+  expect_equal(.nm_role("temp_era5"), "met")
+  expect_equal(.nm_role("NO2_dw"), "pollutant")
+  expect_equal(.nm_role("temperature_2m"), "met")
+  expect_equal(.nm_role("cloud_cover"), "met")
+  expect_equal(.nm_role("custom_flag"), "other")
+})
+
+test_that("every MCP tool schema matches its function formals, unknown args error, and toolset works", {
+  tools_all <- .nm_mcp_tools(toolset = "all")
+  expect_equal(length(tools_all), 44L)
+  for (t in tools_all) {
+    prop_names <- names(t$schema$properties) %||% character()
+    formal_names <- setdiff(names(formals(t$fn)), "agent")
+    expect_setequal(prop_names, formal_names)
+    req <- as.character(unclass(t$schema$required))
+    expect_true(all(req %in% prop_names), info = sprintf("tool %s required subset", t$name))
+  }
+
+  tools_core <- .nm_mcp_tools(toolset = "core")
+  expect_equal(length(tools_core), 14L)
+  expect_setequal(vapply(tools_core, `[[`, "", "name"), .NM_MCP_CORE_TOOLS)
+  expect_error(.nm_mcp_tools(toolset = "bogus"), "unknown toolset")
+
+  a <- agent_in()
+  expect_error(
+    .nm_mcp_call(a, "normet_inspect_data", list(example = "my1", nonexistent_arg = 123)),
+    "unknown argument"
+  )
+
+  # Server with toolset = "core" exposes only the 14 core tools.
+  home <- tempfile("normet-mcp-core-")
+  input <- tempfile(fileext = ".jsonl")
+  writeLines('{"jsonrpc":"2.0","id":1,"method":"tools/list"}', input)
+  out <- textConnection("said_core", "w", local = TRUE)
+  nm_mcp_server(home = home, roots = home, input = file(input), output = out, toolset = "core")
+  close(out)
+  reply <- jsonlite::fromJSON(said_core, simplifyVector = FALSE)
+  core_names <- vapply(reply$result$tools, `[[`, "", "name")
+  expect_setequal(core_names, .NM_MCP_CORE_TOOLS)
+})
+
+test_that("normet_trend accepts seasonal = 'auto'", {
+  a <- agent_in()
+  df <- read.csv(test_path("nm_trend_demo.csv"))
+  df$date <- as.POSIXct(df$date, tz = "UTC")
+  names(df)[2] <- "observed"
+  tab <- file.path(a$store$home, "trend_auto.csv")
+  dir.create(dirname(tab), recursive = TRUE, showWarnings = FALSE)
+  write.csv(df, tab, row.names = FALSE)
+
+  out <- .nm_mcp_call(a, "normet_trend", list(path = tab, seasonal = "auto", n_bootstrap = 50))
+  expect_match(out$text, "Trend test on observed (nm_trend):", fixed = TRUE)
+  expect_match(out$text, "Mann-Kendall S", fixed = TRUE)
+})
+
+test_that("normet_read_result reads placebo_space.rds cleanly without CSV parsing", {
+  a <- agent_in()
+  dates <- seq(as.Date("2023-01-01"), by = "day", length.out = 40)
+  set.seed(17)
+  eff <- rnorm(40, sd = 0.2)
+  treated <- data.frame(date = dates, effect = eff, stringsAsFactors = FALSE)
+  placebos <- lapply(1:3, function(i) {
+    data.frame(date = dates, effect = rnorm(40, sd = 0.2), unit = paste0("D", i),
+               stringsAsFactors = FALSE)
+  })
+  rds <- file.path(a$store$home, "placebo_space.rds")
+  dir.create(dirname(rds), recursive = TRUE, showWarnings = FALSE)
+  saveRDS(list(treated = treated, placebos = placebos, p_value = 0.25), rds)
+
+  out <- .nm_mcp_call(a, "normet_read_result",
+                      list(path = rds, kind = "placebo_space", cutoff = "2023-01-25"))
+  expect_match(out$text, "p-value", fixed = TRUE)
+  expect_match(out$text, "3 donor placebos ran", fixed = TRUE)
+})
+
+test_that("new synchronous MCP tools run and produce readings", {
+  a <- agent_in()
+  dir.create(a$store$home, recursive = TRUE, showWarnings = FALSE)
+
+  # 1. normet_make_benchmark
+  bench_dir <- file.path(a$store$home, "bench_out")
+  out_bench <- .nm_mcp_call(a, "normet_make_benchmark",
+                            list(family = "F1_additive", n_days = 15, seed = 7, out_dir = bench_dir))
+  expect_match(out_bench$text, "Synthetic benchmark:", fixed = TRUE)
+  expect_true(file.exists(file.path(bench_dir, "benchmark.csv")))
+  expect_true(file.exists(file.path(bench_dir, "metadata.json")))
+
+  # 2. normet_make_met_features
+  met_csv <- file.path(a$store$home, "met_in.csv")
+  met_out <- file.path(a$store$home, "met_enriched.csv")
+  set.seed(42)
+  n <- 240L
+  dates <- seq(as.POSIXct("2023-01-01 00:00:00", tz = "UTC"), by = "hour", length.out = n)
+  hr <- as.numeric(format(dates, "%H"))
+  t2m <- 12 + 6 * sin(2 * pi * (hr - 8) / 24) + rnorm(n, sd = 1.5)
+  ws <- pmax(0.5, 3 + 1.5 * sin(2 * pi * hr / 24) + rnorm(n, sd = 0.6))
+  wd <- (seq_len(n) * 15) %% 360
+  blh_true <- pmax(80, 450 + 350 * sin(2 * pi * (hr - 8) / 24) + 50 * ws + rnorm(n, sd = 30))
+  blh <- pmax(50, blh_true * exp(rnorm(n, sd = 0.15)))
+  rh <- pmin(98, pmax(20, 70 - 15 * sin(2 * pi * (hr - 8) / 24) + rnorm(n, sd = 5)))
+  no2 <- pmax(1, 35 + 1.8 * pmax(0, 15 - t2m) - 0.02 * blh_true - 2 * ws + rnorm(n, sd = 2))
+  df_syn <- data.frame(
+    date = dates, NO2 = no2, observed = no2,
+    normalised = no2 + 0.01 * blh + rnorm(n, sd = 1),
+    t2m = t2m, ws = ws, wd = wd, blh = blh, blh_sonde = blh_true, rh = rh,
+    stringsAsFactors = FALSE
+  )
+  data.table::fwrite(df_syn, met_csv)
+
+  out_feat <- .nm_mcp_call(a, "normet_make_met_features", list(
+    input_path = met_csv, include_memory = TRUE, include_stability = TRUE, out_path = met_out
+  ))
+  expect_match(out_feat$text, "Meteorological physics features:", fixed = TRUE)
+  expect_match(out_feat$text, "ventilation_coef", fixed = TRUE)
+  expect_true(file.exists(met_out))
+
+  # 3. normet_audit_mediation
+  out_med <- .nm_mcp_call(a, "normet_audit_mediation", list(
+    target = "NO2", data = met_csv, temp_col = "t2m", dispersion_vars = c("ws", "blh")
+  ))
+  expect_match(out_med$text, "Thermal mediation audit (nm_audit_thermal_mediation):", fixed = TRUE)
+  expect_match(out_med$text, "over-adjustment risk", fixed = TRUE)
+
+  # 4. normet_audit_eiv
+  out_eiv <- .nm_mcp_call(a, "normet_audit_eiv", list(path = met_csv))
+  expect_match(out_eiv$text, "Diurnal BLH EIV audit (nm_audit_diurnal_eiv):", fixed = TRUE)
+  expect_match(out_eiv$text, "severity", fixed = TRUE)
+
+  # 5. normet_calibrate_met
+  cal_out <- file.path(a$store$home, "blh_cal.csv")
+  out_cal <- .nm_mcp_call(a, "normet_calibrate_met", list(
+    input_path = met_csv, met_col = "blh", reference_col = "blh_sonde",
+    conditioning_cols = c("ws", "t2m"), out_path = cal_out
+  ))
+  expect_match(out_cal$text, "Meteorological regression calibration (nm_calibrate_met_errors):", fixed = TRUE)
+  expect_true(file.exists(cal_out))
+
+  # 6. normet_fuse_blh
+  fuse_out <- file.path(a$store$home, "blh_fused.csv")
+  out_fuse <- .nm_mcp_call(a, "normet_fuse_blh", list(
+    input_path = met_csv, blh_col = "blh", ws_col = "ws", temp_col = "t2m", out_path = fuse_out
+  ))
+  expect_match(out_fuse$text, "Latent multi-proxy BLH fusion (nm_fuse_latent_blh):", fixed = TRUE)
+  expect_true(file.exists(fuse_out))
+
+  # 7. normet_invert_multisite
+  fp_dates <- seq(as.POSIXct("2023-01-01 00:00:00", tz = "UTC"), by = "day", length.out = 30)
+  set.seed(99)
+  fp_a <- data.frame(date = fp_dates, north = runif(30, 0, 2), south = runif(30, 0, 2))
+  fp_b <- data.frame(date = fp_dates, north = runif(30, 0, 2), south = runif(30, 0, 2))
+  ser_df <- rbind(
+    data.frame(date = fp_dates, site = "S1", value = 5 + 3 * fp_a$north + 1.5 * fp_a$south + rnorm(30, sd = 0.2)),
+    data.frame(date = fp_dates, site = "S2", value = 4 + 3 * fp_b$north + 1.5 * fp_b$south + rnorm(30, sd = 0.2))
+  )
+  fp_a_csv <- file.path(a$store$home, "fp_s1.csv")
+  fp_b_csv <- file.path(a$store$home, "fp_s2.csv")
+  ser_csv <- file.path(a$store$home, "inv_series.csv")
+  inv_dir <- file.path(a$store$home, "inv_out")
+  data.table::fwrite(fp_a, fp_a_csv)
+  data.table::fwrite(fp_b, fp_b_csv)
+  data.table::fwrite(ser_df, ser_csv)
+  out_inv <- .nm_mcp_call(a, "normet_invert_multisite", list(
+    footprints = list(S1 = fp_a_csv, S2 = fp_b_csv),
+    series = ser_csv, unit_col = "site", value_col = "value",
+    n_bootstrap = 20, seed = 7, out_dir = inv_dir
+  ))
+  expect_match(out_inv$text, "Multi-site footprint inversion (nm_invert_multisite_footprints):", fixed = TRUE)
+  expect_true(file.exists(file.path(inv_dir, "summary.json")))
+  out_inv_read <- .nm_mcp_call(a, "normet_read_result", list(
+    path = file.path(inv_dir, "summary.json"), kind = "invert_multisite"
+  ))
+  expect_match(out_inv_read$text, "Multi-site footprint inversion", fixed = TRUE)
+})
+
+test_that("new async normet_start_* tools and expanded do_all/scm flags generate valid job.R", {
+  a <- agent_in()
+  blocker <- .nm_job_submit(a$store, "cv", "Sys.sleep(60)")
+  on.exit(.nm_job_cancel(a$store, blocker$id), add = TRUE)
+
+  start_and_check <- function(name, args, markers) {
+    said <- .nm_mcp_call(a, name, args)
+    id <- sub("^Started job (\\S+) .*", "\\1", strsplit(said$text, "\n")[[1]][1])
+    script <- readLines(file.path(a$store$root, id, "job.R"))
+    for (mk in markers) {
+      expect_true(any(grepl(mk, script, fixed = TRUE)),
+                  info = sprintf("%s missing marker: %s", name, mk))
+    }
+    expect_silent(parse(text = script))
+    expect_match(.nm_agent_cancel_job(a, id), ": cancelled.", fixed = TRUE)
+    invisible(NULL)
+  }
+
+  # Expanded normet_start_do_all flags
+  start_and_check("normet_start_do_all", list(
+    target = "NO2", covariates = c("ws", "wd"), example = "my1",
+    normalise_method = "dml", method = "fast", n_strata = 80,
+    control_variates = TRUE, block_mode = "markov", block_hours = 24,
+    dml_cutoff_days = 60, log_transform = TRUE, paired = TRUE, n_cores = 2
+  ), c("normalise_method = \"dml\"", "method = \"fast\"", "control_variates = TRUE",
+       "block_mode = \"markov\"", "block_hours = 24"))
+
+  # Expanded normet_start_scm backends
+  start_and_check("normet_start_scm", list(
+    treated = "MY1", cutoff = "2019-04-01", example = "scm",
+    unit_col = "code", outcome_col = "NO2_dw", backend = "sdid"
+  ), c("nm_run_scm(df", "scm_backend = \"sdid\""))
+
+  start_and_check("normet_start_scm", list(
+    treated = "MY1", cutoff = "2019-04-01", example = "scm",
+    unit_col = "code", outcome_col = "NO2_dw", backend = "jepa",
+    covariates = c("ws", "temp")
+  ), c("scm_backend = \"jepa\"", "met_cols = c(\"ws\", \"temp\")"))
+
+  start_and_check("normet_start_normalise_ox", list(
+    o3_col = "O3", no2_col = "NO2", covariates = c("ws", "wd"), example = "my1"
+  ), c("nm_normalise_ox_invariant(df", "ox_species.csv"))
+
+  start_and_check("normet_start_normalise_regime", list(
+    target = "O3", precursors = c("NO2", "NO"), covariates = c("ws", "wd"), example = "my1"
+  ), c("nm_normalise_regime_conditioned(df", "regime_normalised.csv"))
+
+  start_and_check("normet_start_shapley_interactions", list(
+    target = "NO2", covariates = c("ws", "wd", "temp"), example = "my1",
+    groups = list(wind = c("ws", "wd"), thermal = c("temp"))
+  ), c("nm_shapley_interactions(df", "interactions.csv", "wind = c(\"ws\", \"wd\")"))
+
+  start_and_check("normet_start_events", list(
+    value_col = "NO2", method = "iqr", example = "my1", k = 3, min_length = 2
+  ), c("nm_detect_events(df", "events.csv"))
+
+  start_and_check("normet_start_normalise_path", list(
+    target = "NO2", dispersion_vars = c("ws", "wd"), thermal_vars = c("temp"),
+    example = "my1", decouple_direct_thermal = TRUE, heating_base_c = 16
+  ), c("nm_normalise_path_conditional(df", "decouple_direct_thermal = TRUE", "path_normalised.csv"))
+
+  start_and_check("normet_start_normalise_tracer", list(
+    target = "NO2", tracer_col = "CO", example = "my1", reference_excess = "median"
+  ), c("nm_normalise_tracer_ratio(df", "tracer_normalised.csv"))
+
+  start_and_check("normet_start_simex_deweather", list(
+    target = "NO2", covariates = c("ws", "blh"),
+    noise_sd = list(blh = 0.25), example = "my1", error_autocorr = 0.5
+  ), c("nm_simex_deweather(df", "simex_normalised.csv", "blh = 0.25"))
+
+  start_and_check("normet_start_world_model", list(
+    targets = c("NO2", "O3"), met_vars = c("ws", "temp"),
+    example = "my1", background = "quantile", paired = TRUE
+  ), c("nm_world_model_config(", "nm_fit_world_model(df", "nm_wm_normalise(wm, df", "world_model.csv"))
 })

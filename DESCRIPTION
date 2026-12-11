@@ -47,6 +47,7 @@ Suggests:
     cluster,
     devtools,
     ecmwfr,
+    filelock,
     FNN,
     forecast,
     h2o (>= 3.30.0),

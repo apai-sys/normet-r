@@ -10,20 +10,19 @@
 
 NULL
 
-#' Column names read as meteorological predictors (as the GUI preselects them).
-#' @noRd
-.NM_MET_NAMES <- c(
-  "u10", "v10", "d2m", "t2m", "blh", "sp", "ssrd", "tcc", "tp", "rh2m",
-  "ws", "wd", "temp", "rh", "pressure", "atmos_pres"
-)
-
-#' Column names read as pollutants.
-#' @noRd
-.NM_POLLUTANTS <- c("PM2.5", "PM25", "PM10", "NO2", "NO", "NOX", "O3", "SO2", "CO", "NH3", "BC", "OX")
-
 #' Time features normet adds to every model.
 #' @noRd
 .NM_TIME_FEATURES <- c("date_unix", "day_julian", "weekday", "hour")
+
+#' Derived meteorological physics features added by `nm_add_met_physics_features()`.
+#' @noRd
+.NM_MET_PHYSICS_FEATURES <- c(
+  "u_wind", "v_wind", "ventilation_coef", "vpd", "dewpoint_depression",
+  "rh_derived", "stagnation_memory", "photochemical_dose",
+  "wet_scavenging_memory", "radiative_cooling_flux", "mechanical_mixing_scale",
+  "dtheta_dz", "bulk_richardson", "nocturnal_cooling_rate",
+  "diurnal_temp_range", "hdd", "cdd", "shear_stability_proxy"
+)
 
 #' A number as text: `digits` significant figures, an em dash for missing.
 #' @noRd
@@ -60,17 +59,21 @@ NULL
 #' What a column's name says it is: "pollutant", "met" or "other".
 #' @noRd
 .nm_role <- function(column) {
-  if (toupper(column) %in% .NM_POLLUTANTS) return("pollutant")
-  if (column %in% .NM_MET_NAMES || tolower(column) %in% .NM_MET_NAMES) return("met")
+  if (isTRUE(nm_is_pollutant(column))) return("pollutant")
+  if (isTRUE(nm_is_met(column))) return("met")
   "other"
 }
 
 .nm_reading_dates <- function(df) {
   if (!"date" %in% names(df)) return(NULL)
   d <- df$date
-  if (inherits(d, "Date")) d <- as.POSIXct(d, tz = "UTC")
-  if (!inherits(d, "POSIXct")) d <- suppressWarnings(as.POSIXct(d, tz = "UTC"))
-  d
+  if (!length(d)) return(as.POSIXct(character(), tz = "UTC"))
+  if (inherits(d, "Date")) return(as.POSIXct(d, tz = "UTC"))
+  if (inherits(d, "POSIXct")) return(d)
+  tryCatch(
+    suppressWarnings(as.POSIXct(d, tz = "UTC")),
+    error = function(e) as.POSIXct(rep(NA_real_, length(d)), origin = "1970-01-01", tz = "UTC")
+  )
 }
 
 .nm_stamp <- function(t) format(t, "%Y-%m-%d %H:%M:%S")
@@ -100,8 +103,9 @@ NULL
 #' and date), with how many units; NULL for a single series.
 #' @noRd
 .nm_panel_units <- function(df) {
+  if (!nrow(df)) return(NULL)
   dates <- .nm_reading_dates(df)
-  if (is.null(dates) || !anyDuplicated(dates)) return(NULL)
+  if (is.null(dates) || all(is.na(dates)) || !anyDuplicated(dates[!is.na(dates)])) return(NULL)
   for (col in names(df)) {
     if (col == "date" || is.numeric(df[[col]])) next
     n <- length(unique(df[[col]]))
@@ -125,34 +129,49 @@ NULL
   df <- as.data.frame(df)
   lines <- sprintf("%s: %s rows \u00d7 %d columns.", name, .nm_count(nrow(df)), ncol(df))
   dates <- .nm_reading_dates(df)
+  if (!nrow(df)) {
+    if (is.null(dates)) {
+      lines <- c(lines, "No 'date' column: normet needs one, with the timestamp of each row.")
+    }
+    if (!is.null(target) && !target %in% names(df)) {
+      lines <- c(lines, sprintf("No column '%s'.", target))
+    }
+    cols_desc <- if (ncol(df)) paste(names(df), collapse = ", ") else "none"
+    lines <- c(lines, sprintf("No rows to type or summarise (columns: %s).", cols_desc))
+    return(paste(lines, collapse = "\n"))
+  }
   panel <- .nm_panel_units(df)
   if (is.null(dates)) {
     lines <- c(lines, "No 'date' column: normet needs one, with the timestamp of each row.")
   } else {
     bad <- sum(is.na(dates))
     ok <- dates[!is.na(dates)]
-    lines <- c(lines, paste0(
-      "Dates ", .nm_stamp(min(ok)), " to ", .nm_stamp(max(ok)),
-      if (bad) sprintf("; %d unreadable.", bad) else "."
-    ))
-    if (!is.null(panel)) {
-      lines <- c(lines, sprintf(
-        "A panel: %d units in column '%s', one row per unit and date (a synthetic-control layout: the SCM tools, not do-all).",
-        panel$n, panel$column
-      ))
+    if (!length(ok)) {
+      lines <- c(lines, sprintf("Dates unavailable; %d unreadable.", bad))
     } else {
-      step <- .nm_reading_step(dates)
-      if (!is.null(step) && step > 0) {
-        span <- as.numeric(max(ok)) - as.numeric(min(ok))
-        expected <- floor(span / step) + 1
-        present <- length(unique(ok))
-        dup <- sum(duplicated(dates))
-        lines <- c(lines, paste0(
-          "Usual step ", .nm_human_step(step), "; ", .nm_count(present), " of ",
-          .nm_count(expected), " timestamps at that step present (",
-          .nm_count(expected - present), " missing)",
-          if (dup) sprintf("; %d duplicated.", dup) else "."
+      lines <- c(lines, paste0(
+        "Dates ", .nm_stamp(min(ok)), " to ", .nm_stamp(max(ok)),
+        if (bad) sprintf("; %d unreadable.", bad) else "."
+      ))
+      if (!is.null(panel)) {
+        lines <- c(lines, sprintf(
+          "A panel: %d units in column '%s', one row per unit and date (a synthetic-control layout: the SCM tools, not do-all).",
+          panel$n, panel$column
         ))
+      } else {
+        step <- .nm_reading_step(dates)
+        if (!is.null(step) && step > 0) {
+          span <- as.numeric(max(ok)) - as.numeric(min(ok))
+          expected <- floor(span / step) + 1
+          present <- length(unique(ok))
+          dup <- sum(duplicated(dates))
+          lines <- c(lines, paste0(
+            "Usual step ", .nm_human_step(step), "; ", .nm_count(present), " of ",
+            .nm_count(expected), " timestamps at that step present (",
+            .nm_count(expected - present), " missing)",
+            if (dup) sprintf("; %d duplicated.", dup) else "."
+          ))
+        }
       }
     }
   }
@@ -663,5 +682,621 @@ NULL
     # the notes say where the search wanted to cut and why it was refused
   }
   if (length(res$notes)) lines <- c(lines, "", res$notes)
+  paste(lines, collapse = "\n")
+}
+
+#' Photochemical Ox-NOx de-weathering reading.
+#' @noRd
+.nm_ox_reading <- function(df) {
+  df <- as.data.frame(df)
+  srows <- list()
+  for (sp in c("O3", "NO2", "Ox", "NOx", "NO")) {
+    co <- paste0(sp, "_observed")
+    cn <- paste0(sp, "_normalised")
+    if (all(c(co, cn) %in% names(df))) {
+      obs <- suppressWarnings(as.numeric(df[[co]]))
+      norm <- suppressWarnings(as.numeric(df[[cn]]))
+      srows[[length(srows) + 1L]] <- list(
+        sp, mean(obs, na.rm = TRUE), mean(norm, na.rm = TRUE),
+        mean(obs - norm, na.rm = TRUE)
+      )
+    }
+  }
+  if (!length(srows)) {
+    stop("expected Ox-NOx species columns (e.g. O3_observed, O3_normalised), found ",
+         paste(names(df), collapse = ", "), call. = FALSE)
+  }
+  dates <- .nm_reading_dates(df)
+  ok_dates <- if (!is.null(dates)) dates[!is.na(dates)] else NULL
+  hdr <- paste0(
+    sprintf("Conserved Ox\u2013NOx deweathering: %s rows", .nm_count(nrow(df))),
+    if (length(ok_dates)) sprintf(", %s to %s.", .nm_stamp(min(ok_dates)), .nm_stamp(max(ok_dates))) else "."
+  )
+  if (!nrow(df)) return(hdr)
+  lines <- c(
+    hdr, "",
+    .nm_text_table(c("species", "mean observed", "mean normalised", "mean (obs - norm)"), srows)
+  )
+  extras <- character()
+  if ("O3_titration_effect" %in% names(df)) {
+    tit <- suppressWarnings(as.numeric(df$O3_titration_effect))
+    extras <- c(extras, sprintf("mean O3 titration effect %s (std %s)",
+                                .nm_num(mean(tit, na.rm = TRUE)), .nm_num(stats::sd(tit, na.rm = TRUE))))
+  }
+  if ("f_no2_normalised" %in% names(df)) {
+    fn <- suppressWarnings(as.numeric(df$f_no2_normalised))
+    extras <- c(extras, sprintf("mean normalised f_NO2 %s", .nm_num(mean(fn, na.rm = TRUE))))
+  }
+  if (length(extras)) lines <- c(lines, "", paste0(paste(extras, collapse = "; "), "."))
+  paste(lines, collapse = "\n")
+}
+
+#' Precursor-conditioned regime de-weathering reading.
+#' @noRd
+.nm_regime_reading <- function(df) {
+  df <- as.data.frame(df)
+  if (!nrow(df)) {
+    return(sprintf("Regime-conditioned deweathering: 0 rows \u00d7 %d columns.", ncol(df)))
+  }
+  text <- .nm_normalised_reading(df)
+  extras <- character()
+  if ("normalised_unconditioned" %in% names(df)) {
+    u <- suppressWarnings(as.numeric(df$normalised_unconditioned))
+    extras <- c(extras, sprintf("mean unconditioned normalised %s", .nm_num(mean(u, na.rm = TRUE))))
+  }
+  if ("precursor_regime_effect" %in% names(df)) {
+    eff <- suppressWarnings(as.numeric(df$precursor_regime_effect))
+    extras <- c(extras, sprintf("precursor regime effect: mean %s, std %s",
+                                .nm_num(mean(eff, na.rm = TRUE)), .nm_num(stats::sd(eff, na.rm = TRUE))))
+  }
+  if (length(extras)) paste0(text, "\n", paste(extras, collapse = "; "), ".") else text
+}
+
+#' Exact Shapley main + pairwise interaction summary reading.
+#' @noRd
+.nm_shapley_interactions_reading <- function(df) {
+  df <- as.data.frame(df)
+  if (!all(c("term", "kind") %in% names(df))) return(.nm_decomposition_reading(df))
+  if (!nrow(df)) return("Shapley interactions: 0 terms (no meteorological players).")
+  cols <- intersect(c("term", "kind", "mean", "std", "mean_abs", "max_abs"), names(df))
+  top <- utils::head(df, 25L)
+  n_main <- sum(df$kind == "main", na.rm = TRUE)
+  n_inter <- sum(df$kind == "interaction", na.rm = TRUE)
+  hdr <- paste0(
+    sprintf("Shapley interactions: %d main effect(s), %d pairwise interaction(s)", n_main, n_inter),
+    if (nrow(df) > nrow(top)) sprintf(" (showing top %d)", nrow(top)) else "",
+    ":"
+  )
+  rows <- lapply(seq_len(nrow(top)), function(i) lapply(cols, function(c) top[[c]][i]))
+  paste(c(hdr, "", .nm_text_table(cols, rows)), collapse = "\n")
+}
+
+#' Synthetic benchmark reading (metadata, optional scores, and data summary).
+#' @noRd
+.nm_benchmark_reading <- function(df, metadata = NULL, scores = NULL) {
+  lines <- character()
+  if (is.list(metadata) && length(metadata)) {
+    mrows <- lapply(names(metadata), function(k) list(k, metadata[[k]]))
+    lines <- c(lines, "Synthetic benchmark:", "", .nm_text_table(c("setting", "value"), mrows), "")
+  }
+  if (is.list(scores) && length(scores)) {
+    srows <- lapply(names(scores), function(k) list(k, scores[[k]]))
+    lines <- c(lines, "Benchmark evaluation scores:", "", .nm_text_table(c("metric", "value"), srows), "")
+  }
+  lines <- c(lines, .nm_data_reading(df, name = "benchmark.csv"))
+  paste(lines, collapse = "\n")
+}
+
+#' Meteorological physics features summary reading.
+#' @noRd
+.nm_met_features_reading <- function(df) {
+  df <- as.data.frame(df)
+  lines <- sprintf("Meteorological physics features: %s rows \u00d7 %d columns.",
+                   .nm_count(nrow(df)), ncol(df))
+  dates <- .nm_reading_dates(df)
+  if (!is.null(dates) && nrow(df)) {
+    ok <- dates[!is.na(dates)]
+    if (length(ok)) lines <- c(lines, sprintf("Dates %s to %s.", .nm_stamp(min(ok)), .nm_stamp(max(ok))))
+  }
+  present <- intersect(.NM_MET_PHYSICS_FEATURES, names(df))
+  present <- present[vapply(present, function(c) is.numeric(df[[c]]), TRUE)]
+  if (!length(present)) {
+    return(paste(c(lines, "No derived meteorological physics features were added."), collapse = "\n"))
+  }
+  if (!nrow(df)) {
+    return(paste(c(lines, sprintf("Derived feature columns (0 rows): %s.", paste(present, collapse = ", "))),
+                 collapse = "\n"))
+  }
+  rows <- lapply(present, function(c) {
+    s <- suppressWarnings(as.numeric(df[[c]]))
+    list(c, .nm_count(sum(!is.na(s))), mean(s, na.rm = TRUE), stats::sd(s, na.rm = TRUE),
+         .nm_safe_stat(min, s), .nm_safe_stat(max, s))
+  })
+  paste(c(
+    lines,
+    sprintf("Derived features (%d): %s.", length(present), paste(present, collapse = ", ")),
+    "",
+    .nm_text_table(c("feature", "non-missing", "mean", "std", "min", "max"), rows)
+  ), collapse = "\n")
+}
+
+#' Multi-site footprint inversion reading.
+#' @noRd
+.nm_inversion_reading <- function(summary, site_metrics = NULL, regions = NULL) {
+  rows <- list()
+  for (k in c("n_obs", "alpha", "spatial_alpha", "r2", "rmse")) {
+    if (!is.null(summary[[k]])) rows[[length(rows) + 1L]] <- list(k, summary[[k]])
+  }
+  intercepts <- summary$intercepts
+  if (length(intercepts)) {
+    ic_names <- names(intercepts)
+    ic_vals <- unlist(intercepts)
+    rows[[length(rows) + 1L]] <- list("sites", length(ic_vals))
+    if (!is.null(ic_names)) {
+      rows[[length(rows) + 1L]] <- list(
+        "intercepts",
+        paste(sprintf("%s=%s", ic_names, vapply(ic_vals, .nm_num, "")), collapse = ", ")
+      )
+    }
+  }
+  if (is.data.frame(regions) && nrow(regions)) {
+    rows[[length(rows) + 1L]] <- list("regions", nrow(regions))
+  }
+  lines <- c(
+    "Multi-site footprint inversion (nm_invert_multisite_footprints):",
+    "",
+    .nm_text_table(c("", "value"), rows)
+  )
+  if (is.data.frame(site_metrics) && nrow(site_metrics)) {
+    cols <- utils::head(names(site_metrics), 8L)
+    top <- utils::head(site_metrics, 20L)
+    srows <- lapply(seq_len(nrow(top)), function(i) lapply(cols, function(c) top[[c]][i]))
+    lines <- c(lines, "", "Site metrics:", "", .nm_text_table(cols, srows))
+  }
+  paste(lines, collapse = "\n")
+}
+
+#' Anomalous events detection reading.
+#' @noRd
+.nm_events_reading <- function(df) {
+  df <- as.data.frame(df)
+  if (!nrow(df)) return("Events: 0 anomalous episodes detected.")
+  total_steps <- if ("n" %in% names(df)) sum(suppressWarnings(as.numeric(df$n)), na.rm = TRUE) else nrow(df)
+  top <- utils::head(df, 10L)
+  preferred <- if ("max_surprise" %in% names(df)) {
+    c("start", "end", "n", "direction", "max_surprise", "mean_residual")
+  } else {
+    c("start", "end", "n", "max_score", "mean_score")
+  }
+  cols <- intersect(preferred, names(df))
+  if (!length(cols)) cols <- utils::head(names(df), 6L)
+  rows <- lapply(seq_len(nrow(top)), function(i) {
+    lapply(cols, function(c) {
+      v <- top[[c]][i]
+      if (c %in% c("start", "end")) substr(as.character(v), 1L, 16L) else v
+    })
+  })
+  hdr <- paste0(
+    sprintf("Detected events: %s episode(s) covering %s step(s)",
+            .nm_count(nrow(df)), .nm_count(total_steps)),
+    if (nrow(df) > nrow(top)) sprintf(" (showing top %d)", nrow(top)) else "",
+    ":"
+  )
+  paste(c(hdr, "", .nm_text_table(cols, rows)), collapse = "\n")
+}
+
+#' Rolling meteorological normalisation reading.
+#' @noRd
+.nm_rolling_reading <- function(result) {
+  df <- .nm_reading_dated(result)
+  cols <- grep("^(window|rolling)_\\d+$", names(df), value = TRUE)
+  if (!length(cols)) stop("a rolling result has window_01, window_02, ... columns", call. = FALSE)
+  mat <- as.matrix(as.data.frame(lapply(df[cols], function(x) suppressWarnings(as.numeric(x)))))
+  w_mean <- rowMeans(mat, na.rm = TRUE)
+  w_mean[is.nan(w_mean)] <- NA_real_
+  w_sd <- apply(mat, 1L, stats::sd, na.rm = TRUE)
+  ok_dates <- df$date[!is.na(df$date)]
+  lines <- c(
+    sprintf("%d windows over %s rows%s", length(cols), .nm_count(nrow(df)),
+            if (length(ok_dates)) sprintf(", %s to %s.", .nm_stamp(min(ok_dates)), .nm_stamp(max(ok_dates))) else "."),
+    sprintf("Mean of the windows' normalised series %s; where windows overlap they differ by %s on average (standard deviation across them).",
+            .nm_num(mean(w_mean, na.rm = TRUE)), .nm_num(mean(w_sd, na.rm = TRUE)))
+  )
+  if (length(ok_dates)) {
+    years <- length(unique(format(ok_dates, "%Y")))
+    word <- if (years >= 3L) "year" else "month"
+    key <- format(df$date, if (word == "year") "%Y" else "%Y-%m")
+    periods <- sort(unique(key[!is.na(key)]))
+    rows <- lapply(periods, function(p) {
+      idx <- key %in% p
+      list(p, mean(w_mean[idx], na.rm = TRUE), mean(w_sd[idx], na.rm = TRUE))
+    })
+    lines <- c(lines, "", sprintf("By %s:", word), "",
+               .nm_text_table(c(word, "windows' mean", "spread"), rows))
+  }
+  paste(lines, collapse = "\n")
+}
+
+#' Partial dependence reading.
+#' @noRd
+.nm_pdp_reading <- function(result) {
+  df <- as.data.frame(result)
+  val_col <- if ("value" %in% names(df)) "value" else if ("x" %in% names(df)) "x" else NULL
+  mean_col <- if ("pdp_mean" %in% names(df)) "pdp_mean" else if ("mean" %in% names(df)) "mean" else NULL
+  if (!"variable" %in% names(df) || is.null(val_col) || is.null(mean_col)) {
+    stop("a PDP result needs 'variable', 'value' and 'pdp_mean' columns", call. = FALSE)
+  }
+  vars <- unique(as.character(df$variable))
+  rows <- list()
+  ranges <- numeric()
+  for (v in vars) {
+    g <- df[as.character(df$variable) == v & is.finite(df[[mean_col]]), , drop = FALSE]
+    if (!nrow(g)) next
+    i_lo <- which.min(g[[mean_col]])
+    i_hi <- which.max(g[[mean_col]])
+    rng <- g[[mean_col]][i_hi] - g[[mean_col]][i_lo]
+    ranges <- c(ranges, rng)
+    rows[[length(rows) + 1L]] <- list(
+      v, rng, g[[val_col]][i_lo], g[[mean_col]][i_lo], g[[val_col]][i_hi], g[[mean_col]][i_hi]
+    )
+  }
+  if (length(rows)) rows <- rows[order(-ranges)]
+  paste(c(
+    sprintf("Partial dependence of %d variables, widest range first: the predicted mean at the value where it is lowest and where it is highest.",
+            length(rows)),
+    "",
+    .nm_text_table(c("variable", "range", "lowest at", "prediction", "highest at", "prediction"), rows)
+  ), collapse = "\n")
+}
+
+#' Counterfactual separability & normalisation diagnostics reading.
+#' @noRd
+.nm_separability_reading <- function(diag, lang = "en") {
+  zh <- identical(lang, "zh")
+  wrf <- as.numeric(diag$wrf_linear)
+  wrf_nl <- diag$wrf_nonlinear
+  r2o <- as.numeric(diag$r2_met_observed_linear)
+  r2n <- as.numeric(diag$r2_met_normalised_linear)
+  has_nl <- !is.null(wrf_nl) && is.finite(as.numeric(wrf_nl))
+  lines <- c(
+    if (zh) {
+      paste0(sprintf("\u6c14\u8c61\u53bb\u9664\u6bd4\uff08\u7ebf\u6027\uff09\uff1a%.3f", wrf),
+             if (has_nl) sprintf("\uff1b\u975e\u7ebf\u6027\uff1a%.3f", as.numeric(wrf_nl)) else "")
+    } else {
+      paste0(sprintf("Weather removed (linear): %.3f", wrf),
+             if (has_nl) sprintf("; nonlinear: %.3f", as.numeric(wrf_nl)) else "")
+    },
+    if (zh) {
+      sprintf("\u6c14\u8c61\u53ef\u89e3\u91ca\u7684\u65b9\u5dee\uff1a\u89c2\u6d4b %.3f \u2192 \u5f52\u4e00\u5316\u540e %.3f", r2o, r2n)
+    } else {
+      sprintf("Variance the meteorology explains: observed %.3f \u2192 normalised %.3f", r2o, r2n)
+    }
+  )
+  if (!is.null(diag$support_fraction) && is.finite(as.numeric(diag$support_fraction))) {
+    extrap <- diag$extrapolation_rate
+    has_ex <- !is.null(extrap) && is.finite(as.numeric(extrap))
+    lines <- c(lines, if (zh) {
+      paste0(sprintf("\u6c14\u8c61\u652f\u6491\uff1a%.3f", as.numeric(diag$support_fraction)),
+             if (has_ex) sprintf("\uff1bkNN \u5916\u63a8\u7387 %.3f", as.numeric(extrap)) else "")
+    } else {
+      paste0(sprintf("Marginal support: %.3f", as.numeric(diag$support_fraction)),
+             if (has_ex) sprintf("; kNN extrapolation rate %.3f", as.numeric(extrap)) else "")
+    })
+  }
+  cf <- diag$counterfactual_diagnostics
+  if (is.list(cf) && length(cf)) {
+    key_labels <- c(
+      rc_score_linear = if (zh) "RC \u5f97\u5206\uff08\u7ebf\u6027\uff09" else "RC score (linear)",
+      rc_score_linear_upper95 = if (zh) "RC \u5f97\u5206 95% \u4e0a\u754c" else "RC score 95% upper bound",
+      rc_score_last_block = if (zh) "\u6700\u540e\u4e00\u5757 RC \u5f97\u5206" else "RC score, last block",
+      interaction_rho_lb_raw = if (zh) "\u4ea4\u4e92\u4e0b\u754c\uff08\u539f\u59cb\uff09" else "Interaction bound (raw)",
+      interaction_rho_lb_log = if (zh) "\u4ea4\u4e92\u4e0b\u754c\uff08log\uff09" else "Interaction bound (log)",
+      optimal_power_gamma = if (zh) "\u63a8\u8350\u5e42\u6b21" else "Recommended power",
+      floor_saturation_rate = if (zh) "\u4e0b\u9650\u9971\u548c\u7387" else "Floor saturation",
+      ceiling_saturation_rate = if (zh) "\u4e0a\u9650\u9971\u548c\u7387" else "Ceiling saturation",
+      residual_fresh_share = if (zh) "\u975e\u6301\u7eed\u6b8b\u5dee\u5360\u6bd4" else "Non-persistent residual share"
+    )
+    shown_keys <- names(key_labels)[vapply(names(key_labels), function(k) !is.null(cf[[k]]), TRUE)]
+    if (length(shown_keys)) {
+      rows <- lapply(shown_keys, function(k) list(unname(key_labels[[k]]), cf[[k]]))
+      lines <- c(lines, "", if (zh) "\u53cd\u4e8b\u5b9e\u53ef\u5206\u79bb\u6027\uff1a" else "Counterfactual separability:",
+                 .nm_text_table(c("metric", "value"), rows))
+    }
+  } else {
+    lines <- c(lines, if (zh) "\u6ca1\u6709\u53cd\u4e8b\u5b9e\u57fa\u7ebf\uff1a\u65e0\u6cd5\u8ba1\u7b97\u6b8b\u5dee\u53ef\u5206\u79bb\u6027\u3002"
+               else "No factual baseline: the residual separability could not be computed.")
+  }
+  warns <- as.character(diag$warnings %||% character())
+  if (length(warns)) {
+    lines <- c(lines, "", if (zh) "\u9700\u8981\u6ce8\u610f\uff1a" else "Warnings:",
+               paste0("  - ", warns), "",
+               if (zh) "\u8bfb\u8d8b\u52bf\u524d\u5148\u5904\u7406\u4e0a\u9762\u8fd9\u4e9b\uff1a\u6b8b\u5dee\u91cc\u4ecd\u6709\u6c14\u8c61\u7ed3\u6784\u65f6\uff0c\u53cd\u4e8b\u5b9e\u4f1a\u5e26\u504f\u3002"
+               else "Read the trend only after these: residual meteorological structure biases the counterfactual.")
+  } else {
+    lines <- c(lines, "", if (zh) "\u6ca1\u6709\u89e6\u53d1\u4efb\u4f55\u68c0\u67e5\uff1a\u5728\u8fd9\u6761\u8bb0\u5f55\u4e0a\uff0c\u53cd\u4e8b\u5b9e\u662f\u7ad9\u5f97\u4f4f\u7684\u3002"
+               else "No check fired: on this record the counterfactual holds up.")
+  }
+  paste(lines, collapse = "\n")
+}
+
+#' Thermal mediation audit reading (`nm_audit_thermal_mediation` result).
+#' @noRd
+.nm_mediation_reading <- function(res) {
+  rows <- list(
+    list("target", as.character(res$target_col %||% "")),
+    list("temperature column", sprintf("%s (%s)", as.character(res$temp_col %||% ""),
+                                       as.character(res$temp_unit_detected %||% ""))),
+    list("rows used", .nm_count(res$n_obs %||% 0L)),
+    list("heating base (C)", res$heating_base_c),
+    list("heating kink slope (+/- SE)", sprintf("%s +/- %s (z=%s, p=%s)",
+                                                .nm_num(res$heating_kink_slope),
+                                                .nm_num(res$heating_kink_se),
+                                                .nm_num(res$heating_kink_z, 3),
+                                                .nm_num(res$heating_kink_p_value, 4))),
+    list("smooth direct T slope (+/- SE)", sprintf("%s +/- %s",
+                                                   .nm_num(res$smooth_temp_slope),
+                                                   .nm_num(res$smooth_temp_se))),
+    list("HDD share of thermal variance", if (is.finite(res$hdd_variance_share %||% NA_real_))
+         sprintf("%.1f%%", 100 * as.numeric(res$hdd_variance_share)) else "\u2014"),
+    list("thermal signal R\u00b2", res$thermal_signal_r2)
+  )
+  if (!is.null(res$warm_kink_slope) && is.finite(as.numeric(res$warm_kink_slope))) {
+    rows[[length(rows) + 1L]] <- list(
+      sprintf("warm kink (T > %s C)", .nm_num(res$warm_base_c)),
+      sprintf("%s +/- %s (p=%s)", .nm_num(res$warm_kink_slope),
+              .nm_num(res$warm_kink_se), .nm_num(res$warm_kink_p_value, 4))
+    )
+  }
+  if (!is.null(res$rdd_jump) && is.finite(as.numeric(res$rdd_jump))) {
+    rows[[length(rows) + 1L]] <- list(
+      "heating-switch RDD jump",
+      sprintf("%s +/- %s (p=%s)", .nm_num(res$rdd_jump),
+              .nm_num(res$rdd_se), .nm_num(res$rdd_p_value, 4))
+    )
+  }
+  risk <- as.character(res$over_adjustment_risk %||% "unknown")
+  rows[[length(rows) + 1L]] <- list("over-adjustment risk", risk)
+  rec <- if (risk %in% c("high", "moderate")) {
+    "Use path-specific deweathering (Estimand A or Estimand C with decouple_direct_thermal) rather than full thermal resampling."
+  } else {
+    "Low thermal mediation risk; standard full meteorological normalisation is acceptable."
+  }
+  lines <- c(
+    "Thermal mediation audit (nm_audit_thermal_mediation):",
+    "",
+    .nm_text_table(c("", "value"), rows),
+    "",
+    paste0("Recommendation: ", rec)
+  )
+  warns <- as.character(res$warnings %||% character())
+  if (length(warns)) lines <- c(lines, "", "Warnings:", paste0("  - ", warns))
+  paste(lines, collapse = "\n")
+}
+
+#' Tracer-ratio normalisation reading (`nm_normalise_tracer_ratio` result or table + summary).
+#' @noRd
+.nm_tracer_reading <- function(res, summary = NULL) {
+  if (inherits(res, "nm_tracer_ratio_result")) {
+    df <- res$df
+    meta <- as.list(summary(res))
+    warns <- as.character(res$warnings %||% character())
+  } else {
+    df <- as.data.frame(res)
+    meta <- summary
+    warns <- character()
+  }
+  lines <- character()
+  if (is.list(meta) && length(meta)) {
+    rows <- list()
+    if (!is.null(meta$target_col) && !is.null(meta$tracer_col)) {
+      rows[[length(rows) + 1L]] <- list("target / tracer", paste0(meta$target_col, " / ", meta$tracer_col))
+    }
+    for (pair in list(
+      c("target_bg_median", "target background (median)"),
+      c("tracer_bg_median", "tracer background (median)"),
+      c("reference_tracer_excess", "reference tracer excess"),
+      c("masked_low_snr_fraction", "masked low-SNR share"),
+      c("dispersion_wrf", "dispersion cancellation WRF"),
+      c("trend_observed_per_year", "observed trend (/yr)"),
+      c("trend_normalised_per_year", "normalised trend (/yr)"),
+      c("trend_ratio_per_year", "ratio trend (/yr)")
+    )) {
+      val <- meta[[pair[1]]]
+      if (!is.null(val) && is.finite(suppressWarnings(as.numeric(val)))) {
+        v <- as.numeric(val)
+        fmt <- if (pair[1] %in% c("masked_low_snr_fraction", "dispersion_wrf")) sprintf("%.1f%%", 100 * v) else v
+        rows[[length(rows) + 1L]] <- list(pair[2], fmt)
+      }
+    }
+    if (length(rows)) {
+      lines <- c("Tracer-ratio deweathering (nm_normalise_tracer_ratio):", "",
+                 .nm_text_table(c("", "value"), rows))
+    }
+  }
+  if (is.data.frame(df) && nrow(df) && all(c("date", "observed", "normalised") %in% names(df))) {
+    lines <- c(lines, if (length(lines)) "" else NULL, .nm_normalised_reading(df))
+  }
+  if (length(warns)) lines <- c(lines, "", "Warnings:", paste0("  - ", warns))
+  paste(lines, collapse = "\n")
+}
+
+#' Diurnal well-mixed layer EIV audit reading (`nm_audit_diurnal_eiv` result).
+#' @noRd
+.nm_eiv_audit_reading <- function(res) {
+  pct <- function(x) if (!is.null(x) && is.finite(as.numeric(x))) sprintf("%.1f%%", 100 * as.numeric(x)) else "\u2014"
+  rows <- list(
+    list("rows (day / night)", sprintf("%s (%s / %s)",
+                                       .nm_count(res$n_obs %||% 0L),
+                                       .nm_count(res$n_day %||% 0L),
+                                       .nm_count(res$n_night %||% 0L))),
+    list("full trend (/yr)", res$trend_full_per_year),
+    list("afternoon anchor trend (/yr)", res$trend_day_anchor_per_year),
+    list("night trend (/yr)", res$trend_night_per_year),
+    list("paired night - day drift (/yr)", sprintf("%s +/- %s (p=%s)",
+                                                   .nm_num(res$trend_night_minus_day_per_year),
+                                                   .nm_num(res$trend_diff_se_per_year),
+                                                   .nm_num(res$trend_diff_p_value, 4))),
+    list("stability-proxy leakage R\u00b2 (day / night)", sprintf("%s / %s (ratio=%s)",
+                                                                 pct(res$day_proxy_leakage_r2),
+                                                                 pct(res$night_proxy_leakage_r2),
+                                                                 .nm_num(res$leakage_ratio_night_over_day, 3))),
+    list("stagnation divergence Spearman r", sprintf("%s (p=%s)",
+                                                     .nm_num(res$stagnation_divergence_spearman, 3),
+                                                     .nm_num(res$stagnation_divergence_p_value, 4))),
+    list("severity", as.character(res$severity %||% "unknown"))
+  )
+  lines <- c("Diurnal BLH EIV audit (nm_audit_diurnal_eiv):", "",
+             .nm_text_table(c("", "value"), rows))
+  warns <- as.character(res$warnings %||% character())
+  if (length(warns)) lines <- c(lines, "", "Warnings:", paste0("  - ", warns))
+  paste(lines, collapse = "\n")
+}
+
+#' SIMEX attenuation-corrected deweathering reading.
+#' @noRd
+.nm_simex_reading <- function(res, summary = NULL) {
+  if (inherits(res, "nm_simex_result")) {
+    df <- res$df
+    meta <- as.list(summary(res))
+    warns <- as.character(res$warnings %||% character())
+  } else {
+    df <- as.data.frame(res)
+    meta <- summary
+    warns <- character()
+  }
+  lines <- character()
+  if (is.list(meta) && length(meta)) {
+    rows <- list()
+    for (pair in list(
+      c("noisy_vars", "perturbed covariates"),
+      c("noise_mode", "noise mode"),
+      c("extrapolant", "extrapolant"),
+      c("trend_estimator", "trend estimator"),
+      c("trend_naive_per_year", "naive trend (/yr)"),
+      c("trend_simex_per_year", "SIMEX-debiased trend (/yr)"),
+      c("trend_simex_se_per_year", "SIMEX SE (/yr)"),
+      c("trend_simex_linear_per_year", "linear extrapolant (/yr)"),
+      c("trend_correction_per_year", "EIV bias correction (/yr)"),
+      c("attenuation_ratio", "attenuation ratio"),
+      c("wrf_naive", "WRF (naive)"),
+      c("wrf_simex", "WRF (SIMEX)")
+    )) {
+      val <- meta[[pair[1]]]
+      if (!is.null(val) && !(is.numeric(val) && !is.finite(val))) {
+        rows[[length(rows) + 1L]] <- list(pair[2], val)
+      }
+    }
+    if (length(rows)) {
+      lines <- c("SIMEX EIV debiasing (nm_simex_deweather):", "",
+                 .nm_text_table(c("", "value"), rows))
+    }
+  }
+  if (is.data.frame(df) && nrow(df) && all(c("date", "observed", "normalised") %in% names(df))) {
+    lines <- c(lines, if (length(lines)) "" else NULL, .nm_normalised_reading(df))
+  }
+  if (length(warns)) lines <- c(lines, "", "Warnings:", paste0("  - ", warns))
+  paste(lines, collapse = "\n")
+}
+
+#' Meteorological regression calibration reading (`nm_calibrate_met_errors` result).
+#' @noRd
+.nm_calibration_reading <- function(res) {
+  rows <- list(
+    list("column calibrated", sprintf("%s -> %s", as.character(res$met_col %||% ""),
+                                      as.character(res$output_col %||% ""))),
+    list("reference / model / mode", sprintf("%s / %s / %s",
+                                             as.character(res$reference_col %||% ""),
+                                             as.character(res$model_type %||% ""),
+                                             as.character(res$noise_mode %||% ""))),
+    list("validation rows", .nm_count(res$n_validation %||% 0L)),
+    list("reliability (overall / day / night)", sprintf("%s / %s / %s",
+                                                        .nm_num(res$reliability_overall, 3),
+                                                        .nm_num(res$reliability_day, 3),
+                                                        .nm_num(res$reliability_night, 3))),
+    list("error SD (overall / day / night)", sprintf("%s / %s / %s (AR1 rho=%s)",
+                                                     .nm_num(res$error_sd, 3),
+                                                     .nm_num(res$error_sd_day, 3),
+                                                     .nm_num(res$error_sd_night, 3),
+                                                     .nm_num(res$error_autocorr, 3))),
+    list("OOF RMSE (before -> after)", sprintf("%s -> %s", .nm_num(res$rmse_before), .nm_num(res$rmse_after))),
+    list("OOF r (before -> after)", sprintf("%s -> %s", .nm_num(res$corr_before, 3), .nm_num(res$corr_after, 3))),
+    list("bias (before -> after)", sprintf("%s -> %s", .nm_num(res$bias_before), .nm_num(res$bias_after)))
+  )
+  lines <- c("Meteorological regression calibration (nm_calibrate_met_errors):", "",
+             .nm_text_table(c("", "value"), rows))
+  warns <- as.character(res$warnings %||% character())
+  if (length(warns)) lines <- c(lines, "", "Warnings:", paste0("  - ", warns))
+  paste(lines, collapse = "\n")
+}
+
+#' Zero-sonde latent BLH RTS Kalman fusion reading (`nm_fuse_latent_blh` result).
+#' @noRd
+.nm_blh_reading <- function(res) {
+  proxies <- as.character(res$proxy_cols %||% character())
+  rows <- list(
+    list("column fused", sprintf("%s -> %s", as.character(res$blh_col %||% ""),
+                                 as.character(res$output_col %||% ""))),
+    list("model / tau (hours)", sprintf("%s / %s", as.character(res$model_type %||% ""),
+                                        .nm_num(res$kalman_tau_hours))),
+    list("independent proxies", sprintf("%d (%s)", length(proxies), paste(proxies, collapse = ", "))),
+    list("proxy IV OOF R\u00b2 (log)", if (is.finite(res$proxy_r2_oof %||% NA_real_))
+         sprintf("%.1f%%", 100 * as.numeric(res$proxy_r2_oof)) else "\u2014"),
+    list("log-BLH noise SD (day / night / signal)", sprintf("%s / %s / %s",
+                                                            .nm_num(res$estimated_day_noise_sd, 3),
+                                                            .nm_num(res$estimated_night_noise_sd, 3),
+                                                            .nm_num(res$estimated_signal_sd, 3))),
+    list("mean Kalman gain (day / night)", sprintf("%s / %s",
+                                                   .nm_num(res$kalman_weight_day, 3),
+                                                   .nm_num(res$kalman_weight_night, 3)))
+  )
+  lines <- c("Latent multi-proxy BLH fusion (nm_fuse_latent_blh):", "",
+             .nm_text_table(c("", "value"), rows))
+  warns <- as.character(res$warnings %||% character())
+  if (length(warns)) lines <- c(lines, "", "Warnings:", paste0("  - ", warns))
+  paste(lines, collapse = "\n")
+}
+
+#' World-model multi-species de-weathering reading.
+#' @noRd
+.nm_world_model_reading <- function(result, summary = NULL) {
+  df <- as.data.frame(result)
+  obs_cols <- grep("_observed$", names(df), value = TRUE)
+  species <- sub("_observed$", "", obs_cols)
+  if (!length(species)) return(.nm_data_reading(df, name = "the world-model output"))
+  rows <- list()
+  for (sp in species) {
+    cn <- paste0(sp, "_normalised")
+    if (!cn %in% names(df)) next
+    obs <- suppressWarnings(as.numeric(df[[paste0(sp, "_observed")]]))
+    norm <- suppressWarnings(as.numeric(df[[cn]]))
+    ok <- is.finite(obs) & is.finite(norm)
+    if (any(ok)) {
+      base <- mean(obs[ok])
+      nm_m <- mean(norm[ok])
+      part <- nm_m - base
+      chg <- if (abs(base) > 0) sprintf("%+.1f %%", 100 * part / base) else "\u2014"
+      rows[[length(rows) + 1L]] <- list(sp, .nm_num(base), .nm_num(nm_m), .nm_num(part), chg)
+    }
+  }
+  lines <- c(
+    sprintf("World-model de-weathering: %s rows, %d species (%s).",
+            .nm_count(nrow(df)), length(species), paste(species, collapse = ", ")),
+    "",
+    .nm_text_table(c("species", "mean observed", "mean normalised", "met part", "change"), rows)
+  )
+  gain <- if (is.list(summary)) summary$separability_gain else NULL
+  if (is.list(gain) && length(gain)) {
+    keep <- intersect(c("mean_rho_lb_raw", "mean_rho_lb_latent", "rho_lb_reduction",
+                        "mean_rc_raw", "mean_rc_latent"), names(gain))
+    if (length(keep)) {
+      grows <- lapply(keep, function(k) list(k, .nm_num(gain[[k]])))
+      lines <- c(lines, "", "Separability certificate (latent against raw):", "",
+                 .nm_text_table(c("metric", "value"), grows))
+      red <- suppressWarnings(as.numeric(gain$rho_lb_reduction))
+      if (length(red) == 1L && is.finite(red) && red < 0) {
+        lines <- c(lines, "rho_lb_reduction is negative: on this record the latent split did not beat raw chemistry \u2014 read any trend from it with that caveat.")
+      }
+    }
+  }
   paste(lines, collapse = "\n")
 }

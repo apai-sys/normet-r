@@ -18,6 +18,17 @@
 
 NULL
 
+#' Name of the advisory lock file held by a running job's child process.
+#' @noRd
+.NM_LOCK_NAME <- "running.lock"
+
+#' Internal job-control files hidden from `.nm_job_status()$files`.
+#' @noRd
+.NM_HIDDEN_FILES <- c(
+  "job.json", "started.json", "exit.json", "cancel", "launched",
+  .NM_LOCK_NAME, paste0(.NM_LOCK_NAME, ".part")
+)
+
 #' How long a job asked to stop has to stop before it is killed (seconds).
 #' @noRd
 .NM_CANCEL_GRACE <- 10
@@ -91,6 +102,68 @@ NULL
   invisible()
 }
 
+#' Hold `folder/running.lock` exclusively for the life of the child process.
+#' Locked under `.part` and renamed atomically so it is never seen unlocked
+#' while the runner is alive. Returns NULL when `filelock` is unavailable.
+#' @noRd
+.nm_hold_lock <- function(folder) {
+  if (!requireNamespace("filelock", quietly = TRUE)) return(NULL)
+  tmp <- file.path(folder, paste0(.NM_LOCK_NAME, ".part"))
+  dest <- file.path(folder, .NM_LOCK_NAME)
+  lk <- tryCatch(filelock::lock(tmp, exclusive = TRUE, timeout = 0), error = function(e) NULL)
+  if (is.null(lk)) return(NULL)
+  ok <- isTRUE(tryCatch(file.rename(tmp, dest), error = function(e) FALSE))
+  if (!ok) {
+    try(filelock::unlock(lk), silent = TRUE)
+    try(unlink(tmp), silent = TRUE)
+    return(NULL)
+  }
+  lk
+}
+
+#' Whether the job's runner still holds `running.lock`: TRUE if held, FALSE if
+#' present and unlocked, or NULL when `filelock` is unavailable or no lock file
+#' exists yet.
+#' @noRd
+.nm_runner_lock_held <- function(folder) {
+  path <- file.path(folder, .NM_LOCK_NAME)
+  if (!requireNamespace("filelock", quietly = TRUE) || !file.exists(path)) return(NULL)
+  lk <- tryCatch(filelock::lock(path, exclusive = FALSE, timeout = 0), error = function(e) "error")
+  if (identical(lk, "error")) return(NULL)
+  if (is.null(lk)) return(TRUE)
+  try(filelock::unlock(lk), silent = TRUE)
+  FALSE
+}
+
+#' Whether the runner for `folder` is still alive: prefers the advisory lock
+#' (immune to PID reuse), falling back to PID checks on `started.json` and
+#' `launched`.
+#' @noRd
+.nm_folder_pid_alive <- function(folder) {
+  held <- .nm_runner_lock_held(folder)
+  if (!is.null(held)) return(held)
+  for (nm in c("started.json", "launched")) {
+    meta <- .nm_read_json(file.path(folder, nm))
+    if (!is.null(meta) && .nm_pid_alive(meta$pid)) return(TRUE)
+  }
+  FALSE
+}
+
+.nm_folder_mtime <- function(folder) {
+  for (p in c(file.path(folder, "job.json"), folder)) {
+    mt <- suppressWarnings(as.numeric(file.mtime(p)))
+    if (length(mt) == 1L && !is.na(mt)) return(mt)
+  }
+  0
+}
+
+.nm_dir_size <- function(folder) {
+  files <- list.files(folder, all.files = TRUE, full.names = TRUE, recursive = TRUE, no.. = TRUE)
+  if (!length(files)) return(0)
+  sizes <- suppressWarnings(file.size(files))
+  sum(sizes[!is.na(sizes)])
+}
+
 #' The jobs kept in `home/jobs`.
 #' @noRd
 .nm_job_store <- function(home = NULL) {
@@ -145,17 +218,22 @@ NULL
   folder <- .nm_job_folder(store, job_id)
   ended <- .nm_read_json(file.path(folder, "exit.json"))
   if (!is.null(ended)) return(as.character(ended$state))
+  if (.nm_folder_pid_alive(folder)) return("running")
   cancelled <- file.exists(file.path(folder, "cancel"))
   started <- .nm_read_json(file.path(folder, "started.json"))
-  if (!is.null(started)) {
-    if (.nm_pid_alive(started$pid)) return("running")
-  } else {
-    launched <- file.path(folder, "launched")
-    if (!file.exists(launched)) return(if (cancelled) "cancelled" else "queued")
-    # Launched, R not yet up: starting, for a while.
-    age <- as.numeric(Sys.time()) - as.numeric(file.mtime(launched))
-    if (!cancelled && age < .NM_START_GRACE) return("running")
+  if (is.null(started)) {
+    launched_path <- file.path(folder, "launched")
+    if (!file.exists(launched_path)) return(if (cancelled) "cancelled" else "queued")
+    launched <- .nm_read_json(launched_path)
+    if (is.null(launched) || is.null(launched$pid)) {
+      # Launched without a recorded PID (legacy empty file or startup window).
+      age <- as.numeric(Sys.time()) - as.numeric(file.mtime(launched_path))
+      if (!cancelled && !is.na(age) && age < .NM_START_GRACE) return("running")
+    }
   }
+  # Re-check exit.json after the alive/lock check to avoid the completion race.
+  ended <- .nm_read_json(file.path(folder, "exit.json"))
+  if (!is.null(ended)) return(as.character(ended$state))
   # Ended without saying how: killed, or the machine stopped.
   if (cancelled) "cancelled" else "failed"
 }
@@ -173,9 +251,8 @@ NULL
   job$state <- state
   job$exit_code <- ended$code
   job$elapsed_s <- if (!is.null(t0) && !is.null(t1)) round(t1 - t0, 1) else NULL
-  hidden <- c("job.json", "started.json", "exit.json", "cancel", "launched")
   files <- sort(list.files(folder))
-  files <- files[!grepl("\\.part$", files) & !files %in% hidden]
+  files <- files[!grepl("\\.part$", files) & !files %in% .NM_HIDDEN_FILES]
   job$files <- file.path(folder, files)
   if (state == "queued") {
     ids <- .nm_job_ids(store)
@@ -200,16 +277,65 @@ NULL
 .nm_job_cancel <- function(store, job_id) {
   folder <- .nm_job_folder(store, job_id)
   file.create(file.path(folder, "cancel"))
-  started <- .nm_read_json(file.path(folder, "started.json"))
-  pid <- started$pid
-  if (!is.null(pid) && .nm_pid_alive(pid) && is.null(.nm_read_json(file.path(folder, "exit.json")))) {
+  started <- .nm_read_json(file.path(folder, "started.json")) %||% list()
+  launched <- .nm_read_json(file.path(folder, "launched")) %||% list()
+  pid <- started$pid %||% launched$pid
+  is_running <- function() {
+    is.null(.nm_read_json(file.path(folder, "exit.json"))) &&
+      .nm_folder_pid_alive(folder) &&
+      .nm_pid_alive(pid)
+  }
+  if (!is.null(pid) && is_running()) {
     .nm_kill(pid, tools::SIGTERM)
     deadline <- Sys.time() + .NM_CANCEL_GRACE
-    while (Sys.time() < deadline && .nm_pid_alive(pid)) Sys.sleep(0.1)
-    if (.nm_pid_alive(pid)) .nm_kill(pid, tools::SIGKILL)
+    while (Sys.time() < deadline && is_running()) Sys.sleep(0.1)
+    if (is_running()) .nm_kill(pid, tools::SIGKILL)
   }
   .nm_job_pump(store)
   .nm_job_status(store, job_id)
+}
+
+#' Remove finished job folders matching state/age/retention criteria.
+#' Never removes queued, running, or live-locked jobs.
+#' @noRd
+.nm_job_prune <- function(store, max_age_days = NULL, states = NULL,
+                          keep_latest = NULL, dry_run = FALSE) {
+  if (!is.null(states)) {
+    target_states <- setdiff(as.character(states), c("queued", "running"))
+  } else if (!is.null(max_age_days) || !is.null(keep_latest)) {
+    target_states <- c("done", "failed", "cancelled")
+  } else {
+    target_states <- c("failed", "cancelled")
+  }
+  cutoff <- if (is.null(max_age_days)) NULL else as.numeric(Sys.time()) - as.numeric(max_age_days) * 86400
+  keep_n <- if (is.null(keep_latest)) 0L else max(0L, as.integer(keep_latest))
+  ids <- .nm_job_ids(store)
+  protected <- if (keep_n > 0L) utils::tail(ids, keep_n) else character()
+  removed <- character()
+  kept <- character()
+  reclaimed <- 0
+  for (jid in ids) {
+    state <- .nm_job_state(store, jid)
+    folder <- .nm_job_folder(store, jid)
+    alive <- is.null(.nm_read_json(file.path(folder, "exit.json"))) && .nm_folder_pid_alive(folder)
+    if (state %in% c("queued", "running") || alive || jid %in% protected || !(state %in% target_states)) {
+      kept <- c(kept, jid)
+      next
+    }
+    if (!is.null(cutoff) && .nm_folder_mtime(folder) > cutoff) {
+      kept <- c(kept, jid)
+      next
+    }
+    reclaimed <- reclaimed + .nm_dir_size(folder)
+    if (!isTRUE(dry_run)) unlink(folder, recursive = TRUE)
+    removed <- c(removed, jid)
+  }
+  list(
+    removed = removed,
+    kept = kept,
+    reclaimed_bytes = as.numeric(reclaimed),
+    dry_run = isTRUE(dry_run)
+  )
 }
 
 #' Start the next waiting job if none is running. Held by a lock folder, as the
@@ -235,21 +361,43 @@ NULL
 
 .nm_job_launch <- function(store, job_id) {
   folder <- .nm_job_folder(store, job_id)
-  file.create(file.path(folder, "launched"))
+  launched_path <- file.path(folder, "launched")
+  .nm_write_json(launched_path, list(launched = as.numeric(Sys.time())))
   rscript <- file.path(R.home("bin"), if (.Platform$OS.type == "windows") "Rscript.exe" else "Rscript")
   # A fresh Rscript starts with the default .libPaths(); pass this process's
   # ones so a package loaded from a devtools, temp or renv library is found.
+  ns <- asNamespace("normet")
+  load_prefix <- if (exists(".__DEVTOOLS__", envir = ns, inherits = FALSE) &&
+                     requireNamespace("devtools", quietly = TRUE)) {
+    sprintf("suppressMessages(devtools::load_all(%s, quiet = TRUE)); ",
+            deparse(getNamespaceInfo(ns, "path")))
+  } else {
+    ""
+  }
   expr <- sprintf(
-    ".libPaths(c(%s)); normet:::.nm_job_run(%s)",
+    ".libPaths(c(%s)); %snormet:::.nm_job_run(%s)",
     paste(vapply(.libPaths(), deparse, character(1)), collapse = ", "),
+    load_prefix,
     deparse(folder)
   )
   # Run from the job's folder (system2 runs in the caller's).
   old <- setwd(folder)
   on.exit(setwd(old), add = TRUE)
-  system2(rscript, c("--no-save", "--no-restore", "-e", shQuote(expr)),
-          stdout = file.path(folder, "stdout.txt"), stderr = file.path(folder, "stderr.txt"),
-          wait = FALSE)
+  stdout_path <- file.path(folder, "stdout.txt")
+  stderr_path <- file.path(folder, "stderr.txt")
+  if (.Platform$OS.type == "windows") {
+    system2(rscript, c("--no-save", "--no-restore", "-e", shQuote(expr)),
+            stdout = stdout_path, stderr = stderr_path, wait = FALSE)
+  } else {
+    cmd <- sprintf("%s --no-save --no-restore -e %s </dev/null >%s 2>%s & echo $!",
+                   shQuote(rscript), shQuote(expr), shQuote(stdout_path), shQuote(stderr_path))
+    pid_txt <- tryCatch(system2("sh", c("-c", shQuote(cmd)), stdout = TRUE),
+                        error = function(e) character())
+    pid <- suppressWarnings(as.integer(trimws(utils::tail(pid_txt, 1L))))
+    if (length(pid) == 1L && !is.na(pid) && pid > 0L) {
+      .nm_write_json(launched_path, list(pid = pid, launched = as.numeric(Sys.time())))
+    }
+  }
   invisible(TRUE)
 }
 
@@ -257,6 +405,8 @@ NULL
 #' next job waiting.
 #' @noRd
 .nm_job_run <- function(folder) {
+  lock <- .nm_hold_lock(folder)
+  on.exit(if (!is.null(lock)) try(filelock::unlock(lock), silent = TRUE), add = TRUE)
   .nm_write_json(file.path(folder, "started.json"),
                  list(pid = Sys.getpid(), started = as.numeric(Sys.time())))
   setwd(folder)
@@ -288,5 +438,6 @@ NULL
     }
     Sys.sleep(poll)
   }
+  .nm_job_pump(store)
   .nm_job_status(store, job_id)
 }
