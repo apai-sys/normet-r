@@ -138,3 +138,43 @@ test_that("nm_cluster_trajectories separates the two air-mass paths", {
   expect_true(all(c("target_mean", "target_median", "target_p90") %in%
                     names(res_t$summary)))
 })
+
+test_that("nm_cluster_trajectories filters off-domain NA coordinates cleanly", {
+  rows <- do.call(rbind, lapply(0:5, function(i) {
+    data.frame(
+      receptor_date = as.POSIXct("2021-01-01", tz = "UTC") + i * 6 * 3600,
+      start_height = 0.0,
+      traj_id = 1L,
+      age_h = -as.numeric(0:5),
+      lat = 40 + 0.1 * i + 0.2 * (0:5),
+      lon = -3 + 0.2 * (0:5),
+      height = 500 + 10 * (0:5),
+      stringsAsFactors = FALSE
+    )
+  }))
+
+  # Single off-domain NA coordinate: trajectory still has >= 2 points and clusters.
+  ep1 <- rows
+  ep1$lat[ep1$receptor_date == as.POSIXct("2021-01-01 12:00:00", tz = "UTC") &
+            ep1$age_h == -3] <- NA_real_
+  res1 <- nm_cluster_trajectories(ep1, n_clusters = 2)
+  expect_equal(res1$n_clusters, 2L)
+  expect_equal(nrow(res1$labels), 6L)
+  expect_true(all(is.finite(res1$labels$traj_cluster)))
+  expect_true(all(is.finite(res1$centroids$lat)))
+
+  # Trajectory with fewer than 2 located points is dropped instead of failing.
+  ep2 <- rows
+  drop_t <- as.POSIXct("2021-01-01 06:00:00", tz = "UTC")
+  ep2$lon[ep2$receptor_date == drop_t & ep2$age_h <= -1] <- NA_real_
+  res2 <- nm_cluster_trajectories(ep2, n_clusters = 2)
+  expect_equal(nrow(res2$labels), 5L)
+  expect_false(drop_t %in% res2$labels$date)
+
+  # When z_scale > 0, non-finite heights are also filtered before clustering.
+  ep3 <- rows
+  ep3$height[ep3$receptor_date == drop_t & ep3$age_h == -2] <- NA_real_
+  res3 <- nm_cluster_trajectories(ep3, n_clusters = 2, z_scale = 1.0)
+  expect_equal(res3$n_clusters, 2L)
+  expect_true(all(is.finite(res3$centroids$height)))
+})

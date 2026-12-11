@@ -135,10 +135,12 @@ test_that("deweathered SCM propagates meteorological and matching variance", {
   expect_true(res$att_ci_low < res$att && res$att < res$att_ci_high)
 
   # The deweathered panel covers every unit and timestamp; the diagnostics
-  # name the treated unit and each donor.
+  # name the treated unit and each donor and tag the uncertainty basis.
   expect_equal(nrow(res$deweathered_panel), 4 * 60)
   expect_setequal(res$unit_diagnostics$unit, c("T", DW_DONORS))
   expect_equal(res$unit_diagnostics$role[res$unit_diagnostics$unit == "T"], "treated")
+  expect_true("uncertainty_basis" %in% names(res$unit_diagnostics))
+  expect_true(all(res$unit_diagnostics$uncertainty_basis == "mc_weather_resampling"))
 
   # Same seed, same result.
   res2 <- .dw_fit(.dw_panel())
@@ -318,4 +320,49 @@ test_that("the causal SCM entry points validate columns and cutoff_date", {
     ),
     class = "nm_config_error"
   )
+})
+
+test_that("transport_adjusted_scm preserves NA exposures during gamma estimation and filters HAC by ok_t", {
+  panel <- .dw_transport_panel(seed = 19L, n_days = 50L, spill = 5, with_spill = TRUE)
+  dates <- sort(unique(panel$date))
+  wide <- data.frame(date = dates, stringsAsFactors = FALSE)
+  for (u in DW_DONORS) {
+    wide[[u]] <- panel$expo[panel$ID == u]
+  }
+  # Inject missing exposure on the last 10 post-period days for D1 while D1's
+  # outcome still carries spillover: zero-filling NA -> 0 before estimating
+  # gamma would bias gamma toward 0, whereas preserving NA keeps gamma near -5.
+  na_rows <- seq.int(41L, 50L)
+  wide$D1[na_rows] <- NA_real_
+
+  res <- suppressMessages(nm_transport_adjusted_scm(
+    panel, treated_unit = "T", cutoff_date = "2023-01-21",
+    donors = DW_DONORS, spillover_exposure = wide, scm_backend = "ascm"
+  ))
+  expect_equal(res$gamma, -5.0, tolerance = 0.25)
+  expect_true(is.finite(res$gamma_se) && res$gamma_se > 0)
+  expect_true(is.finite(res$gamma_p_value))
+  # Spillover adjustment zero-fills NA exposure so synthetic stays finite.
+  expect_true(all(is.finite(res$synthetic$synthetic)))
+  expect_true(all(is.finite(res$synthetic$spillover_adjustment)))
+  expect_true(all(res$synthetic$spillover_adjustment[na_rows] == 0))
+
+  # Adding zero-contrast post-period days (identical exposure across donors, so
+  # ok_t is FALSE) must not alter gamma_se via uninformative zero rows.
+  panel_base <- .dw_transport_panel(seed = 23L, n_days = 40L, spill = 5, with_spill = TRUE)
+  res_base <- suppressMessages(nm_transport_adjusted_scm(
+    panel_base, treated_unit = "T", cutoff_date = "2023-01-21",
+    donors = DW_DONORS, spillover_exposure = "expo", scm_backend = "ascm"
+  ))
+  extra_dates <- max(panel_base$date) + seq_len(20L)
+  extra_rows <- do.call(rbind, lapply(c("T", DW_DONORS), function(u) {
+    data.frame(date = extra_dates, ID = u, value = 30.0, expo = 0.0, stringsAsFactors = FALSE)
+  }))
+  panel_ext <- rbind(panel_base, extra_rows)
+  res_ext <- suppressMessages(nm_transport_adjusted_scm(
+    panel_ext, treated_unit = "T", cutoff_date = "2023-01-21",
+    donors = DW_DONORS, spillover_exposure = "expo", scm_backend = "ascm"
+  ))
+  expect_equal(res_ext$gamma, res_base$gamma, tolerance = 1e-12)
+  expect_equal(res_ext$gamma_se, res_base$gamma_se, tolerance = 1e-12)
 })

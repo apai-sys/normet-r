@@ -16,7 +16,8 @@ nm_plot_pdp_grid(
 }
 \arguments{
 \item{pdp_df}{Data frame with columns \code{variable}, \code{value},
-\code{pdp_mean}, and optionally \code{pdp_std}.}
+\code{pdp_mean}, and optionally \code{pdp_lower}/\code{pdp_upper} or
+\code{pdp_std}.}
 
 \item{cols}{Integer. Number of grid columns. Default 3.}
 

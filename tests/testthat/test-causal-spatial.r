@@ -207,6 +207,36 @@ test_that("sector labels follow the bearing, not the alphabet", {
   expect_equal(names(s$sector_coverage), c("E", "S"))
 })
 
+test_that("compass sectors are centred on their points (N = [337.5, 22.5))", {
+  expect_equal(.nm_sector_label(0.0, 8L), "N")
+  expect_equal(.nm_sector_label(10.0, 8L), "N")
+  expect_equal(.nm_sector_label(30.0, 8L), "NE")
+  expect_equal(.nm_sector_label(89.6, 8L), "E")
+  expect_equal(.nm_sector_label(as.numeric(nm_bearing(51.5, 0.0, 51.5, 1.0)), 8L), "E")
+  expect_equal(.nm_sector_label(350.0, 8L), "N")
+  expect_equal(.nm_sector_label(359.99, 8L), "N")
+  expect_equal(.nm_sector_label(360.0, 8L), "N")
+  expect_equal(.nm_sector_label(0.0, 4L), "0")
+  expect_equal(.nm_sector_label(300.0, 4L), "3")
+})
+
+test_that("nm_screen_donors exclude_sectors = 'N' drops donors around true north", {
+  fixes <- list(T = c(51.5, 0.0), NNW = c(52.0, -0.1), NE = c(51.9, 0.6))
+  dates <- as.Date("2023-01-01") + 0:2 * 31
+  panel <- do.call(rbind, lapply(dates, function(d) {
+    do.call(rbind, lapply(names(fixes), function(u) {
+      data.frame(
+        date = d, ID = u, value = 1.0,
+        lat = fixes[[u]][1], lon = fixes[[u]][2], stringsAsFactors = FALSE
+      )
+    }))
+  }))
+  out <- nm_screen_donors(panel, c("NNW", "NE"), TREATED, unit_col = "ID", exclude_sectors = "N")
+  expect_equal(out$dropped_donors, "NNW")
+  expect_equal(out$reasons, list(NNW = "excluded_sector"))
+  expect_equal(out$kept_donors, "NE")
+})
+
 # ---------------------------------------------------- nm_scm_diagnostics wiring
 .fit_with_coordinates <- function() {
   # 120 pre-cutoff days, 40 post, per unit, with the triangle's coordinates.

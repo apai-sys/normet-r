@@ -223,51 +223,25 @@ nm_do_all <- function(df = NULL, target = "value", backend = "lightgbm", covaria
   }
 
   # --- 2) & 3) Prepare data and Train model ---
-  # With a log-scale fit the target moves to log1p after the raw-scale
-  # prepare and before the fit, as in normet-py: the target is imputed and
-  # complete before the transform, the model, the de-weathering and their
-  # metrics all live on the log scale, and the result comes back through
-  # expm1 inside nm_normalise. The build's own (idempotent) prepare re-runs
-  # on the log frame with the same seed, so the rows and the split are
-  # exactly what they would be on the raw scale.
-  if (log_transform) {
-    # The same time-variable separation nm_build_model makes internally.
-    covariates_for_prep <- setdiff(covariates, c("date_unix", "day_julian", "weekday", "hour"))
-    df_for_build <- nm_log1p_target(
-      nm_prepare_data(
-        df = df, target = target, covariates = covariates_for_prep,
-        split_method = split_method, train_fraction = train_fraction,
-        seed = seed, verbose = FALSE,
-        impute = impute, max_gap = max_gap, embargo = prep_embargo
-      ),
-      target = "value"
-    )
-    build_results <- nm_build_model(
-      df = df_for_build,
-      target = "value",
-      backend = backend,
-      covariates = covariates,
-      split_method = split_method,
-      train_fraction = train_fraction,
-      model_config = model_config,
-      seed = seed,
-      verbose = verbose,
-      impute = impute, max_gap = max_gap, embargo = prep_embargo
-    )
-  } else {
-    build_results <- nm_build_model(
-      df = df,
-      target = target,
-      backend = backend,
-      covariates = covariates,
-      split_method = split_method,
-      train_fraction = train_fraction,
-      model_config = model_config,
-      seed = seed,
-      verbose = verbose,
-      impute = impute, max_gap = max_gap, embargo = prep_embargo
-    )
-  }
+  # One preparation, not two: nm_build_model() handles nm_prepare_data() and
+  # optional nm_log1p_target() in a single pass so the split, embargo and
+  # imputation stay identical between the fitted and returned frames.
+  build_results <- nm_build_model(
+    df = df,
+    target = target,
+    backend = backend,
+    covariates = covariates,
+    split_method = split_method,
+    train_fraction = train_fraction,
+    model_config = model_config,
+    seed = seed,
+    verbose = verbose,
+    impute = impute,
+    max_gap = max_gap,
+    embargo = prep_embargo,
+    log_transform = isTRUE(log_transform),
+    n_cores = n_cores
+  )
 
   df_prep <- build_results$df_prep
   model <- build_results$model

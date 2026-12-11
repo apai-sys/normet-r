@@ -60,11 +60,46 @@ test_that("the CRPS from samples matches the reference (frame and matrix alike)"
   expect_true(is.finite(nm_crps_from_samples(p, obs)))
 })
 
-test_that("the CRPS of the observations matches the reference", {
+test_that("the CRPS of the observations equals the point forecast's MAE", {
   po <- read.csv(test_path("ver_po.csv"))
-  expect_equal(nm_crps_observed(po$p, po$o), 1.394187433084717e+00, tolerance = 1e-12)
-  # No spread at all is a score of zero, not an error.
+  mae <- mean(abs(po$o - po$p))
+  expect_equal(nm_crps_observed(po$p, po$o), mae, tolerance = 1e-12)
+  # Non-finite rows are dropped before computing MAE.
+  expect_equal(nm_crps_observed(c(1, NA, 3), c(1, 1, 0)), 1.5, tolerance = 1e-12)
+  # No error at all is a score of zero, not an error.
   expect_equal(nm_crps_observed(rep(1, 200), rep(1, 200)), 0)
   expect_error(nm_crps_observed(po$p, head(po$o, 199)), "199")
   expect_error(nm_crps_observed(rep(NA, 200), rep(NA, 200)), "Nothing to score")
+})
+
+test_that("an interval forecast 25% worse than the point forecast scores negative skill", {
+  set.seed(7)
+  n <- 500
+  y <- stats::rnorm(n)
+  median_pred <- rep(0, n)
+  mae <- mean(abs(y - median_pred))
+  levels <- seq(0.01, 0.99, length.out = 99)
+
+  band_crps <- function(sigma) {
+    q <- matrix(rep(stats::qnorm(levels) * sigma, each = n), nrow = n)
+    nm_crps_from_quantiles(q, y, quantiles = levels)
+  }
+
+  # Bisect to the Gaussian spread whose CRPS is 25% worse than the point MAE.
+  lo <- 0.0
+  hi <- 10.0
+  for (iter in seq_len(50)) {
+    mid <- 0.5 * (lo + hi)
+    if (band_crps(mid) < 1.25 * mae) lo <- mid else hi <- mid
+  }
+  crps_bad <- band_crps(0.5 * (lo + hi))
+  expect_equal(crps_bad, 1.25 * mae, tolerance = 1e-5)
+
+  ref <- nm_crps_observed(median_pred, y)
+  expect_equal(ref, mae, tolerance = 1e-12)
+  skill <- nm_crps_skill_score(crps_bad, ref)
+  expect_equal(skill, 1 - crps_bad / mae, tolerance = 1e-12)
+  expect_lt(skill, 0)
+  # The old inflated sqrt(pi/2) * MAE reference would have scored this positive.
+  expect_gt(nm_crps_skill_score(crps_bad, sqrt(pi / 2) * mae), 0)
 })

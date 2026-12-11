@@ -4,17 +4,20 @@
 # dml_normalise, "first principles v3") together with the low-pass cosine
 # nuisance basis the method relies on. The partially linear model is
 # y = m(t) + g(X_met) + e: a slow temporal baseline m(t) is estimated by a
-# ridge-penalised DCT-II cosine basis, the meteorological response g(X_met) by
-# the configured tree backend on the residualised target, and the two stages
+# ridge-penalised half-range cosine series, the meteorological response g(X_met)
+# by the configured tree backend on the residualised target, and the two stages
 # are combined on the original scale.
 
-# Smooth DCT-II low-pass cosine nuisance basis used by nm_dml_normalise().
+# Smooth half-range cosine series low-pass nuisance basis used by
+# nm_dml_normalise().
 #
-# The basis is cos(pi * k * u) for k = 1..K, with u the elapsed fraction of
-# the record. K is the explicit n_harmonics when given; otherwise it is the
-# number of slow cycles that fit the record at the cutoff_days bandwidth,
-# capped at 64. `span_seconds` is clamped to one hour and one day, as in
-# normet-py's `_build_dml_basis`.
+# The basis is a half-range cosine series cos(pi * k * u) for k = 1..K over
+# u = (t - t0) / span in [0, 1] -- not a DCT-II, whose terms are
+# cos(pi * (n + 1/2) * k / N). Each term has k half-periods across the record,
+# i.e. a period of 2 * span / k, which is how cutoff_days maps to
+# K = round(2 * span_days / cutoff_days) (capped at 64) when n_harmonics is
+# NULL. `span_seconds` is clamped to one hour and one day, as in normet-py's
+# `_build_dml_basis`.
 .nm_build_dml_basis <- function(dates, t0, span_seconds, cutoff_days,
                                 n_harmonics = NULL) {
   span_s <- max(as.numeric(span_seconds), 3600)
@@ -67,8 +70,8 @@
 #' @details
 #' Stage 1 runs per temporal fold from \code{\link{nm_blocked_time_cv}} (with
 #' an \code{embargo} on both sides of each validation block). Within a fold, a
-#' DCT-II low-pass cosine basis in time with \code{n_harmonics} harmonics
-#' (derived from \code{cutoff_days} when NULL) and an L2 penalty
+#' half-range cosine series low-pass basis in time with \code{n_harmonics}
+#' harmonics (derived from \code{cutoff_days} when NULL) and an L2 penalty
 #' \code{ridge_alpha} estimates the slow baseline \eqn{m(t)}; the tree backend
 #' is fitted by \code{\link{nm_train_model}} to the baseline-residualised
 #' target on the meteorological covariates, and \code{\link{nm_normalise}}
@@ -208,6 +211,9 @@ nm_dml_normalise <- function(df, target = "value", covariates,
       paste(block_mode, collapse = ", ")
     ))
   }
+  if (!is.null(return_quantiles) && length(return_quantiles) > 0L) {
+    .nm_quantile_column_names(return_quantiles)
+  }
   control_variates <- isTRUE(control_variates)
 
   cov_list <- as.character(covariates)
@@ -336,7 +342,7 @@ nm_dml_normalise <- function(df, target = "value", covariates,
       df = df_tr_res, target = "value", covariates = tree_covs,
       model_config = model_config, backend = backend,
       seed = as.integer(seed) + (k - 1L), verbose = isTRUE(verbose && k == 1L),
-      cache_dir = cache_dir
+      cache_dir = cache_dir, n_cores = n_cores
     )
     fold_models[[k]] <- model_k
 
@@ -452,8 +458,8 @@ nm_dml_normalise <- function(df, target = "value", covariates,
       fold_out$mc_se <- mc_se_raw
     }
     if (!is.null(return_quantiles)) {
-      for (q_val in sort(unique(as.numeric(return_quantiles)))) {
-        q_col <- .nm_format_quantile_name(q_val)
+      q_requested <- sort(unique(as.numeric(return_quantiles)))
+      for (q_col in .nm_quantile_column_names(q_requested)) {
         if (q_col %in% colnames(p$g_norm_df)) {
           q_res <- as.numeric(p$g_norm_df[[q_col]])
           fold_out[[q_col]] <- if (isTRUE(log_transform)) {

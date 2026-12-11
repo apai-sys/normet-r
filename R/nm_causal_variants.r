@@ -130,6 +130,172 @@ nm_did_baseline <- function(df, date_col = "date", unit_col = "code",
   list(synthetic = out, weights = weights)
 }
 
+# Singular-value soft-thresholding of M by lam_ (with optional rank truncation).
+.nm_soft_threshold_svd <- function(M, lam_, max_rank = NULL) {
+  max_k <- min(nrow(M), ncol(M))
+  if (!is.null(max_rank) && as.integer(max_rank) > 0L && as.integer(max_rank) < max_k) {
+    k <- as.integer(max_rank)
+    s <- svd(M, nu = k, nv = k)
+    s_thr <- pmax(s$d[seq_len(k)] - lam_, 0)
+  } else {
+    s <- svd(M, nu = max_k, nv = max_k)
+    s_thr <- pmax(s$d - lam_, 0)
+  }
+  s$u %*% (s_thr * t(s$v))
+}
+
+# Soft-Impute MC-NNM core with optional two-way fixed effects.
+.nm_mcnnm_core <- function(Y_full, M_obs, lam_, max_iter = 300L, tol = 1e-5,
+                           with_unit_fe = TRUE, with_time_fe = TRUE,
+                           max_rank = NULL) {
+  T_ <- nrow(Y_full)
+  N <- ncol(Y_full)
+  unit_fe <- rep(0, N)
+  time_fe <- rep(0, T_)
+  L <- matrix(0, T_, N)
+
+  make_fe <- function() {
+    fe <- matrix(0, T_, N)
+    if (with_unit_fe) fe <- fe + matrix(unit_fe, nrow = T_, ncol = N, byrow = TRUE)
+    if (with_time_fe) fe <- fe + matrix(time_fe, nrow = T_, ncol = N, byrow = FALSE)
+    fe
+  }
+
+  for (it in seq_len(as.integer(max_iter))) {
+    R <- Y_full - L
+    if (with_unit_fe) {
+      R <- R - matrix(time_fe, nrow = T_, ncol = N, byrow = FALSE)
+      denom <- colSums(M_obs)
+      numer <- colSums(ifelse(M_obs, R, 0), na.rm = TRUE)
+      unit_fe <- ifelse(denom > 0, numer / pmax(denom, 1), 0)
+      R <- R - matrix(unit_fe, nrow = T_, ncol = N, byrow = TRUE)
+    }
+    if (with_time_fe) {
+      denom <- rowSums(M_obs)
+      numer <- rowSums(ifelse(M_obs, R, 0), na.rm = TRUE)
+      time_fe <- ifelse(denom > 0, numer / pmax(denom, 1), 0)
+    }
+
+    FE <- make_fe()
+    target <- ifelse(M_obs, Y_full - FE, L)
+    L_new <- .nm_soft_threshold_svd(target, lam_, max_rank = max_rank)
+
+    diff_ <- sqrt(sum((L_new - L)^2)) / max(1, sqrt(sum(L^2)))
+    L <- L_new
+    if (diff_ < tol) break
+  }
+
+  L + make_fe()
+}
+
+# Select nuclear-norm penalty lam minimising held-out MSE over cv block/random folds.
+.nm_mcnnm_cv_lambda <- function(Y_full, M_obs, lam_grid, cv = 3L,
+                                max_iter = 300L, tol = 1e-5,
+                                with_unit_fe = TRUE, with_time_fe = TRUE,
+                                max_rank = NULL, random_state = 7654321L,
+                                cv_strategy = "block", block_len = NULL,
+                                pre_len = NULL) {
+  strategy <- tolower(if (is.null(cv_strategy)) "block" else as.character(cv_strategy)[1L])
+  if (!strategy %in% c("block", "random")) {
+    stop(sprintf("cv_strategy must be 'block' or 'random', got '%s'", cv_strategy), call. = FALSE)
+  }
+
+  T_ <- nrow(M_obs)
+  N <- ncol(M_obs)
+  cv_int <- as.integer(cv)
+
+  fold_masks <- .nm_with_local_seed(as.integer(random_state), function() {
+    masks <- list()
+    if (strategy == "block") {
+      if (!is.null(block_len)) {
+        B <- as.integer(block_len)
+      } else if (!is.null(pre_len) && (T_ - as.integer(pre_len)) > 0L) {
+        B <- min(T_ - as.integer(pre_len), max(1L, as.integer(pre_len) %/% max(cv_int, 2L)))
+      } else {
+        B <- T_ %/% max(cv_int * 2L, 4L)
+      }
+      B <- max(1L, min(B, max(1L, T_ %/% 2L)))
+
+      cells <- list()
+      for (s in seq.int(1L, T_, by = B)) {
+        rows_b <- seq.int(s, min(s + B - 1L, T_))
+        for (col_j in seq_len(N)) {
+          obs_r <- rows_b[M_obs[rows_b, col_j]]
+          if (length(obs_r) > 0L) {
+            cells[[length(cells) + 1L]] <- list(rows = obs_r, col = col_j)
+          }
+        }
+      }
+
+      n_cells <- length(cells)
+      if (n_cells >= cv_int) {
+        perm <- sample.int(n_cells)
+        base_sz <- n_cells %/% cv_int
+        rem <- n_cells %% cv_int
+        pos <- 1L
+        for (f in seq_len(cv_int)) {
+          sz <- base_sz + if (f <= rem) 1L else 0L
+          grp <- perm[seq.int(pos, pos + sz - 1L)]
+          pos <- pos + sz
+          M_train <- M_obs
+          for (idx_c in grp) {
+            cell <- cells[[idx_c]]
+            M_train[cell$rows, cell$col] <- FALSE
+          }
+          for (r in seq_len(T_)) {
+            if (any(M_obs[r, ]) && !any(M_train[r, ])) {
+              M_train[r, which(M_obs[r, ])[1L]] <- TRUE
+            }
+          }
+          for (c_j in seq_len(N)) {
+            if (any(M_obs[, c_j]) && !any(M_train[, c_j])) {
+              M_train[which(M_obs[, c_j])[1L], c_j] <- TRUE
+            }
+          }
+          if (any(M_obs & !M_train) && any(M_train)) {
+            masks[[length(masks) + 1L]] <- M_train
+          }
+        }
+      }
+    }
+
+    if (length(masks) == 0L) {
+      obs_idx <- which(M_obs, arr.ind = TRUE)
+      n_obs <- nrow(obs_idx)
+      n_val <- max(1L, n_obs %/% cv_int)
+      for (f in seq_len(cv_int)) {
+        sel <- sample.int(n_obs, n_val, replace = FALSE)
+        M_train <- M_obs
+        M_train[obs_idx[sel, , drop = FALSE]] <- FALSE
+        if (any(M_obs & !M_train) && any(M_train)) {
+          masks[[length(masks) + 1L]] <- M_train
+        }
+      }
+    }
+    masks
+  })
+
+  errs <- numeric(length(lam_grid))
+  n_used <- 0L
+  for (M_train in fold_masks) {
+    val_mask <- M_obs & !M_train
+    if (!any(val_mask)) next
+    y_val <- Y_full[val_mask]
+    for (li in seq_along(lam_grid)) {
+      Y_hat <- .nm_mcnnm_core(
+        Y_full, M_train, as.numeric(lam_grid[li]),
+        max_iter = max_iter, tol = tol,
+        with_unit_fe = with_unit_fe, with_time_fe = with_time_fe,
+        max_rank = max_rank
+      )
+      errs[li] <- errs[li] + mean((y_val - Y_hat[val_mask])^2)
+    }
+    n_used <- n_used + 1L
+  }
+  errs <- errs / max(n_used, 1L)
+  list(lam = as.numeric(lam_grid[which.min(errs)]), errs = errs)
+}
+
 #' Matrix Completion with Nuclear-Norm Minimisation (MC-NNM)
 #'
 #' Implements the Athey et al. (2021) matrix completion method for
@@ -137,12 +303,25 @@ nm_did_baseline <- function(df, date_col = "date", unit_col = "code",
 #' imputing masked post-treated entries.
 #'
 #' @inheritParams nm_scm
-#' @param lam Numeric. Nuclear-norm regularisation strength. If NULL,
-#'        defaults to \code{0.1 * sigma_max} of the observed pre-period matrix.
+#' @param lam Numeric. Nuclear-norm regularisation strength. If NULL and
+#'        \code{cv > 1}, selected by cross-validation over \code{lam_grid}
+#'        (defaulting to 8 log-spaced values in \code{[1e-3, 1] * sigma_max});
+#'        if \code{cv <= 1}, defaults to \code{0.1 * sigma_max}.
 #' @param max_iter Integer. Maximum iterations. Default 300.
 #' @param tol Numeric. Convergence tolerance. Default 1e-5.
 #' @param with_unit_fe Logical. Include unit fixed effects. Default TRUE.
 #' @param with_time_fe Logical. Include time fixed effects. Default TRUE.
+#' @param cv Integer. Number of cross-validation folds when \code{lam} is
+#'        NULL. Set \code{0L} to keep the \code{0.1 * sigma_max} heuristic.
+#'        Default \code{3L}.
+#' @param lam_grid Optional numeric vector of candidate \code{lam} values for
+#'        cross-validation.
+#' @param cv_strategy Character. Cross-validation holdout scheme:
+#'        \code{"block"} (default) or \code{"random"}.
+#' @param block_len Optional integer block length for \code{cv_strategy = "block"}.
+#' @param max_rank Optional integer rank cap for SVD soft-thresholding.
+#' @param random_state Optional integer random seed for CV fold splits. When
+#'        NULL, uses \code{7654321L} locally without modifying the caller's RNG state.
 #'
 #' @return A list with \code{synthetic}, \code{weights} (filled with NaN),
 #'         and \code{rank_lambda}.
@@ -151,7 +330,10 @@ nm_scm_mcnnm <- function(df, date_col = "date", unit_col = "code",
                          outcome_col = "poll", treated_unit = NULL,
                          cutoff_date = NULL, donors = NULL,
                          lam = NULL, max_iter = 300, tol = 1e-5,
-                         with_unit_fe = TRUE, with_time_fe = TRUE) {
+                         with_unit_fe = TRUE, with_time_fe = TRUE,
+                         cv = 3L, lam_grid = NULL, cv_strategy = "block",
+                         block_len = NULL, max_rank = NULL,
+                         random_state = NULL) {
   if (is.null(treated_unit) || is.null(cutoff_date)) {
     stop("`treated_unit` and `cutoff_date` are required.")
   }
@@ -160,7 +342,6 @@ nm_scm_mcnnm <- function(df, date_col = "date", unit_col = "code",
 
   cols <- c(pd$donors, treated_unit)
   Y <- pd$panel[, cols, drop = FALSE]
-  T_ <- nrow(Y)
   N <- ncol(Y)
   treated_idx <- N
 
@@ -170,53 +351,38 @@ nm_scm_mcnnm <- function(df, date_col = "date", unit_col = "code",
 
   if (!any(M_obs)) stop("Observation mask is empty.")
 
-  Y0 <- Y
-  Y0[!M_obs] <- 0
-  unit_fe <- rep(0, N)
-  time_fe <- rep(0, T_)
-  L <- matrix(0, T_, N)
-
   if (is.null(lam)) {
-    sigma_max <- tryCatch(svd(Y0, nu = 0, nv = 0)$d[1], error = function(e) 1)
-    lam <- 0.1 * sigma_max
-  }
-
-  soft_threshold_svd <- function(M, lam_) {
-    s <- svd(M)
-    s_thr <- pmax(s$d - lam_, 0)
-    s$u %*% diag(s_thr) %*% t(s$v)
-  }
-
-  prev_obj <- Inf
-  for (it in seq_len(max_iter)) {
-    R <- Y - L
-    if (with_unit_fe) {
-      R <- R - outer(time_fe, rep(1, N))
-      denom <- colSums(M_obs)
-      numer <- colSums(ifelse(M_obs, R, 0), na.rm = TRUE)
-      unit_fe <- ifelse(denom > 0, numer / pmax(denom, 1), 0)
-      R <- R - outer(rep(1, T_), unit_fe)
+    Y0 <- Y
+    Y0[!M_obs] <- 0
+    sigma_max <- tryCatch(svd(Y0, nu = 0, nv = 0)$d[1L], error = function(e) 1)
+    if (!is.finite(sigma_max) || sigma_max <= 0) sigma_max <- 1
+    if (!is.null(cv) && as.integer(cv) > 1L) {
+      grid <- if (is.null(lam_grid)) {
+        exp(seq(log(1e-3 * sigma_max), log(sigma_max), length.out = 8L))
+      } else {
+        as.numeric(lam_grid)
+      }
+      cv_res <- .nm_mcnnm_cv_lambda(
+        Y_full = Y, M_obs = M_obs, lam_grid = grid,
+        cv = as.integer(cv), max_iter = max_iter, tol = tol,
+        with_unit_fe = with_unit_fe, with_time_fe = with_time_fe,
+        max_rank = max_rank,
+        random_state = if (is.null(random_state)) 7654321L else as.integer(random_state),
+        cv_strategy = cv_strategy, block_len = block_len,
+        pre_len = sum(pre_mask)
+      )
+      lam <- cv_res$lam
+    } else {
+      lam <- 0.1 * sigma_max
     }
-    if (with_time_fe) {
-      denom <- rowSums(M_obs)
-      numer <- rowSums(ifelse(M_obs, R, 0), na.rm = TRUE)
-      time_fe <- ifelse(denom > 0, numer / pmax(denom, 1), 0)
-    }
-
-    FE <- outer(rep(1, T_), if (with_unit_fe) unit_fe else 0) +
-      outer(if (with_time_fe) time_fe else 0, rep(1, N))
-    target <- ifelse(M_obs, Y - FE, L)
-    L_new <- soft_threshold_svd(target, lam)
-
-    diff_ <- sqrt(sum((L_new - L)^2)) / max(1, sqrt(sum(L^2)))
-    L <- L_new
-    if (diff_ < tol) break
-    prev_obj <- diff_
   }
 
-  FE <- outer(rep(1, T_), if (with_unit_fe) unit_fe else 0) +
-    outer(if (with_time_fe) time_fe else 0, rep(1, N))
-  Y_hat <- L + FE
+  Y_hat <- .nm_mcnnm_core(
+    Y, M_obs, as.numeric(lam),
+    max_iter = max_iter, tol = tol,
+    with_unit_fe = with_unit_fe, with_time_fe = with_time_fe,
+    max_rank = max_rank
+  )
   syn_treated <- Y_hat[, treated_idx]
 
   out <- data.frame(date = pd$dates,
@@ -225,7 +391,7 @@ nm_scm_mcnnm <- function(df, date_col = "date", unit_col = "code",
   out$effect <- out$observed - out$synthetic
   weights <- rep(NaN, length(pd$donors))
   names(weights) <- pd$donors
-  list(synthetic = out, weights = weights, rank_lambda = lam)
+  list(synthetic = out, weights = weights, rank_lambda = as.numeric(lam))
 }
 
 #' Hard Singular-Value Thresholding (HSVT)

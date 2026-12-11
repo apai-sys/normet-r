@@ -18,7 +18,9 @@ nm_decompose_uncertainty(
   seed = 7654321,
   n_cores = NULL,
   resample_df = NULL,
-  verbose = FALSE
+  verbose = FALSE,
+  estimate = "level",
+  paired_mode = "auto"
 )
 }
 \arguments{
@@ -42,8 +44,10 @@ model form varies, which is the quantity the decomposition isolates.}
 
 \item{train_fraction}{Fraction of the record used to train. Default 0.75.}
 
-\item{model_config}{Backend-specific model settings. With the lightgbm
-default, keep it small (the ensemble is \code{n_models} fits).}
+\item{model_config}{Backend-specific model settings. Keep it small (the
+ensemble is \code{n_models} fits). When left at \code{NULL} with
+\code{backend = "lightgbm"}, defaults to \code{list(n_trials = 6)} so a default
+ensemble run stays fast; pass an explicit list to override.}
 
 \item{n_samples}{Met resamples per member -- the weather-draw factor.
 Default 300.}
@@ -61,14 +65,23 @@ Default 7654321.}
 to \code{nm_normalise()}; defaults to the record itself.}
 
 \item{verbose}{Verbose logging for the first member only.}
+
+\item{estimate}{Character. \code{"level"} (default) decomposes the direct
+meteorology-marginalised predictions; \code{"paired"} decomposes paired
+action-contrast adjustments anchored at each observation (\code{obs - (factual - normalised)} in additive mode), cancelling shared offset bias across
+weather draws.}
+
+\item{paired_mode}{Character or logical. Paired mode used when
+\code{estimate = "paired"}: \code{"auto"} (default, resolves to \code{"additive"}),
+\code{TRUE}, \code{"additive"}, \code{"ratio"}, or \code{"log_ratio"}.}
 }
 \value{
 An object of class \code{nm_unc_decomposition}: the per-date
 \code{var_weather} / \code{var_model} / \code{var_interaction} / \code{var_total} (the target's
-units squared, \code{var_total} their exact sum), the record's \code{date} index, and
-the run's provenance. Methods: \code{summary()} (per-source median variance and
-share), \code{as.data.frame()} (the per-date rows), \code{plot()} (the stacked
-bands), \code{print()}.
+units squared, \code{var_total} their exact sum), the record's \code{date} index,
+\code{estimate}, and the run's provenance. Methods: \code{summary()} (per-source
+median variance and share), \code{as.data.frame()} (the per-date rows),
+\code{plot()} (the stacked bands), \code{print()}.
 }
 \description{
 Trains \code{n_models} members (each on its own seed, so they differ in form) and,

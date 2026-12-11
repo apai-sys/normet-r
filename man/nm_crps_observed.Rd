@@ -2,7 +2,7 @@
 % Please edit documentation in R/nm_analysis_verification.r
 \name{nm_crps_observed}
 \alias{nm_crps_observed}
-\title{The CRPS reference for a point forecast: sqrt(pi/2) times its MAE}
+\title{The CRPS of a point forecast: its mean absolute error}
 \usage{
 nm_crps_observed(y_pred, y_true)
 }
@@ -12,19 +12,13 @@ nm_crps_observed(y_pred, y_true)
 \item{y_true}{The observation; one value per row, the same rows.}
 }
 \value{
-The point forecast's CRPS reference = sqrt(pi/2) * MAE over the finite
-rows, in the data's units.
+The point forecast's CRPS (= MAE) over the finite rows, in the
+data's units.
 }
 \description{
-A point forecast carries no distribution, so there is no ensemble score to
-compute for it; what is needed on a skill table is a reference value on the same
-scale as a spread score. The convention is to read the forecast's mean absolute
-error as the normal distribution's own MAE -- a Gaussian of standard deviation
-sigma has MAE sigma * sqrt(2/pi) -- and return the sigma that would carry it,
-which is the MAE times sqrt(pi/2) ~= 1.253. Quote it as the point forecast's
-CRPS: it reads about 25 \% above its MAE, and a spread forecast's score against
-it answers "is the spread worth its cost?" -- the value of the spread the spread
-forecast actually carries, not an error in either number. (A point mass's own
-CRPS is its MAE exactly; the factor is the normal-scale convention, not the
-degenerate integral.)
+For a point-mass distribution at \code{y_pred}, the Continuous Ranked Probability
+Score reduces identically to the mean absolute error \code{mean(abs(y_true - y_pred))}
+(Gneiting and Raftery, 2005). Use this as the reference score for a point
+forecast on a skill table so a spread forecast beats it only when its spread
+improves on forecasting the point value alone.
 }

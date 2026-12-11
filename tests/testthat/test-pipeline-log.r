@@ -121,3 +121,35 @@ test_that("nm_do_all_unc: log_transform keeps the ensemble in the original units
   }
   expect_gt(nrow(out$mod_stats), 0)
 })
+
+
+test_that("nm_do_all with log_transform = TRUE calls nm_prepare_data only once", {
+  skip_if_not_installed("lightgbm")
+  set.seed(7)
+  n <- 120L
+  df <- data.frame(
+    date = seq(as.POSIXct("2024-01-01", tz = "UTC"), by = "hour", length.out = n),
+    t2m = 10 + rnorm(n, 0, 2),
+    blh = 800 + rnorm(n, 0, 80),
+    PM2.5 = expm1(2 + rnorm(n, 0, 0.3))
+  )
+
+  calls <- 0L
+  orig_prep <- get("nm_prepare_data", envir = asNamespace("normet"))
+  local_mocked_bindings(
+    nm_prepare_data = function(...) {
+      calls <<- calls + 1L
+      orig_prep(...)
+    }
+  )
+
+  out <- nm_do_all(
+    df = df, target = "PM2.5", backend = "lightgbm",
+    covariates = c("t2m", "blh"), split_method = "ts", train_fraction = 0.8,
+    model_config = list(n_trials = 1, cv_folds = 2, nrounds = 5),
+    n_samples = 3, seed = 42, verbose = FALSE, log_transform = TRUE
+  )
+  expect_identical(calls, 1L)
+  expect_equal(out$df_prep$value, log1p(df$PM2.5), tolerance = 1e-12)
+  expect_true(all(out$res$normalised >= 0))
+})

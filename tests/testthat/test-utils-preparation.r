@@ -165,3 +165,48 @@ test_that("nm_expm1_columns inverts nm_log1p_target on all numeric columns", {
   expect_equal(out$q500, expm1(df$q500))
   expect_equal(out$note, c("a", "b", "c"))
 })
+
+
+test_that("nm_split_into_sets guards random splits against embargo purge", {
+  n <- 300L
+  dates <- seq(as.POSIXct("2024-01-01 00:00:00", tz = "UTC"), by = "hour", length.out = n)
+  dt <- data.table::data.table(date = dates, value = seq_len(n), x = seq_len(n))
+
+  # Catastrophic purge with random split: embargo = 4 leaves 18 < max(20, 300 %/% 20)
+  expect_error(
+    normet:::nm_split_into_sets(
+      data.table::copy(dt), split_method = "random", train_fraction = 0.75,
+      seed = 42, embargo = 4
+    ),
+    "embargo=4.*leaves only.*random"
+  )
+
+  # Total purge with random split: embargo = 6 excludes all training rows
+  expect_error(
+    normet:::nm_split_into_sets(
+      data.table::copy(dt), split_method = "random", train_fraction = 0.75,
+      seed = 42, embargo = 6
+    ),
+    "excludes all training rows"
+  )
+
+  # Moderate purge (> half of rows lost, still >= 20 training rows): warns
+  expect_warning(
+    res_warn <- normet:::nm_split_into_sets(
+      data.table::copy(dt), split_method = "random", train_fraction = 0.75,
+      seed = 42, embargo = 2
+    ),
+    "embargo=2.*random"
+  )
+  expect_true(sum(res_warn$set == "training") >= 20L)
+  expect_true(sum(res_warn$set == "training") < n %/% 2L)
+
+  # Contiguous split with the same embargo=6 purges only the boundary: no warning
+  expect_no_warning(
+    res_ts <- normet:::nm_split_into_sets(
+      data.table::copy(dt), split_method = "ts", train_fraction = 0.75,
+      seed = 42, embargo = 6
+    )
+  )
+  expect_equal(sum(res_ts$set == "embargo"), 6L)
+})

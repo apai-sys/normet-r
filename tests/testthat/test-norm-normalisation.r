@@ -211,3 +211,64 @@ test_that("nm_normalise: log_transform inverts the aggregate=FALSE wide table", 
     expect_equal(expm1(lin[[c]]), logr[[c]], tolerance = 1e-12)
   }
 })
+
+
+test_that("nm_normalise rejects colliding quantile names upfront before caching", {
+  skip_if_not_installed("lightgbm")
+  frames <- .log_frame()
+  expect_error(
+    nm_normalise(
+      df = frames$orig, model = .log_model(),
+      n_samples = 2, n_cores = 1, verbose = FALSE,
+      return_quantiles = c(0.05, 0.0501)
+    ),
+    "0\\.05.*0\\.0501.*q050"
+  )
+})
+
+
+test_that("nm_normalise cache key includes the set column when present", {
+  skip_if_not_installed("lightgbm")
+  dates <- seq(as.POSIXct("2026-05-19 00:00:00", tz = "UTC"), by = "hour", length.out = 24)
+  set.seed(2)
+  df1 <- data.frame(
+    date = dates, value = abs(rnorm(24)) + 1,
+    ws = rnorm(24), set = c(rep("training", 12), rep("testing", 12)),
+    stringsAsFactors = FALSE
+  )
+  df2 <- df1
+  df2$set <- c(rep("testing", 12), rep("training", 12))
+
+  model <- list()
+  attr(model, "backend") <- "lightgbm"
+  attr(model, "feature_names") <- "ws"
+
+  calls <- new.env(parent = emptyenv())
+  calls$n <- 0L
+  mock_pred <- function(model, newdata, verbose = FALSE, ...) {
+    calls$n <- calls$n + 1L
+    rep(1, nrow(newdata))
+  }
+  orig_pred <- get("nm_predict_lgb", envir = asNamespace("normet"))
+  assignInNamespace("nm_predict_lgb", mock_pred, ns = "normet")
+  on.exit(assignInNamespace("nm_predict_lgb", orig_pred, ns = "normet"), add = TRUE)
+
+  cache_dir <- file.path(tempdir(), paste0("nmcache_set_", as.integer(runif(1, 1, 1e8))))
+  dir.create(cache_dir, showWarnings = FALSE, recursive = TRUE)
+  on.exit(unlink(cache_dir, recursive = TRUE), add = TRUE)
+
+  nm_normalise(df1, model, resample_vars = "ws", n_samples = 2, seed = 1,
+    n_cores = 1, cache_dir = cache_dir, verbose = FALSE)
+  n1 <- calls$n
+  expect_gt(n1, 0L)
+
+  # Identical `set` hits cache
+  nm_normalise(df1, model, resample_vars = "ws", n_samples = 2, seed = 1,
+    n_cores = 1, cache_dir = cache_dir, verbose = FALSE)
+  expect_equal(calls$n, n1)
+
+  # Different `set` split must miss cache
+  nm_normalise(df2, model, resample_vars = "ws", n_samples = 2, seed = 1,
+    n_cores = 1, cache_dir = cache_dir, verbose = FALSE)
+  expect_gt(calls$n, n1)
+})

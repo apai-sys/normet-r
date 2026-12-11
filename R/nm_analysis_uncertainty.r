@@ -65,8 +65,10 @@
 #'   sets of the members are the same rows under different seeds -- only the
 #'   model form varies, which is the quantity the decomposition isolates.
 #' @param train_fraction Fraction of the record used to train. Default 0.75.
-#' @param model_config Backend-specific model settings. With the lightgbm
-#'   default, keep it small (the ensemble is `n_models` fits).
+#' @param model_config Backend-specific model settings. Keep it small (the
+#'   ensemble is `n_models` fits). When left at `NULL` with
+#'   `backend = "lightgbm"`, defaults to `list(n_trials = 6)` so a default
+#'   ensemble run stays fast; pass an explicit list to override.
 #' @param n_samples Met resamples per member -- the weather-draw factor.
 #'   Default 300.
 #' @param n_models Ensemble members -- the model-form factor. Default 10.
@@ -78,12 +80,20 @@
 #' @param resample_df Optional pool to draw the met resamples from. Forwarded
 #'   to `nm_normalise()`; defaults to the record itself.
 #' @param verbose Verbose logging for the first member only.
+#' @param estimate Character. `"level"` (default) decomposes the direct
+#'   meteorology-marginalised predictions; `"paired"` decomposes paired
+#'   action-contrast adjustments anchored at each observation (`obs - (factual -
+#'   normalised)` in additive mode), cancelling shared offset bias across
+#'   weather draws.
+#' @param paired_mode Character or logical. Paired mode used when
+#'   `estimate = "paired"`: `"auto"` (default, resolves to `"additive"`),
+#'   `TRUE`, `"additive"`, `"ratio"`, or `"log_ratio"`.
 #' @return An object of class `nm_unc_decomposition`: the per-date
 #'   `var_weather` / `var_model` / `var_interaction` / `var_total` (the target's
-#'   units squared, `var_total` their exact sum), the record's `date` index, and
-#'   the run's provenance. Methods: `summary()` (per-source median variance and
-#'   share), `as.data.frame()` (the per-date rows), `plot()` (the stacked
-#'   bands), `print()`.
+#'   units squared, `var_total` their exact sum), the record's `date` index,
+#'   `estimate`, and the run's provenance. Methods: `summary()` (per-source
+#'   median variance and share), `as.data.frame()` (the per-date rows),
+#'   `plot()` (the stacked bands), `print()`.
 #' @export
 nm_decompose_uncertainty <- function(df, target, backend = "lightgbm",
                                      covariates = NULL, variables_resample = NULL,
@@ -91,7 +101,9 @@ nm_decompose_uncertainty <- function(df, target, backend = "lightgbm",
                                      model_config = NULL, n_samples = 300,
                                      n_models = 10, seed = 7654321,
                                      n_cores = NULL, resample_df = NULL,
-                                     verbose = FALSE) {
+                                     verbose = FALSE,
+                                     estimate = "level",
+                                     paired_mode = "auto") {
   if (n_samples < 2) {
     stop("`n_samples` must be at least 2: the weather factor needs a draw to vary.",
       call. = FALSE
@@ -106,7 +118,27 @@ nm_decompose_uncertainty <- function(df, target, backend = "lightgbm",
   if (is.null(covariates) || length(covariates) == 0) {
     stop("`covariates` must be provided and non-empty.", call. = FALSE)
   }
+  if (!is.character(estimate) || length(estimate) != 1L || !estimate %in% c("level", "paired")) {
+    stop(sprintf(
+      "`estimate` must be 'level' or 'paired', got '%s'.",
+      paste(as.character(estimate), collapse = ", ")
+    ), call. = FALSE)
+  }
+  pmode_eff <- if (identical(estimate, "paired")) {
+    pm_in <- if (identical(paired_mode, "auto")) TRUE else paired_mode
+    resolved <- .nm_resolve_paired_mode(pm_in, log_transform = FALSE)
+    if (is.null(resolved)) {
+      stop("`paired_mode` cannot be FALSE or NULL when `estimate = 'paired'`.", call. = FALSE)
+    }
+    resolved
+  } else {
+    NULL
+  }
   covariates <- as.character(covariates)
+
+  if (is.null(model_config) && identical(as.character(backend), "lightgbm")) {
+    model_config <- list(n_trials = 6)
+  }
 
   # The date features are added by nm_prepare_data itself: hand it the external
   # covariates only, as nm_build_model does (a caller such as the window names
@@ -136,17 +168,20 @@ nm_decompose_uncertainty <- function(df, target, backend = "lightgbm",
       paste(missing_preds, collapse = ", ")
     ), call. = FALSE)
   }
-  # The member seeds, derived from the user's seed (R's stream, see the
-  # function docs for the Python counterpart).
-  set.seed(seed)
-  member_seeds <- sample.int(1000000L, size = as.integer(n_models), replace = FALSE)
+  # The member seeds, derived from the user's seed without mutating the
+  # caller's RNG state.
+  member_seeds <- .nm_with_local_seed(seed, function() {
+    sample.int(1000000L, size = as.integer(n_models), replace = FALSE)
+  })
   if (verbose) {
     log$info(
-      "decompose_uncertainty: %d members x %d met draws on %d timestamps (seed=%d)",
-      n_models, n_samples, nrow(df_prep), seed
+      "decompose_uncertainty: %d members x %d met draws on %d timestamps (seed=%d, estimate=%s)",
+      n_models, n_samples, nrow(df_prep), seed, estimate
     )
   }
 
+  ord_prep <- order(df_prep$date)
+  obs_orig <- as.numeric(df_prep$value)[ord_prep]
   n_dates <- nrow(df_prep)
   z <- array(NA_real_, dim = c(n_models, n_samples, n_dates))
   for (i in seq_len(n_models)) {
@@ -178,7 +213,18 @@ nm_decompose_uncertainty <- function(df, target, backend = "lightgbm",
       memory_save = FALSE,
       verbose = FALSE
     )
-    z[i, , ] <- .nm_unc_met_matrix(wide, n_samples, n_dates, df_prep$date)
+    norm_mat <- .nm_unc_met_matrix(wide, n_samples, n_dates, df_prep$date)
+    if (identical(estimate, "paired")) {
+      fact_orig_i <- as.numeric(nm_predict(model_i, df_prep, verbose = FALSE))[ord_prep]
+      obs_mat <- matrix(obs_orig, nrow = n_samples, ncol = n_dates, byrow = TRUE)
+      fact_mat <- matrix(fact_orig_i, nrow = n_samples, ncol = n_dates, byrow = TRUE)
+      z[i, , ] <- matrix(
+        .nm_compute_paired_series(obs_mat, fact_mat, norm_mat, mode = pmode_eff, floor = 1e-6),
+        nrow = n_samples, ncol = n_dates
+      )
+    } else {
+      z[i, , ] <- norm_mat
+    }
     if (verbose) log$info("member %d/%d done", i, n_models)
   }
 
@@ -188,18 +234,25 @@ nm_decompose_uncertainty <- function(df, target, backend = "lightgbm",
     "Shares are medians across the record; a single extreme day cannot re-weight them.",
     "All members share the same n_samples met resamples (common random numbers), so the total per-date variance equals the three summands exactly, to floating point."
   )
+  if (identical(estimate, "paired")) {
+    notes <- c(notes, sprintf(
+      "Paired action-contrast decomposition (paired_mode='%s'): decomposes per-timestamp weather adjustments anchored at each observation, cancelling shared offset bias across weather draws.",
+      pmode_eff
+    ))
+  }
   structure(
     list(
       var_weather = decomp$var_weather,
       var_model = decomp$var_model,
       var_interaction = decomp$var_interaction,
       var_total = decomp$var_total,
-      date = df_prep$date,
+      date = df_prep$date[ord_prep],
       target = as.character(target),
       n_models = as.integer(n_models),
       n_weather_draws = as.integer(n_samples),
       seed = as.integer(seed),
-      notes = notes
+      notes = notes,
+      estimate = estimate
     ),
     class = "nm_unc_decomposition"
   )

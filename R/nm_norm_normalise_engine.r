@@ -23,14 +23,16 @@
 }
 
 
-#' Invert log1p with an Optional Duan Smearing Multiplier
+#' Invert log1p with an Optional Duan Smearing Multiplier (Floored at Zero)
 #' @keywords internal
 .nm_back_transform_values <- function(z, smearing_factor = 1.0) {
   z <- as.numeric(z)
-  if (identical(as.numeric(smearing_factor), 1)) {
-    return(expm1(z))
+  out <- if (identical(as.numeric(smearing_factor), 1)) {
+    expm1(z)
+  } else {
+    as.numeric(smearing_factor) * exp(z) - 1
   }
-  as.numeric(smearing_factor) * exp(z) - 1
+  pmax(out, 0)
 }
 
 
@@ -237,6 +239,18 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
 }
 
 .nm_draw_rows <- function(stream, seed, n_pool, n_rows, replace) {
+  if (!isTRUE(replace) && n_rows > n_pool) {
+    nm_error_config(sprintf(
+      paste0(
+        "`replace = FALSE` needs a resampling pool of at least as many rows as the ",
+        "frame: the pool has %d row(s) but %d row(s) are drawn per sample. ",
+        "Widen the pool (`resample_df`, or loosen `conditional_on`), ",
+        "let `replace` keep its default of TRUE, or use `stratify_by`, which falls ",
+        "back to replacement within a stratum too small for it."
+      ),
+      as.integer(n_pool), as.integer(n_rows)
+    ))
+  }
   set.seed(.nm_stream_seed(seed, stream))
   sample.int(n_pool, n_rows, replace = replace)
 }
@@ -586,7 +600,14 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
   mask <- rep(TRUE, nrow(pool))
   for (col in names(conditional_on)) {
     if (!col %in% colnames(pool)) {
-      stop("`conditional_on` key '", col, "' not found in resample pool columns.")
+      stop(sprintf(
+        paste0(
+          "`conditional_on` column '%s' was not found in the resampling pool ",
+          "(pool columns: %s). A column of `df` is carried into the default pool; ",
+          "when an explicit `resample_df` is given, that frame has to carry the column."
+        ),
+        col, paste(utils::head(colnames(pool), 8), collapse = ", ")
+      ))
     }
     cond <- conditional_on[[col]]
     if (is.function(cond)) {
@@ -600,6 +621,24 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
     mask <- mask & m
   }
   mask
+}
+
+# Re-attach conditional_on columns that nm_check_data() dropped from the
+# default resample pool. nm_check_data() keeps every row in order, so a
+# positional copy stays exact even with duplicate timestamps.
+.nm_carry_condition_columns <- function(pool, source, conditional_on) {
+  if (is.null(conditional_on) || length(conditional_on) == 0L) return(pool)
+  missing_cols <- setdiff(names(conditional_on), colnames(pool))
+  carry <- intersect(missing_cols, colnames(source))
+  if (length(carry) == 0L) return(pool)
+  if (data.table::is.data.table(pool)) {
+    pool <- data.table::copy(pool)
+    for (col in carry) data.table::set(pool, j = col, value = source[[col]])
+  } else {
+    pool <- as.data.frame(pool)
+    for (col in carry) pool[[col]] <- source[[col]]
+  }
+  pool
 }
 
 
@@ -800,9 +839,10 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
     stop("`paired_floor` must be a positive finite number.")
   }
   if (!is.null(return_quantiles)) {
-    if (any(return_quantiles < 0 | return_quantiles > 1)) {
+    if (any(is.na(return_quantiles) | return_quantiles < 0 | return_quantiles > 1)) {
       stop("`return_quantiles` must all be in [0, 1].")
     }
+    .nm_quantile_column_names(return_quantiles)
     if (!aggregate) {
       warning("`return_quantiles` is ignored when aggregate=FALSE (the full per-seed table already contains everything needed to compute quantiles yourself).")
       return_quantiles <- NULL
@@ -821,7 +861,11 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
   df <- nm_check_data(df_dated, predictors, "value")
 
   pool_was_null <- is.null(resample_df)
-  resample_df <- if (pool_was_null) df else data.table::as.data.table(resample_df)
+  resample_df <- if (pool_was_null) {
+    .nm_carry_condition_columns(df, df_dated, conditional_on)
+  } else {
+    data.table::as.data.table(resample_df)
+  }
   base_strata_source <- if (pool_was_null) df_dated else resample_df
 
   if (is.null(resample_vars)) {
@@ -964,14 +1008,14 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
       ), by = date]
       data.table::setorder(df_out, date)
       if (is_log_geom) {
-        df_out[, normalised := expm1(normalised)]
+        df_out[, normalised := pmax(expm1(normalised), 0)]
       }
       if (return_mc_se) {
         df_out[, mc_se := if (n_samples >= 2) 0 else NA_real_]
       }
       if (want_quantiles) {
         q_arr <- sort(unique(as.numeric(return_quantiles)))
-        q_names <- vapply(q_arr, .nm_format_quantile_name, character(1))
+        q_names <- .nm_quantile_column_names(q_arr)
         # Quantiles are taken on the model's scale, then inverted once (a
         # monotone transform commutes with the quantile) -- for arithmetic
         # and smearing as well as geometric.
@@ -987,7 +1031,7 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
           q_names
         )), by = date]
         if (isTRUE(log_transform)) {
-          for (q in q_names) data.table::set(q_dt, j = q, value = expm1(q_dt[[q]]))
+          for (q in q_names) data.table::set(q_dt, j = q, value = pmax(expm1(q_dt[[q]]), 0))
         }
         df_out <- merge(df_out, q_dt, by = "date", all.x = TRUE)
         data.table::setorder(df_out, date)
@@ -1006,7 +1050,7 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
       normalised = mean(normalised, na.rm = TRUE)
     ), by = date]
     data.table::setorder(agg, date)
-    if (is_log_geom) agg[, normalised := expm1(normalised)]
+    if (is_log_geom) agg[, normalised := pmax(expm1(normalised), 0)]
     sorted_seeds <- sort(as.integer(random_seeds))
     wide <- data.table::copy(agg)
     for (s in sorted_seeds) data.table::set(wide, j = as.character(s), value = wide$normalised)
@@ -1202,7 +1246,7 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
     }
     if (isTRUE(log_transform)) {
       df_out[, observed := expm1(observed)]
-      if (is_log_geom) df_out[, normalised := expm1(normalised)]
+      if (is_log_geom) df_out[, normalised := pmax(expm1(normalised), 0)]
     }
 
     if (return_mc_se) {
@@ -1225,7 +1269,7 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
     if (want_quantiles) {
       samples <- data.table::rbindlist(all_samples)
       q_arr <- sort(unique(as.numeric(return_quantiles)))
-      q_names <- vapply(q_arr, .nm_format_quantile_name, character(1))
+      q_names <- .nm_quantile_column_names(q_arr)
       # Control variates build the bands from the adjusted draws (`y`), the
       # same distribution as `normalised`; without them the historical raw
       # model-scale column keeps every existing result bit-identical.
@@ -1237,7 +1281,7 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
       # `y` is already in the output units for arithmetic/smearing, but on the
       # log1p scale for geometric (as `z` always is).
       if (isTRUE(log_transform) && (is.null(cv_spec) || is_log_geom)) {
-        for (q in q_names) data.table::set(q_dt, j = q, value = expm1(q_dt[[q]]))
+        for (q in q_names) data.table::set(q_dt, j = q, value = pmax(expm1(q_dt[[q]]), 0))
       }
       df_out <- merge(df_out, q_dt, by = "date", all.x = TRUE)
       data.table::setorder(df_out, date)
@@ -1267,7 +1311,7 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
       ))
     }
   } else if (is_log_geom) {
-    for (s in seed_cols) data.table::set(df_out, j = s, value = expm1(df_out[[s]]))
+    for (s in seed_cols) data.table::set(df_out, j = s, value = pmax(expm1(df_out[[s]]), 0))
   }
   if (isTRUE(log_transform)) df_out[, observed := expm1(observed)]
   data.table::setDF(df_out)
@@ -1289,7 +1333,7 @@ nm_compute_duan_smearing <- function(y_true_log, y_pred_log) {
   fact_vals <- if (is_log_arith) {
     .nm_back_transform_values(fact_raw, smearing_factor = phi)
   } else if (is_log_geom) {
-    expm1(fact_raw)
+    pmax(expm1(fact_raw), 0)
   } else {
     fact_raw
   }

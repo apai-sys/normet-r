@@ -9,7 +9,8 @@ nm_generate_html(
   out_path,
   title = NULL,
   extra_plots = NULL,
-  lang = c("en", "zh")
+  lang = c("en", "zh"),
+  extra_images = NULL
 )
 }
 \arguments{
@@ -29,6 +30,11 @@ auto-selected plot.}
 headings, labels and its figure's texts. Data's own words (column names,
 file names, the provenance record) stay as they are. Figures drawn while
 \code{options(normet.lang = "zh")} is set are in Chinese too.}
+
+\item{extra_images}{Character vector of paths to browser-displayable image
+files (\code{.png}, \code{.jpg}, \code{.jpeg}, \code{.svg}, \code{.gif},
+\code{.webp}) to embed in order below the plots. Unsupported suffixes or
+missing files emit a warning and are skipped.}
 }
 \value{
 Invisibly, \code{out_path}.

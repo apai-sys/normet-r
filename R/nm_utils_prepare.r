@@ -496,10 +496,39 @@ nm_split_into_sets <- function(dt, split_method = c("random", "ts", "month_ts", 
         if (labels[k] == "training") labels[k] <- "embargo"
       }
     }
-    if (!any(labels == "training")) {
+    n_train <- sum(labels == "training")
+    if (n_train == 0L) {
       stop(sprintf(
         "`embargo=%d` excludes all training rows across %d samples.", emb, n
       ), call. = FALSE)
+    }
+    # A scattered ("random") test set purges `emb` rows on both sides of
+    # every single test row, so the purges overlap. Refuse a catastrophic
+    # purge here (where the cause is clear) and warn when more than half
+    # of the record is lost.
+    if (split_method == "random") {
+      n_test <- sum(labels == "testing")
+      if (n_train < max(20L, n %/% 20L)) {
+        stop(sprintf(
+          paste0(
+            "`embargo=%d` leaves only %d of %d rows for training: with ",
+            "split_method='random' each test row purges its neighbours too, so the ",
+            "embargoes overlap. Use a contiguous split ('ts', 'blocked', 'month_ts') ",
+            "for purging, or a smaller embargo."
+          ),
+          emb, n_train, n
+        ), call. = FALSE)
+      }
+      if (n_train < n %/% 2L) {
+        warning(sprintf(
+          paste0(
+            "`embargo=%d` with split_method='random' purges %d of %d rows and ",
+            "leaves %d for training; a contiguous split ('ts', 'blocked', 'month_ts') ",
+            "purges only the block boundaries."
+          ),
+          emb, n - n_train - n_test, n, n_train
+        ), call. = FALSE)
+      }
     }
     dt[, set := labels]
   }

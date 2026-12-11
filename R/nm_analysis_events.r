@@ -3,7 +3,7 @@
 # Ported from Python normet analysis/events.py
 # Provides three complementary anomaly detection methods:
 # - "iqr": robust univariate threshold (median +/- k * IQR)
-# - "isolation": IsolationForest on lagged features (requires solitude package)
+# - "isolation": IsolationForest on lagged features (IQR-standardised; requires solitude)
 # - "stl_residual": STL decomposition then IQR on residuals
 
 NULL
@@ -37,8 +37,9 @@ nm_anomaly_scores <- function(series, value_col = NULL, method = "iqr", stl_peri
   method <- match.arg(method, c("iqr", "isolation", "stl_residual"))
 
   if (method == "iqr") {
-    med <- median(s, na.rm = TRUE)
-    qs <- quantile(s, c(0.25, 0.75), na.rm = TRUE)
+    if (length(s) == 0L) return(numeric(0))
+    med <- stats::median(s, na.rm = TRUE)
+    qs <- stats::quantile(s, c(0.25, 0.75), na.rm = TRUE, names = FALSE)
     iqr <- qs[2] - qs[1]
     if (is.na(iqr) || iqr <= 0) return(rep(0, length(s)))
     return(abs(s - med) / iqr)
@@ -48,22 +49,41 @@ nm_anomaly_scores <- function(series, value_col = NULL, method = "iqr", stl_peri
     if (!requireNamespace("solitude", quietly = TRUE)) {
       stop("Package 'solitude' is required for isolation method. Install with: install.packages('solitude')")
     }
+    n_s <- length(s)
+    if (n_s == 0L) return(numeric(0))
     feats <- data.frame(x = s)
-    for (lag in c(1, 2, 3, 6, 12)) {
-      feats[[paste0("lag_", lag)]] <- c(rep(NA, lag), s[seq_len(length(s) - lag)])
+    for (lag in c(1L, 2L, 3L, 6L, 12L)) {
+      if (lag >= n_s) {
+        feats[[paste0("lag_", lag)]] <- rep(NA_real_, n_s)
+      } else {
+        feats[[paste0("lag_", lag)]] <- c(rep(NA_real_, lag), s[seq_len(n_s - lag)])
+      }
     }
     for (j in seq_len(ncol(feats))) {
       feats[[j]] <- zoo::na.locf(feats[[j]], na.rm = FALSE)
       feats[[j]] <- zoo::na.locf(feats[[j]], fromLast = TRUE, na.rm = FALSE)
       feats[is.na(feats[[j]]), j] <- 0
     }
-    iso <- solitude::isolationForest$new(seed = as.integer(seed))
+    # A constant or single-row record cannot be split into trees (solitude's
+    # graph traversal errors on degenerate zero-variance frames) and trivially
+    # has zero IQR across raw scores.
+    is_const <- n_s <= 1L || all(vapply(feats, function(col) {
+      all(col == col[1L])
+    }, logical(1)))
+    if (is_const) return(rep(0, n_s))
+
+    iso <- solitude::isolationForest$new(
+      sample_size = min(256L, n_s),
+      seed = as.integer(seed)
+    )
     iso$fit(feats)
     scores <- iso$predict(feats)
-    # Center on the standard isolation-forest cutoff (anomaly_score ~ 0.5 is
-    # "normal"; > 0.5 is anomalous), so `nm_detect_events`'s threshold = 0
-    # for this method flags points above that cutoff (larger = more anomalous).
-    return(scores$anomaly_score - 0.5)
+    raw <- as.numeric(scores$anomaly_score)
+    med <- stats::median(raw, na.rm = TRUE)
+    qs <- stats::quantile(raw, c(0.25, 0.75), na.rm = TRUE, names = FALSE)
+    iqr <- qs[2] - qs[1]
+    if (!is.finite(iqr) || iqr <= 1e-12) return(rep(0, n_s))
+    return((raw - med) / iqr)
   }
 
   if (method == "stl_residual") {
@@ -71,6 +91,7 @@ nm_anomaly_scores <- function(series, value_col = NULL, method = "iqr", stl_peri
     if (!requireNamespace("forecast", quietly = TRUE)) {
       stop("Package 'forecast' is required for STL method. Install with: install.packages('forecast')")
     }
+    if (length(s) == 0L) return(numeric(0))
     if (is.null(stl_period)) stl_period <- 24
     ts_obj <- stats::ts(s, frequency = stl_period)
     stl_fit <- tryCatch(
@@ -79,8 +100,8 @@ nm_anomaly_scores <- function(series, value_col = NULL, method = "iqr", stl_peri
     )
     resid <- as.numeric(stl_fit$time.series[, "remainder"])
     resid <- resid[is.finite(resid)]
-    med <- median(resid, na.rm = TRUE)
-    qs <- quantile(resid, c(0.25, 0.75), na.rm = TRUE)
+    med <- stats::median(resid, na.rm = TRUE)
+    qs <- stats::quantile(resid, c(0.25, 0.75), na.rm = TRUE, names = FALSE)
     iqr <- max(qs[2] - qs[1], 1e-12)
     scores <- abs(resid - med) / iqr
     # Pad back to original length
@@ -103,8 +124,8 @@ nm_anomaly_scores <- function(series, value_col = NULL, method = "iqr", stl_peri
 #'        1-based integer positions.
 #' @param value_col Character. Column name if \code{series} is a data frame.
 #' @param method Character. Anomaly detection method.
-#' @param k Numeric. IQR multiplier threshold (default 3.0). For isolation
-#'        method, the threshold is always 0.
+#' @param k Numeric. Threshold applied to anomaly scores across all methods
+#'        (default 3.0).
 #' @param min_length Integer. Minimum number of consecutive flagged timestamps
 #'        for an event. Default 1.
 #' @param stl_period Integer. Period for STL decomposition.
@@ -121,7 +142,7 @@ nm_detect_events <- function(series, value_col = NULL, method = "iqr",
                              seed = 7654321) {
   scores <- nm_anomaly_scores(series, value_col = value_col, method = method,
     stl_period = stl_period, seed = seed)
-  threshold <- if (method == "isolation") 0 else k
+  threshold <- as.numeric(k)[1]
   mask <- scores > threshold & is.finite(scores)
 
   # Recover Date-like start/end values when possible, falling back to

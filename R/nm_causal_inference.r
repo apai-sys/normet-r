@@ -21,48 +21,67 @@ NULL
 
 #' Conformal Effect Interval
 #'
-#' Finite-sample conformal prediction interval for the average post-period
-#' treatment effect. Uses sub-sampling to build a null distribution.
+#' Student-t confidence interval and two-sided p-value for the average
+#' post-period treatment effect using the Newey-West (1987) HAC standard
+#' error of the post-period effect path.
 #'
 #' @param scm_result Data.frame or list. SCM output with an \code{effect}
 #'        column in \code{synthetic}.
 #' @param cutoff_date Character or Date. Treatment cutoff.
-#' @param n_perm Integer. Number of permutations. Default 1000.
+#' @param n_perm Integer. Maximum number of positions used for the noiseless
+#'        fallback p-value bound. Default 1000.
 #' @param ci_level Numeric. Confidence level. Default 0.95.
-#' @param random_state Integer. Random seed. Default 7654321.
+#' @param random_state Integer. Retained for backward compatibility. Default 7654321.
+#' @param circular Logical. Retained for API parity with Python. Default TRUE.
 #'
 #' @return A list with \code{att}, \code{low}, \code{high}, \code{p_value},
 #'         \code{n_post}, \code{n_perm}.
 #' @export
 nm_conformal_effect_interval <- function(scm_result, cutoff_date,
                                          n_perm = 1000, ci_level = 0.95,
-                                         random_state = 7654321) {
+                                         random_state = 7654321,
+                                         circular = TRUE) {
   eff_df <- .coerce_effect(scm_result)
-  eff <- eff_df$effect
-  names(eff) <- as.character(eff_df$date)
+  dates <- as.Date(eff_df$date)
+  eff_raw <- as.numeric(eff_df$effect)
+  keep <- is.finite(eff_raw) & !is.na(dates)
+  dates <- dates[keep]
+  all_vals <- eff_raw[keep]
   cutoff_ts <- as.Date(cutoff_date)
 
-  post_mask <- as.Date(names(eff)) >= cutoff_ts
-  post <- eff[post_mask & is.finite(eff)]
-  n_post <- length(post)
-  if (n_post == 0) stop("No post-period observations.")
+  post_mask <- dates >= cutoff_ts
+  n_post <- sum(post_mask)
+  if (n_post == 0L) stop("No post-period observations.")
+  if (length(all_vals) <= n_post) {
+    stop("Need pre-period observations to build a null distribution.")
+  }
 
-  att <- mean(post)
-  all_vals <- eff[is.finite(eff)]
-  n_total <- length(all_vals)
-  if (n_total <= n_post) stop("Need pre-period to build null distribution.")
+  post_vals <- all_vals[post_mask]
+  att <- mean(post_vals)
+  n_positions <- max(1L, min(as.integer(n_perm), length(all_vals)))
+  se <- nm_newey_west_se_mean(post_vals)$se
+  if (n_post <= 2L || !is.finite(se)) {
+    se <- if (n_post > 1L) stats::sd(post_vals) / sqrt(n_post) else 0.0
+  }
 
-  set.seed(random_state)
-  starts <- sample.int(n_total - n_post + 1, size = n_perm, replace = TRUE)
-  idx_mat <- outer(starts, seq_len(n_post) - 1L, `+`)
-  means <- rowMeans(matrix(all_vals[idx_mat], nrow = n_perm, ncol = n_post))
+  alpha <- 1.0 - as.numeric(ci_level)
+  dof <- max(n_post - 1L, 1L)
+  if (is.finite(se) && se > 0.0) {
+    q <- stats::qt(1.0 - alpha / 2.0, df = dof) * se
+    p_two_sided <- min(max(2.0 * stats::pt(abs(att) / se, df = dof, lower.tail = FALSE), 0.0), 1.0)
+  } else {
+    q <- 0.0
+    p_two_sided <- 1.0 / (n_positions + 1.0)
+  }
 
-  p_two_sided <- (sum(abs(means) >= abs(att)) + 1) / (length(means) + 1)
-  alpha <- 1 - ci_level
-  q <- quantile(abs(means), 1 - alpha, na.rm = TRUE)
-
-  list(att = att, low = att - q, high = att + q,
-    p_value = p_two_sided, n_post = n_post, n_perm = length(means))
+  list(
+    att = as.numeric(att),
+    low = as.numeric(att - q),
+    high = as.numeric(att + q),
+    p_value = as.numeric(p_two_sided),
+    n_post = as.integer(n_post),
+    n_perm = as.integer(n_positions)
+  )
 }
 
 #' RMSPE Ratio Test
@@ -99,7 +118,7 @@ nm_rmspe_ratio_test <- function(placebo_space_out, cutoff_date) {
   }
 
   treated_df <- placebo_space_out[["treated"]]
-  treated_eff <- setNames(treated_df$effect, as.character(treated_df$date))
+  treated_eff <- stats::setNames(treated_df$effect, as.character(treated_df$date))
   treated_ratio <- rmspe_ratio(treated_eff)
 
   placebo_ratios <- c()
@@ -109,7 +128,7 @@ nm_rmspe_ratio_test <- function(placebo_space_out, cutoff_date) {
     else if (nm %in% colnames(p)) s <- p[[nm]]
     else s <- p[[1]]
     if (length(s) > 0) {
-      s_named <- setNames(as.numeric(s), as.character(p$date))
+      s_named <- stats::setNames(as.numeric(s), as.character(p$date))
       r <- rmspe_ratio(s_named)
       if (is.finite(r)) placebo_ratios[nm] <- r
     }
@@ -137,6 +156,37 @@ nm_rmspe_ratio_test <- function(placebo_space_out, cutoff_date) {
   if (length(fin) == 0L) return(NA_real_)
   if (identical(statistic, "mean")) return(abs(mean(fin)))
   (mean(abs(fin)^q_norm))^(1 / q_norm)
+}
+
+# Select a single contiguous run of accepted grid indices (p > alpha) and report
+# whether the acceptance set is connected. When disconnected, prefer a run
+# containing `att` (breaking ties by largest size), otherwise the run whose
+# midpoint is closest to `att`.
+.nm_ci_select_run <- function(taus, pvals, att, alpha) {
+  accepted <- which(is.finite(pvals) & pvals > alpha)
+  if (length(accepted) == 0L) {
+    return(list(chosen = integer(0), ci_connected = TRUE))
+  }
+  breaks <- c(0L, which(diff(accepted) > 1L), length(accepted))
+  runs <- lapply(seq_len(length(breaks) - 1L), function(k) {
+    accepted[(breaks[k] + 1L):breaks[k + 1L]]
+  })
+  if (length(runs) == 1L) {
+    return(list(chosen = runs[[1L]], ci_connected = TRUE))
+  }
+  containing <- Filter(function(r) {
+    taus[r[1L]] <= att && att <= taus[r[length(r)]]
+  }, runs)
+  if (length(containing) > 0L) {
+    lens <- vapply(containing, length, integer(1))
+    chosen <- containing[[which.max(lens)]]
+  } else {
+    dists <- vapply(runs, function(r) {
+      abs(0.5 * (taus[r[1L]] + taus[r[length(r)]]) - att)
+    }, numeric(1))
+    chosen <- runs[[which.min(dists)]]
+  }
+  list(chosen = chosen, ci_connected = FALSE)
 }
 
 #' Conformal Inference with Refitting (CWZ 2021)
@@ -185,10 +235,11 @@ nm_rmspe_ratio_test <- function(placebo_space_out, cutoff_date) {
 #' @return A list with \code{att}, \code{low}, \code{high}, \code{p_value}
 #'         (for \code{null_effect}), \code{null_effect}, \code{ci_level},
 #'         \code{n_pre}, \code{n_post}, \code{n_perm}, \code{permutation},
-#'         \code{refit = TRUE}, \code{grid} (data.frame of \code{tau} and
-#'         \code{p_value}), and \code{pointwise} (a post-period data.frame
-#'         with \code{date}, \code{effect}, \code{lower}, \code{upper}, or
-#'         NULL).
+#'         \code{refit = TRUE}, \code{ci_connected} (logical: whether the
+#'         accepted grid region is a single contiguous run), \code{grid}
+#'         (data.frame of \code{tau} and \code{p_value}), and \code{pointwise}
+#'         (a post-period data.frame with \code{date}, \code{effect},
+#'         \code{lower}, \code{upper}, or NULL).
 #' @references Chernozhukov, V., Wuthrich, K. and Zhu, Y. (2021).
 #'   An exact and robust conformal inference method for counterfactual and
 #'   synthetic controls. \emph{Journal of the American Statistical
@@ -300,24 +351,27 @@ nm_conformal_inference <- function(df, date_col, unit_col, outcome_col,
 
   Tt <- length(dates_all)
   post_pos <- which(post_mask)
-  set.seed(as.integer(random_state))
-  if (perm_mode == "circular") {
-    if (is.null(n_perm) || as.integer(n_perm) >= Tt) {
-      shifts <- seq_len(Tt) - 1L
-    } else if (as.integer(n_perm) <= 1L) {
-      shifts <- 0L
+  perm_spec <- .nm_with_local_seed(as.integer(random_state), function() {
+    if (perm_mode == "circular") {
+      if (is.null(n_perm) || as.integer(n_perm) >= Tt) {
+        sh <- seq_len(Tt) - 1L
+      } else if (as.integer(n_perm) <= 1L) {
+        sh <- 0L
+      } else {
+        sh <- c(0L, sample.int(Tt - 1L, as.integer(n_perm) - 1L, replace = FALSE))
+      }
+      list(shifts = sh, n_perm_eff = length(sh), iid_perms = NULL)
     } else {
-      shifts <- c(0L, sample.int(Tt - 1L, as.integer(n_perm) - 1L, replace = FALSE))
+      n_p <- max(2L, if (is.null(n_perm)) 500L else as.integer(n_perm))
+      perms <- c(list(seq_len(Tt)), lapply(seq_len(n_p - 1L), function(i) {
+        sample.int(Tt, Tt, replace = FALSE)
+      }))
+      list(shifts = integer(0), n_perm_eff = n_p, iid_perms = perms)
     }
-    n_perm_eff <- length(shifts)
-    iid_perms <- NULL
-  } else {
-    n_perm_eff <- max(2L, if (is.null(n_perm)) 500L else as.integer(n_perm))
-    iid_perms <- c(list(seq_len(Tt)), lapply(seq_len(n_perm_eff - 1L), function(i) {
-      sample.int(Tt, Tt, replace = FALSE)
-    }))
-    shifts <- integer(0)
-  }
+  })
+  shifts <- perm_spec$shifts
+  n_perm_eff <- perm_spec$n_perm_eff
+  iid_perms <- perm_spec$iid_perms
 
   eval_null <- function(tau_0) {
     u <- refit_effect(tau_0)
@@ -359,30 +413,48 @@ nm_conformal_inference <- function(df, date_col, unit_col, outcome_col,
   pvals <- vapply(taus, p_cached, numeric(1))
 
   # Expand outward while an endpoint is still accepted and rejection is
-  # possible at this permutation resolution.
-  if (n_perm_eff > ceiling(1 / max(alpha, 1e-12))) {
+  # possible at this permutation resolution, extending only the accepted
+  # side(s) without discarding interior points.
+  if (n_perm_eff > as.integer(ceiling(1 / max(alpha, 1e-12)))) {
+    n_ext <- max(4L, n_pts %/% 2L)
     for (expand in 1:4) {
-      expand_left <- is.finite(pvals[1]) && pvals[1] > alpha
-      expand_right <- is.finite(pvals[n_pts]) && pvals[n_pts] > alpha
+      expand_left <- is.finite(pvals[1L]) && pvals[1L] > alpha
+      expand_right <- is.finite(pvals[length(pvals)]) && pvals[length(pvals)] > alpha
       if (!(expand_left || expand_right)) break
       half_span <- half_span * 2
-      taus <- seq(att - half_span, att + half_span, length.out = n_pts)
-      pvals <- vapply(taus, p_cached, numeric(1))
+      parts_t <- list()
+      parts_p <- list()
+      if (expand_left) {
+        lt <- seq(att - half_span, taus[1L], length.out = n_ext + 1L)[seq_len(n_ext)]
+        parts_t[[length(parts_t) + 1L]] <- lt
+        parts_p[[length(parts_p) + 1L]] <- vapply(lt, p_cached, numeric(1))
+      }
+      parts_t[[length(parts_t) + 1L]] <- taus
+      parts_p[[length(parts_p) + 1L]] <- pvals
+      if (expand_right) {
+        rt <- seq(taus[length(taus)], att + half_span, length.out = n_ext + 1L)[-1L]
+        parts_t[[length(parts_t) + 1L]] <- rt
+        parts_p[[length(parts_p) + 1L]] <- vapply(rt, p_cached, numeric(1))
+      }
+      taus <- unlist(parts_t, use.names = FALSE)
+      pvals <- unlist(parts_p, use.names = FALSE)
     }
   }
 
-  accepted <- which(is.finite(pvals) & pvals > alpha)
-  if (length(accepted) == 0L) {
+  sel <- .nm_ci_select_run(taus, pvals, att, alpha)
+  ci_connected <- sel$ci_connected
+  chosen <- sel$chosen
+  if (length(chosen) == 0L) {
     idx_max <- if (any(is.finite(pvals))) {
       which.max(ifelse(is.finite(pvals), pvals, -Inf))
     } else {
-      n_pts %/% 2 + 1L
+      min(length(taus), n_pts %/% 2L + 1L)
     }
     ci_low <- as.numeric(taus[idx_max])
     ci_high <- as.numeric(taus[idx_max])
   } else {
-    lo_i <- accepted[1]
-    hi_i <- accepted[length(accepted)]
+    lo_i <- chosen[1L]
+    hi_i <- chosen[length(chosen)]
     ci_low <- as.numeric(taus[lo_i])
     ci_high <- as.numeric(taus[hi_i])
 
@@ -395,7 +467,7 @@ nm_conformal_inference <- function(df, date_col, unit_col, outcome_col,
       }
       ci_low <- b
     }
-    if (hi_i < n_pts) {
+    if (hi_i < length(taus)) {
       a <- as.numeric(taus[hi_i])
       b <- as.numeric(taus[hi_i + 1L])
       for (it in 1:8) {
@@ -440,6 +512,7 @@ nm_conformal_inference <- function(df, date_col, unit_col, outcome_col,
     n_perm = as.integer(n_perm_eff),
     permutation = perm_mode,
     refit = TRUE,
+    ci_connected = ci_connected,
     grid = grid_df,
     pointwise = pointwise_df
   )

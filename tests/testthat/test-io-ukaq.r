@@ -449,3 +449,57 @@ test_that("aurn_live_site_codes is graceful on unparsable HTML", {
   expect_equal(length(codes), 0)
   .clear_aurn_live_codes_cache()
 })
+
+test_that("aurn_live_point reads [lat, lon, 'NaN'] and guards malformed or string coordinates", {
+  # Real DEFRA SOS API order: [lat, lon, "NaN"]
+  belfast <- .aurn_live_point(list(type = "Point", coordinates = list(54.59965, -5.92883, "NaN")))
+  expect_equal(unname(belfast), c(54.59965, -5.92883))
+
+  london <- .aurn_live_point(list(coordinates = list("51.52105", "-0.21342", "NaN")))
+  expect_equal(unname(london), c(51.52105, -0.21342))
+
+  # Missing, empty, short, bare string, non-numeric, or nested coordinates -> c(NA, NA)
+  for (bad in list(
+    NULL,
+    list(),
+    list(coordinates = NULL),
+    list(coordinates = list()),
+    list(coordinates = list(51.5)),
+    list(coordinates = "51.5,-0.2"),
+    list(coordinates = "51"),
+    list(coordinates = list("x", "y")),
+    list(coordinates = list(51.5, "NaN")),
+    list(coordinates = list(NULL, -0.2)),
+    list(coordinates = list(list(51.5), list(-0.2)))
+  )) {
+    pt <- .aurn_live_point(bad)
+    expect_true(is.numeric(pt))
+    expect_true(all(is.na(pt)))
+  }
+})
+
+test_that("list_ukaq_stations(aurn_live) survives malformed and string coordinates", {
+  local_mocked_bindings(.aurn_live_site_codes = function() character(0))
+  station_payload <- list(
+    list(properties = list(id = "1", label = "Good Station"),
+         geometry = list(coordinates = list(54.59965, -5.92883, "NaN"))),
+    list(properties = list(id = "2", label = "Empty Coords"),
+         geometry = list(coordinates = list())),
+    list(properties = list(id = "3", label = "String Coords"),
+         geometry = list(coordinates = "51.5,-0.2")),
+    list(properties = list(id = "4", label = "Short Coords"),
+         geometry = list(coordinates = list(51.5))),
+    list(properties = list(id = "5", label = "NonNumeric Coords"),
+         geometry = list(coordinates = list("bad", "val")))
+  )
+  httr2::local_mocked_responses(function(req) httr2::response_json(body = station_payload))
+
+  df <- nm_list_ukaq_stations("aurn_live")
+  expect_equal(nrow(df), 5L)
+  expect_true(is.numeric(df$latitude))
+  expect_true(is.numeric(df$longitude))
+  expect_equal(df$latitude[df$site == "Good Station"], 54.59965, tolerance = 1e-4)
+  expect_equal(df$longitude[df$site == "Good Station"], -5.92883, tolerance = 1e-4)
+  expect_true(all(is.na(df$latitude[df$site != "Good Station"])))
+  expect_true(all(is.na(df$longitude[df$site != "Good Station"])))
+})

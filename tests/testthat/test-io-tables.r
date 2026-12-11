@@ -56,6 +56,19 @@ test_that("nm_parse_dates reads month names, AM/PM, CJK dates and numbers", {
   expect_true(all(is.na(nm_parse_dates(c("bad", NA)))))
 })
 
+test_that("nm_parse_dates reads early Unix seconds without colliding with Excel serials and rejects empty numeric", {
+  early <- nm_parse_dates(c(1e6, 5e7))
+  expect_equal(attr(early, "how"), "as Unix seconds")
+  expect_equal(early, utc(c("1970-01-12 13:46:40", "1971-08-02 16:53:20")), ignore_attr = TRUE)
+
+  excel <- nm_parse_dates(44000)
+  expect_equal(attr(excel, "how"), "as Excel serial days")
+  expect_equal(excel, utc("2020-06-18 00:00:00"), ignore_attr = TRUE)
+
+  expect_error(nm_parse_dates(c(NA_real_, NA_real_)), "no finite numbers")
+  expect_error(nm_parse_dates(numeric(0)), "no finite numbers")
+})
+
 test_that("nm_process_date no longer drops the time of ISO dates", {
   df <- data.frame(date = c("2020-01-01T13:00:00", "2020-01-01 14:00:00+01:00"), x = 1:2)
   out <- nm_process_date(df, verbose = FALSE)

@@ -83,18 +83,21 @@ nm_plot_polar <- function(df, target = NULL, ws_col = "ws", wd_col = "wd",
   sub <- df[is.finite(df[[ws_col]]) & is.finite(df[[wd_col]]) & is.finite(df[[target]]), , drop = FALSE]
   if (nrow(sub) == 0) stop("No valid rows.")
 
-  ws_max <- stats::quantile(sub[[ws_col]], 0.99, na.rm = TRUE)
+  ws_max <- as.numeric(stats::quantile(sub[[ws_col]], 0.99, na.rm = TRUE, names = FALSE))
   if (!is.finite(ws_max) || ws_max <= 0) ws_max <- max(sub[[ws_col]], na.rm = TRUE)
+  if (!is.finite(ws_max) || ws_max <= 0) ws_max <- 1.0
   sub <- sub[sub[[ws_col]] <= ws_max, , drop = FALSE]
 
   ws_breaks <- seq(0, ws_max, length.out = n_bins_ws + 1)
   wd_breaks <- seq(0, 360, length.out = n_bins_wd + 1)
   sub$ws_bin <- cut(sub[[ws_col]], breaks = ws_breaks, include.lowest = TRUE, labels = FALSE)
   sub$wd_bin <- cut(sub[[wd_col]] %% 360, breaks = wd_breaks, include.lowest = TRUE, labels = FALSE)
+  sub <- sub[!is.na(sub$ws_bin) & !is.na(sub$wd_bin), , drop = FALSE]
+  if (nrow(sub) == 0L) stop("No valid rows.")
 
   agg_fun <- if (grepl("^p\\d+$", statistic)) {
     qval <- as.numeric(substring(statistic, 2)) / 100
-    function(x) stats::quantile(x, qval, na.rm = TRUE)
+    function(x) stats::quantile(x, qval, na.rm = TRUE, names = FALSE)
   } else {
     function(x) match.fun(statistic)(x, na.rm = TRUE)
   }
@@ -122,6 +125,303 @@ nm_plot_polar <- function(df, target = NULL, ws_col = "ws", wd_col = "wd",
                    panel.border = ggplot2::element_blank())
 }
 
+# Nice class edges for wind and pollution roses, ending at +Inf.
+.rose_class_edges <- function(values, breaks = NULL, n = 5L) {
+  if (!is.null(breaks)) {
+    br <- sort(unique(as.numeric(breaks)))
+    br <- br[is.finite(br)]
+    if (!length(br)) stop("`breaks` must contain at least one finite value.", call. = FALSE)
+    return(c(br, Inf))
+  }
+  fin <- values[is.finite(values)]
+  top <- if (length(fin)) {
+    as.numeric(stats::quantile(fin, 0.95, na.rm = TRUE, names = FALSE))
+  } else {
+    1.0
+  }
+  if (!is.finite(top) || top <= 0) top <- 1.0
+  step <- 10 ^ floor(log10(max(top / n, 1e-9)))
+  mults <- c(1, 2, 2.5, 5, 10)
+  hit <- mults[step * mults * n >= top]
+  step <- step * if (length(hit)) hit[1L] else 1
+  c((seq_len(n) - 1L) * step, Inf)
+}
+
+.rose_chart <- function(df, val_col, wd_col, unit, n_sectors, breaks,
+                        palette_option, palette_direction, title, empty_msg) {
+  for (col in c(val_col, wd_col)) {
+    if (!col %in% colnames(df)) stop("Column '", col, "' not in df.", call. = FALSE)
+  }
+  n_sectors <- as.integer(n_sectors)[1L]
+  if (!is.finite(n_sectors) || n_sectors < 1L) {
+    stop("`n_sectors` must be a positive integer.", call. = FALSE)
+  }
+  nm_require("ggplot2")
+
+  val <- suppressWarnings(as.numeric(df[[val_col]]))
+  wd <- suppressWarnings(as.numeric(df[[wd_col]]))
+  ok <- is.finite(val) & is.finite(wd)
+  val <- val[ok]
+  wd <- wd[ok]
+  if (!length(val)) stop(empty_msg, call. = FALSE)
+
+  edges <- .rose_class_edges(val, breaks = breaks)
+  n_classes <- length(edges) - 1L
+  width <- 360 / n_sectors
+  sector <- as.integer(floor((((wd %% 360) + width / 2) / width)) %% n_sectors)
+  klass <- pmin(pmax(findInterval(val, edges, rightmost.closed = FALSE), 1L), n_classes)
+
+  fmt_edge <- function(v) formatC(v, digits = 3, format = "g")
+  class_labels <- vapply(seq_len(n_classes), function(k) {
+    lo_s <- fmt_edge(edges[k])
+    if (is.finite(edges[k + 1L])) {
+      hi_s <- fmt_edge(edges[k + 1L])
+      trimws(paste0(lo_s, "\u2013", hi_s, if (nzchar(unit)) paste0(" ", unit) else ""))
+    } else {
+      trimws(paste0("\u2265 ", lo_s, if (nzchar(unit)) paste0(" ", unit) else ""))
+    }
+  }, character(1))
+
+  counts <- table(
+    sector = factor(sector, levels = seq_len(n_sectors) - 1L),
+    klass  = factor(klass, levels = seq_len(n_classes))
+  )
+  total <- max(1, sum(counts))
+  grid <- as.data.frame(counts, stringsAsFactors = FALSE)
+  grid$sector <- as.integer(as.character(grid$sector))
+  grid$theta <- grid$sector * width
+  grid$share <- 100 * as.numeric(grid$Freq) / total
+  grid$band <- factor(class_labels[as.integer(as.character(grid$klass))], levels = class_labels)
+
+  # Shift limits by -width/2 and match coord_polar(start = -pi / n_sectors) so
+  # sector 0 (centered on 0 deg) sits squarely at 12 o'clock (North) without clipping.
+  half <- width / 2
+  ggplot2::ggplot(grid, ggplot2::aes(x = .data$theta, y = .data$share, fill = .data$band)) +
+    ggplot2::geom_col(
+      width = width * 0.9,
+      position = ggplot2::position_stack(reverse = TRUE),
+      colour = "white",
+      linewidth = .pt_lw(0.3)
+    ) +
+    ggplot2::scale_fill_viridis_d(
+      option = palette_option,
+      direction = palette_direction,
+      begin = if (palette_direction == 1) 0.15 else 0.05,
+      end = if (palette_direction == 1) 0.95 else 0.85,
+      name = NULL
+    ) +
+    ggplot2::coord_polar(start = -pi / n_sectors, direction = 1) +
+    ggplot2::scale_x_continuous(
+      limits = c(-half, 360 - half),
+      breaks = c(0, 90, 180, 270),
+      labels = c("N", "E", "S", "W"),
+      expand = c(0, 0)
+    ) +
+    ggplot2::scale_y_continuous(
+      labels = function(v) paste0(round(v), "%"),
+      expand = ggplot2::expansion(mult = c(0, 0.05))
+    ) +
+    ggplot2::labs(title = title, x = NULL, y = NULL) +
+    nm_theme_normet() +
+    ggplot2::theme(
+      panel.grid.major = ggplot2::element_line(colour = "#D0D4D9", linewidth = .pt_lw(0.4)),
+      panel.border = ggplot2::element_blank()
+    )
+}
+
+#' Wind Rose Plot
+#'
+#' Polar stacked bar chart of wind frequency by compass direction sector and
+#' wind-speed class, oriented with north at the top and clockwise bearings.
+#'
+#' @param df Data frame with wind speed and wind direction columns.
+#' @param ws_col Character. Wind speed column. Default \code{"ws"}.
+#' @param wd_col Character. Wind direction column (degrees). Default \code{"wd"}.
+#' @param n_sectors Integer. Number of compass sectors. Default \code{16}.
+#' @param breaks Optional numeric vector of lower class edges; \code{Inf} is
+#'   appended automatically. When \code{NULL}, 5 clean classes are chosen from
+#'   the 95th percentile of wind speed.
+#' @param title Character. Optional plot title. Default \code{"Wind rose"}.
+#' @param ... Additional arguments (reserved for future use).
+#'
+#' @return A ggplot2 object.
+#' @export
+nm_plot_wind_rose <- function(df, ws_col = "ws", wd_col = "wd",
+                              n_sectors = 16L, breaks = NULL,
+                              title = NULL, ...) {
+  .rose_chart(
+    df = df,
+    val_col = ws_col,
+    wd_col = wd_col,
+    unit = "m/s",
+    n_sectors = n_sectors,
+    breaks = breaks,
+    palette_option = "D",
+    palette_direction = 1,
+    title = title %||% .say("Wind rose"),
+    empty_msg = "No rows with both wind speed and direction."
+  )
+}
+
+#' Pollution Rose Plot
+#'
+#' Polar stacked bar chart of wind direction frequency stacked by concentration
+#' classes of \code{target}, oriented with north at the top and clockwise
+#' bearings.
+#'
+#' @param df Data frame with \code{target} and wind direction columns.
+#' @param target Character. Concentration column to bin by class.
+#' @param wd_col Character. Wind direction column (degrees). Default \code{"wd"}.
+#' @param n_sectors Integer. Number of compass sectors. Default \code{16}.
+#' @param breaks Optional numeric vector of lower class edges; \code{Inf} is
+#'   appended automatically. When \code{NULL}, 5 clean classes are chosen from
+#'   the 95th percentile of \code{target}.
+#' @param title Character. Optional plot title.
+#' @param ... Additional arguments (reserved for future use).
+#'
+#' @return A ggplot2 object.
+#' @export
+nm_plot_pollution_rose <- function(df, target = NULL, wd_col = "wd",
+                                   n_sectors = 16L, breaks = NULL,
+                                   title = NULL, ...) {
+  if (is.null(target)) stop("`target` column required.", call. = FALSE)
+  .rose_chart(
+    df = df,
+    val_col = target,
+    wd_col = wd_col,
+    unit = "",
+    n_sectors = n_sectors,
+    breaks = breaks,
+    palette_option = "A",
+    palette_direction = -1,
+    title = title %||% .fl(.say("{s0} by wind direction", target)),
+    empty_msg = sprintf("No rows with both %s and wind direction.", target)
+  )
+}
+
+# Variable-aware x-axis scale for a single PDP panel.
+.pdp_x_scale <- function(var, x) {
+  fin <- x[is.finite(x)]
+  if (!length(fin)) return(ggplot2::scale_x_continuous(n.breaks = 4L))
+  lo <- min(fin)
+  hi <- max(fin)
+  span <- hi - lo
+  key <- tolower(trimws(as.character(var)))
+
+  # 1. Unix-epoch timestamp (e.g. date_unix): readable UTC dates rather than 1.58e9.
+  if ((key == "date_unix" || grepl("unix", key, fixed = TRUE)) && lo >= 1e8 && hi <= 5e9) {
+    fmt <- if (span > 45 * 86400) "%Y-%m" else "%m-%d"
+    return(ggplot2::scale_x_continuous(
+      n.breaks = 4L,
+      labels = function(v) {
+        out <- rep(NA_character_, length(v))
+        ok <- is.finite(v)
+        if (any(ok)) {
+          out[ok] <- format(as.POSIXct(v[ok], origin = "1970-01-01", tz = "UTC"), fmt)
+        }
+        out
+      }
+    ))
+  }
+
+  # 2. Calendar weekday (0..6 or 1..7).
+  if (key %in% c("weekday", "day_of_week", "dow") && span <= 7.5 && lo >= -0.5 && hi <= 7.5) {
+    day_names <- c("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    base <- if (lo >= 0.5) 1L else 0L
+    ticks <- base + 0:6
+    ticks <- ticks[ticks >= lo - 0.1 & ticks <= hi + 0.1]
+    if (length(ticks)) {
+      return(ggplot2::scale_x_continuous(
+        breaks = ticks,
+        labels = function(v) {
+          out <- rep(NA_character_, length(v))
+          ok <- is.finite(v)
+          if (any(ok)) {
+            idx <- as.integer(round(v[ok])) - base + 1L
+            out[ok] <- ifelse(idx >= 1L & idx <= 7L, day_names[idx], sprintf("%g", v[ok]))
+          }
+          out
+        }
+      ))
+    }
+  }
+
+  # 3. Hour of day (0..23).
+  if (key == "hour" && lo >= -0.5 && hi <= 24.5) {
+    ticks <- c(0, 6, 12, 18, 23)
+    ticks <- ticks[ticks >= lo - 0.1 & ticks <= hi + 0.1]
+    if (length(ticks) >= 2L) {
+      return(ggplot2::scale_x_continuous(
+        breaks = ticks,
+        labels = function(v) ifelse(is.finite(v), sprintf("%d", as.integer(round(v))), NA_character_)
+      ))
+    }
+  }
+
+  # 4. Month of year (1..12).
+  if (key == "month" && lo >= 0.5 && hi <= 12.5) {
+    ticks <- c(1, 4, 7, 10)
+    ticks <- ticks[ticks >= lo - 0.1 & ticks <= hi + 0.1]
+    if (length(ticks) >= 2L) {
+      return(ggplot2::scale_x_continuous(
+        breaks = ticks,
+        labels = function(v) {
+          out <- rep(NA_character_, length(v))
+          ok <- is.finite(v)
+          if (any(ok)) {
+            idx <- as.integer(round(v[ok]))
+            out[ok] <- ifelse(idx >= 1L & idx <= 12L, month.abb[idx], sprintf("%g", v[ok]))
+          }
+          out
+        }
+      ))
+    }
+  }
+
+  # 5. Wind direction (0..360 deg).
+  if (key %in% c("wd", "wind_direction", "winddir", "wdir") &&
+      lo >= -5 && hi <= 365 && span > 90) {
+    ticks <- c(0, 90, 180, 270, 360)
+    ticks <- ticks[ticks >= lo - 10 & ticks <= hi + 10]
+    if (length(ticks) >= 3L) {
+      return(ggplot2::scale_x_continuous(
+        breaks = ticks,
+        labels = function(v) {
+          ifelse(is.finite(v), paste0(as.integer(round(v)), "\u00b0"), NA_character_)
+        }
+      ))
+    }
+  }
+
+  # 6. General continuous/integer variables: 3-5 clean ticks.
+  ggplot2::scale_x_continuous(n.breaks = 4L)
+}
+
+# FacetWrap subclass attaching a dedicated x scale to each PDP variable panel.
+.facet_wrap_pdp <- function(x_scales, ncol, scales) {
+  fw <- ggplot2::facet_wrap(~variable, ncol = ncol, scales = scales)
+  ggplot2::ggproto(
+    NULL,
+    fw,
+    params = c(fw$params, list(x_scales = x_scales)),
+    init_scales = function(layout, x_scale = NULL, y_scale = NULL, params) {
+      sc <- ggplot2::FacetWrap$init_scales(layout, x_scale, y_scale, params)
+      if (!is.null(sc$x) && !is.null(params$x_scales) && "variable" %in% names(layout)) {
+        vars <- as.character(layout$variable)
+        for (r in seq_len(nrow(layout))) {
+          v <- vars[r]
+          sx <- layout$SCALE_X[r]
+          if (!is.na(v) && !is.na(sx) && sx >= 1L && sx <= length(sc$x) &&
+              v %in% names(params$x_scales)) {
+            sc$x[[sx]] <- params$x_scales[[v]]$clone()
+          }
+        }
+      }
+      sc
+    }
+  )
+}
+
 #' PDP Grid Plot
 #'
 #' Faceted grid of partial-dependence curves. Where `data` (the table the model was
@@ -130,7 +430,8 @@ nm_plot_polar <- function(df, target = NULL, ws_col = "ws", wd_col = "wd",
 #' a few whole values (an hour, a weekday) is drawn as steps with a point at each value.
 #'
 #' @param pdp_df Data frame with columns \code{variable}, \code{value},
-#'        \code{pdp_mean}, and optionally \code{pdp_std}.
+#'        \code{pdp_mean}, and optionally \code{pdp_lower}/\code{pdp_upper} or
+#'        \code{pdp_std}.
 #' @param cols Integer. Number of grid columns. Default 3.
 #' @param sharey Logical. Share y-axis. Default FALSE.
 #' @param title Character. Optional title.
@@ -156,17 +457,50 @@ nm_plot_pdp_grid <- function(pdp_df, cols = 3, sharey = FALSE, title = NULL,
   pdp_df$variable <- factor(pdp_df$variable, levels = variables)
 
   # A few whole values -- an hour, a weekday: steps, a point on each.
+  # Absolute tolerance + span <= 31 avoids misclassifying large floats
+  # (e.g. date_unix ~ 1.5e9, ssrd ~ 1e6) as discrete integers.
   discrete <- vapply(split(pdp_df$value, pdp_df$variable), function(x) {
-    length(x) <= 31 && all(is.finite(x)) && isTRUE(all.equal(x, round(x)))
+    fin <- x[is.finite(x)]
+    length(fin) > 0L && length(fin) <= 31L &&
+      all(is.finite(x)) &&
+      max(abs(fin - round(fin))) <= 1e-6 &&
+      (max(fin) - min(fin)) <= 31
   }, logical(1))
   pdp_df$.discrete <- discrete[as.character(pdp_df$variable)]
   colour <- nm_colours[["component"]]
 
-  p <- ggplot2::ggplot(pdp_df, ggplot2::aes(x = value, y = pdp_mean))
-  if ("pdp_std" %in% colnames(pdp_df) && any(is.finite(pdp_df$pdp_std))) {
+  # Ribbon bounds: prefer explicit pdp_lower/pdp_upper when present, else pdp_mean +/- pdp_std.
+  has_bounds <- all(c("pdp_lower", "pdp_upper") %in% colnames(pdp_df))
+  has_std <- "pdp_std" %in% colnames(pdp_df)
+  pdp_df$.band_low <- NA_real_
+  pdp_df$.band_high <- NA_real_
+  for (v in variables) {
+    idx <- which(as.character(pdp_df$variable) == v)
+    if (has_bounds) {
+      lo_v <- suppressWarnings(as.numeric(pdp_df$pdp_lower[idx]))
+      hi_v <- suppressWarnings(as.numeric(pdp_df$pdp_upper[idx]))
+      if (any(is.finite(lo_v) & is.finite(hi_v))) {
+        pdp_df$.band_low[idx] <- lo_v
+        pdp_df$.band_high[idx] <- hi_v
+        next
+      }
+    }
+    if (has_std) {
+      sd_v <- suppressWarnings(as.numeric(pdp_df$pdp_std[idx]))
+      if (any(is.finite(sd_v))) {
+        pdp_df$.band_low[idx] <- pdp_df$pdp_mean[idx] - sd_v
+        pdp_df$.band_high[idx] <- pdp_df$pdp_mean[idx] + sd_v
+      }
+    }
+  }
+
+  p <- ggplot2::ggplot(pdp_df, ggplot2::aes(x = .data$value, y = .data$pdp_mean))
+  band_df <- pdp_df[is.finite(pdp_df$.band_low) & is.finite(pdp_df$.band_high), , drop = FALSE]
+  if (nrow(band_df)) {
     p <- p + ggplot2::geom_ribbon(
-      ggplot2::aes(ymin = pdp_mean - pdp_std, ymax = pdp_mean + pdp_std),
-      fill = colour, alpha = 0.15
+      data = band_df,
+      ggplot2::aes(ymin = .data$.band_low, ymax = .data$.band_high),
+      fill = colour, alpha = 0.15, na.rm = TRUE
     )
   }
   cont <- pdp_df[!pdp_df$.discrete, , drop = FALSE]
@@ -186,12 +520,16 @@ nm_plot_pdp_grid <- function(pdp_df, cols = 3, sharey = FALSE, title = NULL,
     }))
     if (!is.null(dec) && nrow(dec)) {
       dec$variable <- factor(dec$variable, levels = variables)
-      p <- p + ggplot2::geom_rug(data = dec, ggplot2::aes(x = value), inherit.aes = FALSE,
-                                 sides = "b", colour = nm_colours[["ink"]],
+      p <- p + ggplot2::geom_rug(data = dec, ggplot2::aes(x = .data$value), inherit.aes = FALSE,
+                                 sides = "b", colour = nm_colours[["neutral"]], alpha = 0.65,
                                  linewidth = .pt_lw(0.7), length = ggplot2::unit(4, "pt"))
     }
   }
-  p + ggplot2::facet_wrap(~variable, ncol = cols, scales = if (sharey) "free_x" else "free") +
+  x_scales <- stats::setNames(
+    lapply(variables, function(v) .pdp_x_scale(v, pdp_df$value[as.character(pdp_df$variable) == v])),
+    variables
+  )
+  p + .facet_wrap_pdp(x_scales, ncol = cols, scales = if (sharey) "free_x" else "free") +
     ggplot2::labs(title = title, x = NULL, y = .say(ylabel %||% "")) +
     nm_theme_normet()
 }

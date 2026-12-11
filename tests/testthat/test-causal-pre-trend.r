@@ -141,3 +141,42 @@ test_that("nm_run_scm result feeds the test", {
   expect_equal(pt$n_periods, 120L)
   expect_true(startsWith(pt$verdict, "ok"))
 })
+
+test_that("nm_honest_did_bounds smoothness carries the pre-period line from its centre", {
+  # A gap that only follows its pre-period linear trend identifies zero effect
+  # at M = 0 (and identifies `effect` when shifted post-cutoff by `effect`).
+  n_pre <- 60L
+  n_post <- 12L
+  slope <- 0.1
+  dates <- seq(as.Date("2020-01-01"), by = "day", length.out = n_pre + n_post)
+  t_idx <- seq_len(n_pre + n_post) - 1
+
+  for (effect in c(0.0, 1.0)) {
+    set.seed(3L)
+    gap <- slope * (t_idx - (n_pre - 1) / 2.0) + stats::rnorm(length(t_idx), 0.0, 0.05)
+    gap[(n_pre + 1L):(n_pre + n_post)] <- gap[(n_pre + 1L):(n_pre + n_post)] + effect
+    syn <- data.frame(date = dates, observed = 10.0 + gap, synthetic = 10.0)
+
+    res <- nm_honest_did_bounds(
+      syn, as.character(dates[n_pre + 1L]),
+      method = "smoothness", m_grid = 0.0
+    )
+    m0 <- res$table[1L, ]
+    expect_equal(m0$id_low, effect, tolerance = 0.1)
+    expect_equal(m0$id_high, effect, tolerance = 0.1)
+    expect_lte(m0$ci_low, effect)
+    expect_gte(m0$ci_high, effect)
+    expect_equal(res$pre_slope, slope, tolerance = 0.02 * slope)
+  }
+
+  # Exact noiseless linear pre-trend identifies exactly 0 at M = 0.
+  gap_exact <- 0.3 + slope * t_idx
+  syn_exact <- data.frame(date = dates, observed = 10.0 + gap_exact, synthetic = 10.0)
+  res_exact <- nm_honest_did_bounds(
+    syn_exact, as.character(dates[n_pre + 1L]),
+    method = "smoothness", m_grid = 0.0
+  )
+  expect_equal(res_exact$table$id_low[1L], 0.0, tolerance = 1e-12)
+  expect_equal(res_exact$table$id_high[1L], 0.0, tolerance = 1e-12)
+  expect_equal(res_exact$breakdown_m_id, 0.0, tolerance = 1e-12)
+})

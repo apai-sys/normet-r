@@ -14,7 +14,8 @@ nm_train_model(
   verbose = TRUE,
   cache_dir = NULL,
   sample_weight = NULL,
-  native_nan = FALSE
+  native_nan = FALSE,
+  n_cores = NULL
 )
 }
 \arguments{
@@ -48,6 +49,9 @@ The lightgbm backend supports them; the H2O backend does not.}
 \item{native_nan}{Logical. lightgbm only: pass missing/infinite
 predictors as \code{NA} so the trees learn a default direction
 (default \code{FALSE}, fill with 0).}
+
+\item{n_cores}{Integer or NULL. Optional CPU thread count for training
+(lightgbm only). Default \code{NULL} selects threads adaptively.}
 }
 \value{
 The trained model object from the specified backend.

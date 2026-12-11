@@ -26,8 +26,8 @@ in the result will be \code{Date} values; otherwise they will be
 
 \item{method}{Character. Anomaly detection method.}
 
-\item{k}{Numeric. IQR multiplier threshold (default 3.0). For isolation
-method, the threshold is always 0.}
+\item{k}{Numeric. Threshold applied to anomaly scores across all methods
+(default 3.0).}
 
 \item{min_length}{Integer. Minimum number of consecutive flagged timestamps
 for an event. Default 1.}

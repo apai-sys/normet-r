@@ -55,6 +55,28 @@ test_that("silhouette curve accepts bare matrices", {
   expect_identical(a, b)
 })
 
+test_that("cosine dissimilarity handles rectangular matrices and zero-norm rows", {
+  # Rectangular matrix (n = 12 != d = 4) with two directional clusters plus a zero row.
+  set.seed(11)
+  mat <- rbind(
+    matrix(c(1, 0, 0, 0), nrow = 5, ncol = 4, byrow = TRUE) + matrix(stats::rnorm(20, 0, 0.05), 5, 4),
+    matrix(c(0, 1, 0, 0), nrow = 6, ncol = 4, byrow = TRUE) + matrix(stats::rnorm(24, 0, 0.05), 6, 4),
+    c(0, 0, 0, 0)
+  )
+  d <- .nm_cosine_diss(mat)
+  dmat <- as.matrix(d)
+  expect_equal(dim(dmat), c(12L, 12L))
+  expect_true(all(is.finite(dmat)))
+  expect_equal(unname(diag(dmat)), rep(0, 12))
+  # Zero-norm row (row 12) has similarity 0 -> dissimilarity 1 to every other row.
+  expect_equal(unname(dmat[12, 1:11]), rep(1, 11), tolerance = 1e-12)
+  expect_equal(unname(dmat[1:11, 12]), rep(1, 11), tolerance = 1e-12)
+
+  curve <- nm_silhouette_curve(mat, k_range = 2:4, metric = "cosine", seed = 0)
+  expect_equal(curve$k, 2:4)
+  expect_true(all(is.finite(curve$silhouette)))
+})
+
 test_that("silhouette curve input validation", {
   expect_error(nm_silhouette_curve(list(a = rep(1, 4))), "at least two")
   expect_error(nm_silhouette_curve(list()), "empty mapping")

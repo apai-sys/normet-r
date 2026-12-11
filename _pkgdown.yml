@@ -136,6 +136,7 @@ reference:
   - nm_normalise_h2o
   - nm_normalise_lgb
   - nm_normalise_ext
+  - nm_ox_conservation_error
   - nm_rolling
   - nm_decompose
   - nm_decompose_multisite
@@ -178,6 +179,8 @@ reference:
   - nm_detect_events
   - nm_anomaly_scores
   - nm_conformal_effect_interval
+  - nm_newey_west_se_mean
+  - nm_newey_west_se_slope
   - nm_loo_weight_stability
   - nm_rmspe_ratio_test
   - nm_bearing
@@ -208,6 +211,8 @@ reference:
   - nm_plot_uncertainty_bands
   - nm_plot_decomposition_stack
   - nm_plot_polar
+  - nm_plot_wind_rose
+  - nm_plot_pollution_rose
   - nm_plot_time_series
   - nm_plot_bayesian_scm
   - nm_plot_event_study
@@ -222,6 +227,8 @@ reference:
   contents:
   - nm_fetch_ukaq_measurements
   - nm_fetch_eea_data
+  - nm_fetch_eea_station
+  - nm_list_eea_stations
   - nm_fetch_openaq_measurements
   - nm_fetch_openmeteo_timeseries
   - nm_fetch_era5_timeseries
@@ -255,6 +262,8 @@ reference:
   - nm_error_data
   - nm_error_model
   - nm_warn_experimental
+  - nm_is_met
+  - nm_is_pollutant
   - nm_Stats
 
 - title: AI Agents

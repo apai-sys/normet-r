@@ -19,30 +19,36 @@ nm_fetch_eea_data(
 \item{country}{Character. ISO-2 country code (e.g. \code{"GB"}, \code{"DE"}).}
 
 \item{pollutant}{Character or integer. Pollutant name (\code{"PM2.5"},
-\code{"PM10"}, \code{"NO2"}, \code{"O3"}, \code{"SO2"}, \code{"CO"}) or
-integer EIONET code.}
+\code{"PM10"}, \code{"NO2"}, \code{"NO"}, \code{"NOXasNO2"}, \code{"O3"},
+\code{"SO2"}, \code{"CO"}, or spelling alias such as \code{"NOX as NO2"})
+or integer EIONET code.}
 
 \item{year_from, year_to}{Integer. Inclusive year range.}
 
-\item{station}{Character. Specific station code (e.g. \code{"GB0001A"}).
-If \code{NULL}, all stations in \code{country} are returned.}
+\item{station}{Character. Optional case-insensitive station substring filter
+applied to \code{site} (e.g. \code{"GB0001A"}). If \code{NULL}, all
+stations in \code{country} are returned.}
 
 \item{source}{Character. EEA dataflow source. One of \code{"All"},
 \code{"E1a"}, \code{"E2a"}. Default \code{"All"}.}
 
-\item{output}{Character. Format requested from the EEA service. Default
-\code{"TEXT"}.}
+\item{output}{Character. Retained for 0.3.x backwards compatibility; the EEA
+API now returns Parquet exclusively. Emits a warning if set to a value
+other than \code{"TEXT"}.}
 
 \item{keep_columns}{Character vector. Restrict returned columns to this
-subset. Defaults to a standard tidy set.}
+subset. Defaults to the standard tidy column set.}
 }
 \value{
-\code{data.frame} with at least columns \code{date}, \code{site},
-\code{country}, \code{pollutant}, \code{value}, \code{unit},
-\code{lat}, \code{lon}. Sorted by \code{(site, date)}.
+\code{data.frame} with columns \code{date} (UTC \code{POSIXct}),
+\code{site}, \code{country}, \code{pollutant}, \code{value}, \code{unit},
+\code{aggregation}, \code{validity} (or the requested \code{keep_columns}).
+Sorted by \code{(site, date)}. Empty \code{data.frame} if no rows are
+returned.
 }
 \description{
-Queries the EEA Discomap discovery service to obtain a list of CSV URLs for
-the requested country/pollutant/year range, downloads each CSV, and
-concatenates them into a single tidy \code{data.frame}.
+Queries the EEA Parquet download service (\code{POST .../ParquetFile/dynamic})
+in monthly windows for the requested country, pollutant, and year range,
+masks \code{-99}/\code{-999} missing-value sentinels to \code{NA}, and
+concatenates the results into a single tidy \code{data.frame}.
 }

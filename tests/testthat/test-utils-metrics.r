@@ -59,3 +59,45 @@ test_that("default stats do not include the log metrics", {
   expect_false("logMAE" %in% colnames(out))
   expect_false("logRMSE" %in% colnames(out))
 })
+
+
+test_that("nm_modStats honours subset when by is also specified", {
+  dates <- c(
+    seq(as.POSIXct("2024-01-01 00:00:00", tz = "UTC"), by = "hour", length.out = 20),
+    seq(as.POSIXct("2024-02-01 00:00:00", tz = "UTC"), by = "hour", length.out = 20)
+  )
+  df <- data.frame(
+    date = dates,
+    value = c(rep(10, 10), rep(20, 10), rep(30, 10), rep(40, 10)),
+    set = rep(c(rep("training", 10), rep("testing", 10)), 2),
+    grp = rep(c("A", "B"), each = 20),
+    stringsAsFactors = FALSE
+  )
+  # Predictor has 0 error on testing rows and +5 error on training rows
+  pred_fn <- function(model, d) ifelse(d$set == "testing", d$value, d$value + 5)
+
+  res_test <- nm_modStats(
+    df, model = NULL, subset = "testing", by = "grp",
+    predictor = pred_fn, statistic = c("n", "MB", "RMSE")
+  )
+  expect_equal(res_test$n[res_test$grp == "A"], 10L)
+  expect_equal(res_test$n[res_test$grp == "B"], 10L)
+  expect_equal(res_test$n[res_test$grp == "all"], 20L)
+  expect_equal(res_test$MB, c(0, 0, 0))
+  expect_equal(res_test$RMSE, c(0, 0, 0))
+
+  res_train <- nm_modStats(
+    df, model = NULL, subset = "training", by = "month",
+    predictor = pred_fn, statistic = c("n", "MB")
+  )
+  expect_equal(res_train$n[res_train$month == "all"], 20L)
+  expect_equal(res_train$MB, c(5, 5, 5))
+
+  # Missing 'set' column still errors when subset + by are combined
+  df_noset <- df[, setdiff(colnames(df), "set")]
+  expect_error(
+    nm_modStats(df_noset, model = NULL, subset = "testing", by = "grp",
+      predictor = function(m, d) d$value),
+    "no 'set' column"
+  )
+})

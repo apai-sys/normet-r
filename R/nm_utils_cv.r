@@ -152,6 +152,8 @@ nm_blocked_time_cv <- function(df, n_splits = 5, embargo = 0, date_col = "date")
 #' @param seed Integer. Random seed. Default 7654321.
 #' @param verbose Logical. Print progress.
 #' @param date_col Character. Date column name. Default \code{"date"}.
+#' @param n_cores Integer or NULL. Optional CPU thread count forwarded to
+#'   \code{\link{nm_train_model}}. Default \code{NULL}.
 #'
 #' @return A data frame with one row per fold, or a list with the CV table
 #'   and the OOF frame when \code{return_oof = TRUE}.
@@ -163,7 +165,7 @@ nm_cv_score <- function(df, target = "value", covariates = NULL, backend = "ligh
                         max_gap = 6, circular_cols = NULL, log_transform = FALSE,
                         back_transform = "arithmetic", include_pooled = FALSE,
                         return_oof = FALSE, seed = 7654321, verbose = FALSE,
-                        date_col = "date") {
+                        date_col = "date", n_cores = NULL) {
   if (is.null(covariates) || length(covariates) == 0) stop("`covariates` must be non-empty.")
   if (!target %in% colnames(df)) stop("Target column '", target, "' not found.")
   strategy <- match.arg(tolower(as.character(strategy)[1]), c("walk_forward", "blocked"))
@@ -202,8 +204,9 @@ nm_cv_score <- function(df, target = "value", covariates = NULL, backend = "ligh
       labels[te_idx] <- "testing"
       fold_work$set <- labels
       target_before <- fold_work[[target]]
+      fold_impute <- if (impute == "median") "train_median" else impute
       fold_work <- .nm_impute_fold(
-        fold_work, strategy = impute, max_gap = max_gap,
+        fold_work, strategy = fold_impute, max_gap = max_gap,
         circular_cols = circular_cols, within_split = TRUE
       )
       # The truth is an observation, not a predictor: restore any target gap
@@ -236,7 +239,7 @@ nm_cv_score <- function(df, target = "value", covariates = NULL, backend = "ligh
         nm_train_model(
           df = df_tr, target = target, backend = backend,
           covariates = covariates, model_config = model_config,
-          seed = seed, verbose = FALSE
+          seed = seed, verbose = FALSE, n_cores = n_cores
         )
       },
       error = function(e) {

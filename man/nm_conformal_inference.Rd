@@ -67,10 +67,11 @@ band from the full-horizon refit at \code{tau = att}. Default TRUE.}
 A list with \code{att}, \code{low}, \code{high}, \code{p_value}
 (for \code{null_effect}), \code{null_effect}, \code{ci_level},
 \code{n_pre}, \code{n_post}, \code{n_perm}, \code{permutation},
-\code{refit = TRUE}, \code{grid} (data.frame of \code{tau} and
-\code{p_value}), and \code{pointwise} (a post-period data.frame
-with \code{date}, \code{effect}, \code{lower}, \code{upper}, or
-NULL).
+\code{refit = TRUE}, \code{ci_connected} (logical: whether the
+accepted grid region is a single contiguous run), \code{grid}
+(data.frame of \code{tau} and \code{p_value}), and \code{pointwise}
+(a post-period data.frame with \code{date}, \code{effect},
+\code{lower}, \code{upper}, or NULL).
 }
 \description{
 Inverts a conformal p-value into a confidence interval for the

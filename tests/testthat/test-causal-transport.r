@@ -219,6 +219,8 @@ test_that("refitting conformal inference brackets the ATT and rejects the null",
   expect_gte(ci$high, ci$att)
   expect_lt(ci$p_value, 0.1)
   expect_true(ci$refit)
+  expect_true("ci_connected" %in% names(ci))
+  expect_true(is.logical(ci$ci_connected) && length(ci$ci_connected) == 1L)
   expect_equal(ci$n_pre, 28L)
   expect_equal(ci$n_post, 12L)
   expect_equal(ci$n_perm, 40L)
@@ -384,4 +386,30 @@ test_that("the Phase 5 plotting helpers return ggplot objects", {
   expect_match(p6$labels$title, "Shapley interactions")
   expect_s3_class(nm_plot_shapley_interactions(fake, stat = "mean"), "ggplot")
   expect_error(nm_plot_shapley_interactions(fake, stat = "nope"), "`stat` must be")
+})
+
+test_that("transport_adjusted_scm handles missing exposure rows in long format cleanly", {
+  set.seed(42L)
+  dates <- seq(as.Date("2023-01-01"), by = "day", length.out = 30L)
+  is_post <- dates >= as.Date("2023-01-16")
+  f_d1 <- ifelse(is_post, stats::runif(30L, 0.2, 1.8), 0.0)
+  panel <- do.call(rbind, lapply(c("T", "D1", "D2"), function(u) {
+    expo <- if (u == "D1") f_d1 else rep(0.0, 30L)
+    y <- 30.0 + stats::rnorm(30L, 0.0, 0.1)
+    if (u == "T") y <- y + ifelse(is_post, -6.0, 0.0)
+    if (u == "D1") y <- y - 4.0 * expo
+    data.frame(date = dates, unit = u, y = y, expo = expo, stringsAsFactors = FALSE)
+  }))
+  # Drop exposure observations on the last 5 post-period days for D1
+  panel$expo[panel$unit == "D1" & panel$date >= as.Date("2023-01-26")] <- NA_real_
+
+  res <- suppressMessages(nm_transport_adjusted_scm(
+    panel, date_col = "date", unit_col = "unit", outcome_col = "y",
+    treated_unit = "T", cutoff_date = "2023-01-16",
+    donors = c("D1", "D2"), spillover_exposure = "expo", scm_backend = "ascm"
+  ))
+  expect_true(is.finite(res$gamma))
+  expect_equal(res$gamma, -4.0, tolerance = 0.5)
+  expect_true(is.finite(res$gamma_se) && res$gamma_se > 0)
+  expect_true(all(is.finite(res$synthetic$synthetic)))
 })

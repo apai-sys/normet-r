@@ -30,6 +30,22 @@ test_that(".break_at_gaps puts a row of NA in each gap", {
   expect_equal(nrow(normet:::.break_at_gaps(df[1:10, ], "date", "y")), 10)
 })
 
+test_that("nm_colours uses the Okabe-Ito publication semantic palette", {
+  expect_identical(
+    nm_colours,
+    c(
+      observed  = "#0072B2",
+      modelled  = "#D55E00",
+      component = "#0072B2",
+      secondary = "#009E73",
+      tertiary  = "#E69F00",
+      neutral   = "#7F8793",
+      ink       = "#1A1A1A",
+      reference = "#8A929C"
+    )
+  )
+})
+
 test_that("nm_theme_normet is a ggplot2 theme with outward ticks and no legend frame", {
   skip_if_not_installed("ggplot2")
   th <- nm_theme_normet()

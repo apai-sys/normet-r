@@ -46,14 +46,14 @@ nm_palette <- c(
 #' @rdname nm_palette
 #' @export
 nm_colours <- c(
-  observed = "#007AFF",
-  modelled = "#FF3B30",
-  component = "#007AFF",
-  secondary = "#34C759",
-  tertiary = "#FF9500",
-  neutral = "#8E8E93",
-  ink = "#1A1A1A",
-  reference = "#8E8E93"
+  observed  = "#0072B2",
+  modelled  = "#D55E00",
+  component = "#0072B2",
+  secondary = "#009E73",
+  tertiary  = "#E69F00",
+  neutral   = "#7F8793",
+  ink       = "#1A1A1A",
+  reference = "#8A929C"
 )
 
 .GRID_COLOUR <- "#E5E5EA"

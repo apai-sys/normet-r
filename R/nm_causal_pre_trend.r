@@ -33,62 +33,6 @@ NULL
   ), class = "nm_pre_trend")
 }
 
-# Newey-West (1994) automatic plug-in lag truncation: floor(4*(n/100)^(2/9)).
-.nm_default_hac_lags <- function(n) {
-  n <- as.integer(n)
-  if (n <= 2L) return(0L)
-  min(max(0L, n - 2L), as.integer(floor(4 * (n / 100)^(2 / 9))))
-}
-
-# Newey-West (1987) Bartlett-kernel HAC standard error of the sample mean,
-# with the n/(n-1) finite-sample correction that statsmodels' OLS HAC (on an
-# intercept-only regression) applies. Returns the SE and the lag count used.
-.nm_newey_west_se_mean <- function(x, maxlags = NULL) {
-  x <- as.numeric(x)
-  x <- x[is.finite(x)]
-  n <- length(x)
-  if (n < 2L) return(list(se = NA_real_, lags = 0L))
-  lags <- if (is.null(maxlags)) .nm_default_hac_lags(n) else max(0L, min(as.integer(maxlags), n - 2L))
-  u <- x - mean(x)
-  meat <- sum(u * u)
-  if (lags > 0L) {
-    for (lag in seq_len(lags)) {
-      w <- 1 - lag / (lags + 1)
-      meat <- meat + 2 * w * sum(u[(lag + 1L):n] * u[seq_len(n - lag)])
-    }
-  }
-  var_mean <- (n / (n - 1)) * max(meat, 0) / (n * n)
-  list(se = sqrt(var_mean), lags = as.integer(lags))
-}
-
-# OLS slope of e on the period index with a Newey-West HAC standard error.
-# The centered regressors are orthogonal, so the slope variance depends only
-# on the score (t - mean(t)) * resid and needs no matrix inverse.
-.nm_newey_west_se_slope <- function(e, maxlags = NULL) {
-  e <- as.numeric(e)
-  n <- length(e)
-  if (n < 3L) return(list(slope = NA_real_, se = NA_real_, lags = 0L))
-  t_idx <- seq_len(n) - 1
-  t_mean <- 0.5 * (n - 1)
-  t_c <- t_idx - t_mean
-  s_tt <- sum(t_c * t_c)
-  if (s_tt <= 0) return(list(slope = NA_real_, se = NA_real_, lags = 0L))
-  e_mean <- mean(e)
-  slope <- sum(t_c * (e - e_mean)) / s_tt
-  resid <- e - (e_mean - slope * t_mean + slope * t_idx)
-  lags <- if (is.null(maxlags)) .nm_default_hac_lags(n) else max(0L, min(as.integer(maxlags), n - 2L))
-  score <- t_c * resid
-  meat <- sum(score * score)
-  if (lags > 0L) {
-    for (lag in seq_len(lags)) {
-      w <- 1 - lag / (lags + 1)
-      meat <- meat + 2 * w * sum(score[(lag + 1L):n] * score[seq_len(n - lag)])
-    }
-  }
-  var_slope <- (n / (n - 2)) * max(meat, 0) / (s_tt * s_tt)
-  list(slope = as.numeric(slope), se = as.numeric(sqrt(var_slope)), lags = as.integer(lags))
-}
-
 # RMSPE of the final third of e divided by that of the first two thirds.
 .nm_pt_drift <- function(e) {
   n <- length(e)
@@ -445,10 +389,16 @@ nm_honest_did_bounds <- function(scm_result, cutoff_date,
     default_grid <- c(0, 0.25, 0.5, 1, 1.5, 2)
   } else {
     t_pre <- seq_len(n_pre) - 1
-    t_c <- t_pre - mean(t_pre)
+    t_c <- t_pre - 0.5 * (n_pre - 1)
     s_tt <- sum(t_c * t_c)
-    pre_slope <- if (s_tt > 0) sum(t_c * (e_pre - mean(e_pre))) / s_tt else 0
-    bias_center <- 0.5 * (n_post + 1) * pre_slope
+    pre_mean <- mean(e_pre)
+    pre_slope <- if (s_tt > 0) sum(t_c * (e_pre - pre_mean)) / s_tt else 0
+    # Under smoothness the bias is the pre-period gap's line carried on: at
+    # post step t it sits at pre_mean + pre_slope * ((n_pre - 1) / 2 + t),
+    # since the line is centred mid-pre-period, not at the cutoff. Its mean
+    # over t = 1..n_post is the centre; with M = 0 a gap that only follows
+    # its pre-period line identifies a zero effect.
+    bias_center <- pre_mean + pre_slope * 0.5 * (n_pre - 1 + n_post + 1)
     hw_per_m <- (n_post + 1) * (n_post + 2) / 6
     if (n_pre >= 4L) {
       ref <- stats::sd(diff(e_pre, differences = 2L))

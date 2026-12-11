@@ -131,6 +131,38 @@ nm_save_model <- function(model, path = "./", filename = "model", verbose = TRUE
 }
 
 
+# Discover the single model file in a directory when unambiguous.
+# `filename` wins when it names an existing file. When `filename` is NULL (or
+# the default was absent and `allow_fallback = TRUE`), a directory holding
+# exactly one `.rds`/`.txt` model file resolves to it; multiple candidates
+# raise a clear error instead of silently guessing.
+.nm_discover_model_file <- function(folder, filename = NULL, allow_fallback = TRUE) {
+  if (!is.null(filename) && nzchar(filename)) {
+    named <- file.path(folder, filename)
+    if (file.exists(named) && !dir.exists(named)) {
+      return(named)
+    }
+    if (!isTRUE(allow_fallback)) {
+      return(NULL)
+    }
+  }
+  entries <- list.files(folder, full.names = TRUE, recursive = FALSE)
+  entries <- entries[!dir.exists(entries)]
+  candidates <- sort(entries[grepl("\\.(rds|txt)$", basename(entries), ignore.case = TRUE)])
+  if (length(candidates) == 1L) {
+    return(candidates[1L])
+  }
+  if (length(candidates) == 0L) {
+    return(NULL)
+  }
+  names_str <- paste(basename(candidates), collapse = ", ")
+  stop(sprintf(
+    "Several model files found in '%s': %s. Pass `filename` to choose which one to load.",
+    folder, names_str
+  ), call. = FALSE)
+}
+
+
 #' Load a Saved Model's Metadata Sidecar
 #'
 #' Reads the JSON sidecar written by \code{\link{nm_save_model}} when it was
@@ -151,7 +183,17 @@ nm_load_model_metadata <- function(path = "./", filename = "automl") {
     file.exists(path)) {
     path
   } else {
-    model_path <- if (dir.exists(path)) file.path(path, filename) else path
+    model_path <- if (dir.exists(path)) {
+      if (is.null(filename) || !nzchar(filename)) {
+        resolved <- .nm_discover_model_file(path, NULL, allow_fallback = TRUE)
+        if (is.null(resolved)) return(NULL)
+        resolved
+      } else {
+        file.path(path, filename)
+      }
+    } else {
+      path
+    }
     paste0(model_path, ".meta.json")
   }
 
@@ -181,8 +223,15 @@ nm_load_model_metadata <- function(path = "./", filename = "automl") {
 #' @description
 #' `nm_load_model` is a high-level wrapper that dispatches the model loading task.
 #'
-#' @param path A string specifying the directory path where the model is saved.
-#' @param filename A string specifying the filename of the saved model.
+#' @param path A string specifying either the directory path where the model is
+#'        saved or the direct path to the model file itself.
+#' @param filename A string specifying the filename of the saved model when
+#'        \code{path} is a directory, or \code{NULL} to discover a single
+#'        \code{.rds}/\code{.txt} model file in the directory. When the default
+#'        \code{"automl"} file is absent and the directory holds a single
+#'        \code{.rds}/\code{.txt} model file, that file is discovered
+#'        automatically; multiple candidates raise an error. Ignored when
+#'        \code{path} is a file.
 #' @param backend A string specifying the model backend: 'lightgbm' (default) or 'h2o'.
 #' @param return_metadata Logical. If \code{TRUE}, return
 #'        \code{list(model = , metadata = )}, reading the adjacent
@@ -217,10 +266,31 @@ nm_load_model <- function(path = "./", filename = "automl", backend = "lightgbm"
                           return_metadata = FALSE, verbose = TRUE) {
   log <- nm_get_logger("model.load")
   if (verbose) log$info("Dispatching to backend for loading: %s", backend)
+
+  resolved <- NULL
+  if (file.exists(path) && !dir.exists(path)) {
+    load_path <- if (backend == "h2o") dirname(path) else path
+    filename_arg <- if (backend == "h2o") basename(path) else NULL
+    meta_path <- path
+    meta_filename <- NULL
+  } else if (dir.exists(path)) {
+    allow_fallback <- is.null(filename) || identical(filename, "automl")
+    resolved <- .nm_discover_model_file(path, filename, allow_fallback = allow_fallback)
+    load_path <- path
+    filename_arg <- if (!is.null(resolved)) basename(resolved) else filename
+    meta_path <- if (!is.null(resolved)) resolved else path
+    meta_filename <- if (!is.null(resolved)) NULL else filename
+  } else {
+    load_path <- path
+    filename_arg <- filename
+    meta_path <- path
+    meta_filename <- filename
+  }
+
   if (backend == "h2o") {
-    model <- nm_load_h2o(path = path, filename = filename, verbose = verbose)
+    model <- nm_load_h2o(path = load_path, filename = filename_arg, verbose = verbose)
   } else if (backend == "lightgbm") {
-    model <- nm_load_lgb(path = path, filename = filename, verbose = verbose)
+    model <- nm_load_lgb(path = load_path, filename = filename_arg, verbose = verbose)
   } else {
     err_msg <- paste("Unsupported backend for loading:", backend)
     log$error(err_msg)
@@ -229,7 +299,7 @@ nm_load_model <- function(path = "./", filename = "automl", backend = "lightgbm"
   if (isTRUE(return_metadata)) {
     return(list(
       model = model,
-      metadata = nm_load_model_metadata(path = path, filename = filename)
+      metadata = nm_load_model_metadata(path = meta_path, filename = meta_filename)
     ))
   }
   model

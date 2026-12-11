@@ -12,7 +12,8 @@ nm_train_lgb(
   seed = 7654321,
   verbose = TRUE,
   native_nan = FALSE,
-  sample_weight = NULL
+  sample_weight = NULL,
+  n_cores = NULL
 )
 }
 \arguments{
@@ -59,7 +60,11 @@ direction for them; when \code{FALSE} (default) they are filled with 0.}
 
 \item{sample_weight}{Optional case weights: a column name in \code{df}, or
 a numeric vector of length \code{nrow(df)} (or of the training subset).
-Must be finite and non-negative.}
+Non-finite weights warn and enter the fit as weight 0; negative weights
+raise an error.}
+
+\item{n_cores}{Integer or NULL. Optional CPU thread count for LightGBM.
+When \code{NULL} (default), threads are chosen adaptively by record size.}
 }
 \value{
 A lightgbm Booster object with attribute \code{backend = "lightgbm"}.

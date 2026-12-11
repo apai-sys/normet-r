@@ -46,6 +46,36 @@ nm_lgb_apply_encoding <- function(df, predictors, factor_levels) {
 }
 
 
+# Adaptive tree-training thread count (mirrors normet-py's auto_train_threads).
+# On small-to-medium records (< 25k rows and n*p < 500k) OpenMP barrier
+# synchronisation dominates histogram work, so 1 thread avoids stall.
+.nm_auto_train_threads <- function(n_rows, n_cols, n_cores = NULL) {
+  n_rows <- as.numeric(n_rows)[1]
+  n_cols <- max(1, as.numeric(n_cols)[1])
+  if (!is.null(n_cores)) {
+    nc <- suppressWarnings(as.integer(n_cores)[1])
+    if (!is.na(nc) && nc > 0L) {
+      if (nzchar(Sys.getenv("_R_CHECK_LIMIT_CORES_"))) {
+        nc <- min(nc, 2L)
+      }
+      return(as.integer(nc))
+    }
+  }
+  avail <- max(1L, .nm_available_cores() - 1L)
+  threads <- if (n_rows < 25000 && n_rows * n_cols < 500000) {
+    1L
+  } else if (n_rows < 100000) {
+    max(1L, min(avail, 4L))
+  } else {
+    max(1L, min(avail, 8L))
+  }
+  if (nzchar(Sys.getenv("_R_CHECK_LIMIT_CORES_"))) {
+    threads <- min(threads, 2L)
+  }
+  as.integer(threads)
+}
+
+
 #' Train a Model Using lightgbm with Random Hyperparameter Search
 #'
 #' Performs automatic model training with random hyperparameter search and
@@ -88,13 +118,17 @@ nm_lgb_apply_encoding <- function(df, predictors, factor_levels) {
 #'   direction for them; when \code{FALSE} (default) they are filled with 0.
 #' @param sample_weight Optional case weights: a column name in \code{df}, or
 #'   a numeric vector of length \code{nrow(df)} (or of the training subset).
-#'   Must be finite and non-negative.
+#'   Non-finite weights warn and enter the fit as weight 0; negative weights
+#'   raise an error.
+#' @param n_cores Integer or NULL. Optional CPU thread count for LightGBM.
+#'   When \code{NULL} (default), threads are chosen adaptively by record size.
 #'
 #' @return A lightgbm Booster object with attribute \code{backend = "lightgbm"}.
 #' @export
 nm_train_lgb <- function(df, target = "value", covariates = NULL,
                          model_config = NULL, seed = 7654321, verbose = TRUE,
-                         native_nan = FALSE, sample_weight = NULL) {
+                         native_nan = FALSE, sample_weight = NULL,
+                         n_cores = NULL) {
 
   nm_require("lightgbm", hint = "install.packages('lightgbm')")
   log <- nm_get_logger("model.train.lgb")
@@ -117,7 +151,8 @@ nm_train_lgb <- function(df, target = "value", covariates = NULL,
     learning_rate_min = 0.01, learning_rate_max = 0.3,
     cv_type = "random", cv_strategy = "random", cv_embargo = 0,
     objective = "regression", metric = NULL, alpha = NULL,
-    tweedie_variance_power = NULL, deterministic = FALSE
+    tweedie_variance_power = NULL, deterministic = FALSE,
+    native_nan = NULL
   )
   if (!is.null(model_config)) {
     unknown_keys <- setdiff(names(model_config), names(cfg))
@@ -128,6 +163,9 @@ nm_train_lgb <- function(df, target = "value", covariates = NULL,
       )
     }
     cfg <- utils::modifyList(cfg, model_config)
+  }
+  if (!is.null(cfg$native_nan)) {
+    native_nan <- isTRUE(cfg$native_nan)
   }
 
   n <- nrow(df)
@@ -221,20 +259,37 @@ nm_train_lgb <- function(df, target = "value", covariates = NULL,
   # by `date_unix` when present, otherwise by row order. With
   # cv_strategy="blocked" the same blocks come from nm_blocked_time_cv (its
   # test sets; lightgbm's folds interface cannot express the train-side purge).
+  n_folds <- suppressWarnings(as.integer(cfg$cv_folds)[1])
+  if (is.na(n_folds) || n_folds < 2L) {
+    stop("`cv_folds` must be an integer >= 2, got ", cfg$cv_folds, ".")
+  }
+  if (n < n_folds) {
+    stop(sprintf(
+      paste0(
+        "`cv_folds`=%d but only %d training row(s) are available; ",
+        "%d-fold CV needs at least %d training rows. ",
+        "Set model_config$cv_folds <= %d or provide more training rows."
+      ),
+      n_folds, n, n_folds, n_folds, n
+    ))
+  }
+
   folds_arg <- NULL
   if (cv_type == "time") {
     if (identical(cv_strategy, "blocked") && "date" %in% names(df) &&
       inherits(df$date, c("Date", "POSIXt"))) {
       blocked <- nm_blocked_time_cv(
-        df, n_splits = cfg$cv_folds, embargo = cfg$cv_embargo
+        df, n_splits = n_folds, embargo = cfg$cv_embargo
       )
       folds_arg <- lapply(blocked, function(f) f$test)
     } else {
       ord <- if ("date_unix" %in% names(df)) order(df[["date_unix"]]) else seq_len(n)
-      blk <- cut(seq_len(n), breaks = cfg$cv_folds, labels = FALSE)
+      blk <- cut(seq_len(n), breaks = n_folds, labels = FALSE)
       folds_arg <- split(ord, blk)
     }
   }
+
+  threads <- .nm_auto_train_threads(n, n_feat, n_cores = n_cores)
 
   best_score <- Inf
   best_params <- NULL
@@ -243,7 +298,7 @@ nm_train_lgb <- function(df, target = "value", covariates = NULL,
   if (verbose) {
     log$info(
       "lightgbm random search: %d trials, %d-fold %s CV, objective=%s, %d predictors, %d rows",
-      cfg$n_trials, cfg$cv_folds, cv_type, lgb_objective, n_feat, n
+      cfg$n_trials, n_folds, cv_type, lgb_objective, n_feat, n
     )
   }
 
@@ -255,6 +310,7 @@ nm_train_lgb <- function(df, target = "value", covariates = NULL,
       metric             = eval_metric,
       verbosity          = -1,
       feature_pre_filter = FALSE,
+      num_threads        = threads,
       num_leaves         = sample(leaves_min:leaves_max, 1L),
       learning_rate    = stats::runif(1, cfg$learning_rate_min, cfg$learning_rate_max),
       min_data_in_leaf = sample(seq(max(3L, min(100L, n %/% 50L)),
@@ -283,7 +339,7 @@ nm_train_lgb <- function(df, target = "value", covariates = NULL,
 
     cv <- lightgbm::lgb.cv(
       params = params, data = dtrain, nrounds = cfg$nrounds,
-      nfold = cfg$cv_folds, folds = folds_arg,
+      nfold = n_folds, folds = folds_arg,
       early_stopping_rounds = cfg$early_stopping_rounds,
       verbose = -1L
     )
@@ -345,8 +401,16 @@ nm_train_lgb <- function(df, target = "value", covariates = NULL,
       )
     }
   }
-  if (any(!is.finite(arr)) || any(arr < 0)) {
-    stop("`sample_weight` must contain finite non-negative values.")
+  bad <- !is.finite(arr)
+  if (any(bad)) {
+    warning(sprintf(
+      "%d non-finite `sample_weight` value(s) were dropped (given weight 0).",
+      sum(bad)
+    ), call. = FALSE)
+    arr[bad] <- 0.0
+  }
+  if (any(arr < 0.0)) {
+    stop("`sample_weight` must contain non-negative values.", call. = FALSE)
   }
   arr
 }
@@ -439,8 +503,16 @@ nm_save_lgb <- function(model, path = "./", filename = "automl", verbose = TRUE)
 nm_load_lgb <- function(path = "./", filename = "automl", verbose = TRUE) {
   log <- nm_get_logger("model.load.lgb")
 
-  model_path <- file.path(path, filename)
-  if (!file.exists(model_path)) stop("File not found at path: '", model_path, "'", call. = FALSE)
+  if (file.exists(path) && !dir.exists(path)) {
+    model_path <- path
+  } else if (is.null(filename) || !nzchar(filename)) {
+    stop("File not found at path: '", path, "'", call. = FALSE)
+  } else {
+    model_path <- file.path(path, filename)
+  }
+  if (!file.exists(model_path) || dir.exists(model_path)) {
+    stop("File not found at path: '", model_path, "'", call. = FALSE)
+  }
 
   if (verbose) log$info("Loading lightgbm model from: %s", model_path)
 

@@ -126,7 +126,8 @@ in \eqn{[0, 1]}.}
 \item{confidence_level, scm_backend, deweather_method}{The settings
 used.}
 \item{unit_diagnostics}{One row per unit: role, observation count, mean
-observed and deweathered values, median \code{mc_se}.}
+observed and deweathered values, median \code{mc_se}, and
+\code{uncertainty_basis}.}
 }
 }
 \description{

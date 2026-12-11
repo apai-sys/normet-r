@@ -237,6 +237,28 @@ nm_ukaq_sources <- list(
   trimws(sub("-[^-]*$", "", as.character(label)))
 }
 
+# Extract c(latitude, longitude) from an aurn_live station geometry.
+# DEFRA's SOS API emits [lat, lon, alt] (with altitude often as "NaN") rather
+# than RFC 7946 [lon, lat]. Missing, empty, short, string, or non-numeric
+# coordinates return c(NA_real_, NA_real_) instead of raising out-of-bounds or
+# leaking strings into numeric columns.
+.aurn_live_point <- function(geometry) {
+  empty <- c(latitude = NA_real_, longitude = NA_real_)
+  if (!is.list(geometry)) return(empty)
+  coords <- geometry$coordinates
+  if (is.null(coords) || length(coords) < 2L) return(empty)
+  c1 <- coords[[1L]]
+  c2 <- coords[[2L]]
+  if (is.null(c1) || is.null(c2) || length(c1) != 1L || length(c2) != 1L ||
+      is.list(c1) || is.list(c2) || is.logical(c1) || is.logical(c2)) {
+    return(empty)
+  }
+  lat <- suppressWarnings(as.numeric(c1))
+  lon <- suppressWarnings(as.numeric(c2))
+  if (!is.finite(lat) || !is.finite(lon)) return(empty)
+  c(latitude = lat, longitude = lon)
+}
+
 # stats::setNames(character(0), character(0)) errors ("attempt to set an
 # attribute on NULL") because names(character(0)) is NULL, not a
 # zero-length character vector -- setNames() cannot tell those apart. Guard
@@ -267,15 +289,15 @@ nm_ukaq_sources <- list(
         list(phenomenon = as.character(code), limit = 5000L)
       )
       for (ts in ts_list) {
-        props  <- .safe(ts$station$properties, list())
-        coords <- .safe(.safe(ts$station$geometry, list())$coordinates, list(NULL, NULL))
-        site   <- .aurn_live_split_label(.safe(props$label, .safe(ts$label, "")))
+        props <- .safe(ts$station$properties, list())
+        pt    <- .aurn_live_point(ts$station$geometry)
+        site  <- .aurn_live_split_label(.safe(props$label, .safe(ts$label, "")))
         rows[[length(rows) + 1L]] <- data.frame(
           code        = unname(lower_lookup[tolower(site)]),
           site        = site,
           site_type   = NA_character_,
-          latitude    = .safe(coords[[1]], NA_real_),
-          longitude   = .safe(coords[[2]], NA_real_),
+          latitude    = unname(pt[["latitude"]]),
+          longitude   = unname(pt[["longitude"]]),
           start_date  = as.Date(NA),
           end_date    = as.Date(NA),
           network     = "aurn_live",
@@ -297,17 +319,17 @@ nm_ukaq_sources <- list(
   rows <- list()
   seen <- character(0)
   for (s in raw) {
-    props  <- .safe(s$properties, list())
-    coords <- .safe(.safe(s$geometry, list())$coordinates, list(NULL, NULL))
-    site   <- .aurn_live_split_label(.safe(props$label, ""))
+    props <- .safe(s$properties, list())
+    pt    <- .aurn_live_point(s$geometry)
+    site  <- .aurn_live_split_label(.safe(props$label, ""))
     if (site %in% seen) next
     seen <- c(seen, site)
     rows[[length(rows) + 1L]] <- data.frame(
       code       = unname(lower_lookup[tolower(site)]),
       site       = site,
       site_type  = NA_character_,
-      latitude   = .safe(coords[[1]], NA_real_),
-      longitude  = .safe(coords[[2]], NA_real_),
+      latitude   = unname(pt[["latitude"]]),
+      longitude  = unname(pt[["longitude"]]),
       start_date = as.Date(NA),
       end_date   = as.Date(NA),
       network    = "aurn_live",

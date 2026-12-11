@@ -9,7 +9,8 @@ nm_conformal_effect_interval(
   cutoff_date,
   n_perm = 1000,
   ci_level = 0.95,
-  random_state = 7654321
+  random_state = 7654321,
+  circular = TRUE
 )
 }
 \arguments{
@@ -18,17 +19,21 @@ column in \code{synthetic}.}
 
 \item{cutoff_date}{Character or Date. Treatment cutoff.}
 
-\item{n_perm}{Integer. Number of permutations. Default 1000.}
+\item{n_perm}{Integer. Maximum number of positions used for the noiseless
+fallback p-value bound. Default 1000.}
 
 \item{ci_level}{Numeric. Confidence level. Default 0.95.}
 
-\item{random_state}{Integer. Random seed. Default 7654321.}
+\item{random_state}{Integer. Retained for backward compatibility. Default 7654321.}
+
+\item{circular}{Logical. Retained for API parity with Python. Default TRUE.}
 }
 \value{
 A list with \code{att}, \code{low}, \code{high}, \code{p_value},
 \code{n_post}, \code{n_perm}.
 }
 \description{
-Finite-sample conformal prediction interval for the average post-period
-treatment effect. Uses sub-sampling to build a null distribution.
+Student-t confidence interval and two-sided p-value for the average
+post-period treatment effect using the Newey-West (1987) HAC standard
+error of the post-period effect path.
 }

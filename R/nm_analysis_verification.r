@@ -17,19 +17,11 @@
 # - nm_crps_from_samples   : the CRPS of ensemble samples, each sample carrying its
 #                            rank as a quantile level. The wide table a normalise
 #                            run returns with aggregate = FALSE is its direct input.
-# - nm_crps_observed       : the point forecast's reference on a skill table: its
-#                            MAE read as a normal's own MAE (sigma * sqrt(2/pi)), so
-#                            the score is the sigma that would carry it -- the MAE
-#                            times sqrt(pi/2) ~= 1.253 -- which puts model and
-#                            baseline on one scale.
+# - nm_crps_observed       : the point forecast's CRPS -- its mean absolute
+#                            error -- as the reference a spread forecast must
+#                            beat.
 #
-# The first three scores are comparable on equal records with the same units;
-# nm_crps_observed is the reference a point forecast carries on the same record.
-
-#' A point forecast's MAE read as a normal's own MAE (sigma * sqrt(2/pi)),
-#' multiplied back to the sigma that would carry it: sqrt(pi/2).
-#' @keywords internal
-.NM_POINT_MASS_FACTOR <- sqrt(pi / 2.0)
+# All four scores are directly comparable on equal records in the data's units.
 
 #' Validate a quantile level and return it in (0, 1).
 #' @noRd
@@ -311,24 +303,18 @@ nm_crps_from_samples <- function(samples, obs) {
   .nm_crps_rows(s, levels_, o[mask])
 }
 
-#' The CRPS reference for a point forecast: sqrt(pi/2) times its MAE
+#' The CRPS of a point forecast: its mean absolute error
 #'
-#' A point forecast carries no distribution, so there is no ensemble score to
-#' compute for it; what is needed on a skill table is a reference value on the same
-#' scale as a spread score. The convention is to read the forecast's mean absolute
-#' error as the normal distribution's own MAE -- a Gaussian of standard deviation
-#' sigma has MAE sigma * sqrt(2/pi) -- and return the sigma that would carry it,
-#' which is the MAE times sqrt(pi/2) ~= 1.253. Quote it as the point forecast's
-#' CRPS: it reads about 25 % above its MAE, and a spread forecast's score against
-#' it answers "is the spread worth its cost?" -- the value of the spread the spread
-#' forecast actually carries, not an error in either number. (A point mass's own
-#' CRPS is its MAE exactly; the factor is the normal-scale convention, not the
-#' degenerate integral.)
+#' For a point-mass distribution at `y_pred`, the Continuous Ranked Probability
+#' Score reduces identically to the mean absolute error `mean(abs(y_true - y_pred))`
+#' (Gneiting and Raftery, 2005). Use this as the reference score for a point
+#' forecast on a skill table so a spread forecast beats it only when its spread
+#' improves on forecasting the point value alone.
 #'
 #' @param y_pred The point forecast; one value per row.
 #' @param y_true The observation; one value per row, the same rows.
-#' @return The point forecast's CRPS reference = sqrt(pi/2) * MAE over the finite
-#'   rows, in the data's units.
+#' @return The point forecast's CRPS (= MAE) over the finite rows, in the
+#'   data's units.
 #' @export
 nm_crps_observed <- function(y_pred, y_true) {
   p <- .nm_single_column(y_pred, "The point forecast")
@@ -342,7 +328,7 @@ nm_crps_observed <- function(y_pred, y_true) {
   if (!any(mask)) {
     stop("Nothing to score: no finite forecast-observation row.", call. = FALSE)
   }
-  .NM_POINT_MASS_FACTOR * mean(abs(o[mask] - p[mask]))
+  mean(abs(o[mask] - p[mask]))
 }
 
 # ---------------------------------------------------------------------------

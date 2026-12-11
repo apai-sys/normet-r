@@ -237,3 +237,173 @@ test_that("nm_feature_importance reads a LightGBM booster's gain", {
   expect_equal(max(fi$scaled_importance), 1)
   expect_false(is.unsorted(rev(fi$relative_importance)))
 })
+
+
+test_that("sample_weight cleans non-finite values to 0 before prepare_data and rejects negatives", {
+  skip_if_not_installed("lightgbm")
+  set.seed(19)
+  n <- 60L
+  df <- data.frame(
+    date = seq(as.POSIXct("2024-01-01", tz = "UTC"), by = "hour", length.out = n),
+    value = 20 + rnorm(n, 0, 2),
+    ws = runif(n, 1, 8),
+    temp = rnorm(n, 15, 3)
+  )
+  w <- seq(0.5, 2.0, length.out = n)
+  w[c(2, 10, 20)] <- NA_real_
+  w[5] <- Inf
+  cfg <- list(n_trials = 1, cv_folds = 2, nrounds = 5)
+
+  seen <- list()
+  orig_resolve <- get(".nm_resolve_sample_weight", envir = asNamespace("normet"))
+  local_mocked_bindings(
+    .nm_resolve_sample_weight = function(sample_weight, df_full, df_sub, train_mask) {
+      res <- orig_resolve(sample_weight, df_full, df_sub, train_mask)
+      seen[[length(seen) + 1L]] <<- res
+      res
+    }
+  )
+
+  # 1. Numeric vector path through nm_build_model(): warns once, zero-weighted (not median-imputed)
+  expect_warning(
+    res_vec <- nm_build_model(
+      df, target = "value", covariates = c("ws", "temp"),
+      split_method = "ts", train_fraction = 0.8,
+      model_config = cfg, sample_weight = w, seed = 3, verbose = FALSE
+    ),
+    "non-finite"
+  )
+  expect_length(seen, 1L)
+  expect_true(all(is.finite(seen[[1L]])))
+  expect_equal(seen[[1L]][c(2, 5, 10, 20)], c(0, 0, 0, 0))
+
+  # 2. Named column path through nm_build_model(): also warns and zeros before prepare_data
+  df_col <- df
+  df_col$wt <- w
+  expect_warning(
+    res_col <- nm_build_model(
+      df_col, target = "value", covariates = c("ws", "temp"),
+      split_method = "ts", train_fraction = 0.8,
+      model_config = cfg, sample_weight = "wt", seed = 3, verbose = FALSE
+    ),
+    "non-finite"
+  )
+  expect_equal(seen[[2L]][c(2, 5, 10, 20)], c(0, 0, 0, 0))
+  expect_equal(res_col$df_prep$wt[c(2, 5, 10, 20)], c(0, 0, 0, 0))
+
+  # 3. Direct nm_train_lgb() path agrees: warns and zeros non-finite weights
+  prep <- nm_prepare_data(df, "value", c("ws", "temp"), split_method = "ts", verbose = FALSE)
+  w_direct <- rep(1.0, nrow(prep))
+  w_direct[c(1, 3)] <- c(NA_real_, -Inf)
+  expect_warning(
+    nm_train_lgb(prep, "value", c("ws", "temp"), model_config = cfg,
+      sample_weight = w_direct, verbose = FALSE),
+    "non-finite"
+  )
+  expect_equal(seen[[3L]][c(1, 3)], c(0, 0))
+
+  # 4. Negative weights stop cleanly on both paths
+  w_neg <- rep(1.0, n)
+  w_neg[4] <- -0.5
+  expect_error(
+    nm_build_model(df, target = "value", covariates = c("ws", "temp"),
+      model_config = cfg, sample_weight = w_neg, verbose = FALSE),
+    "non-negative"
+  )
+  df_neg <- df
+  df_neg$wt <- w_neg
+  expect_error(
+    nm_build_model(df_neg, target = "value", covariates = c("ws", "temp"),
+      model_config = cfg, sample_weight = "wt", verbose = FALSE),
+    "non-negative"
+  )
+})
+
+
+test_that("nm_train_lgb accepts native_nan in model_config without unsupported-key warning", {
+  skip_if_not_installed("lightgbm")
+  set.seed(5)
+  n <- 50L
+  df <- data.frame(
+    date = seq(as.POSIXct("2024-01-01", tz = "UTC"), by = "hour", length.out = n),
+    value = rnorm(n, 10, 1),
+    x1 = rnorm(n), x2 = rnorm(n)
+  )
+  log_lines <- utils::capture.output(
+    m <- nm_train_lgb(
+      df, "value", c("x1", "x2"),
+      model_config = list(n_trials = 1, cv_folds = 2, nrounds = 5, native_nan = TRUE),
+      verbose = FALSE
+    )
+  )
+  expect_false(grepl("unsupported model_config", paste(log_lines, collapse = " ")))
+  expect_true(isTRUE(attr(m, "native_nan")))
+})
+
+
+test_that("nm_train_lgb errors clearly when training rows are fewer than cv_folds", {
+  skip_if_not_installed("lightgbm")
+  df <- data.frame(
+    date = seq(as.POSIXct("2024-01-01", tz = "UTC"), by = "hour", length.out = 4),
+    value = c(1, 2, 3, 4),
+    x1 = c(1, 2, 3, 4),
+    set = c("training", "training", "training", "testing")
+  )
+  expect_error(
+    nm_train_lgb(
+      df, "value", "x1",
+      model_config = list(n_trials = 1, cv_folds = 5, nrounds = 5),
+      verbose = FALSE
+    ),
+    "cv_folds.*5.*3"
+  )
+})
+
+
+test_that(".nm_auto_train_threads scales by problem size, explicit n_cores and check cap", {
+  auto_fn <- normet:::.nm_auto_train_threads
+  old_limit <- Sys.getenv("_R_CHECK_LIMIT_CORES_", unset = NA_character_)
+  on.exit({
+    if (is.na(old_limit)) {
+      Sys.unsetenv("_R_CHECK_LIMIT_CORES_")
+    } else {
+      Sys.setenv("_R_CHECK_LIMIT_CORES_" = old_limit)
+    }
+  }, add = TRUE)
+
+  Sys.unsetenv("_R_CHECK_LIMIT_CORES_")
+  local_mocked_bindings(.nm_available_cores = function() 12L)
+
+  # Small record: 1 thread to avoid OpenMP barrier overhead
+  expect_identical(auto_fn(10000L, 10L, NULL), 1L)
+  # Medium record (< 100k rows, or >= 25k): capped at 4
+  expect_identical(auto_fn(50000L, 10L, NULL), 4L)
+  expect_identical(auto_fn(20000L, 30L, NULL), 4L)
+  # Large record (>= 100k rows): capped at 8
+  expect_identical(auto_fn(150000L, 10L, NULL), 8L)
+  # Explicit positive n_cores is honoured verbatim
+  expect_identical(auto_fn(1000L, 5L, 3L), 3L)
+
+  # _R_CHECK_LIMIT_CORES_ caps at 2L for both auto and explicit
+  Sys.setenv("_R_CHECK_LIMIT_CORES_" = "true")
+  expect_identical(auto_fn(150000L, 10L, NULL), 2L)
+  expect_identical(auto_fn(1000L, 5L, 6L), 2L)
+})
+
+
+test_that("n_cores forwards through nm_build_model and nm_train_model to LightGBM", {
+  skip_if_not_installed("lightgbm")
+  set.seed(12)
+  n <- 50L
+  df <- data.frame(
+    date = seq(as.POSIXct("2024-01-01", tz = "UTC"), by = "hour", length.out = n),
+    value = 10 + rnorm(n),
+    x1 = rnorm(n)
+  )
+  build <- nm_build_model(
+    df, target = "value", covariates = "x1",
+    model_config = list(n_trials = 1, cv_folds = 2, nrounds = 5),
+    seed = 1, verbose = FALSE, n_cores = 2L
+  )
+  expect_equal(as.integer(build$model$params$num_threads), 2L)
+})

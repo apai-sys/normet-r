@@ -57,12 +57,14 @@ nm_bearing <- function(lat1, lon1, lat2, lon2) {
 }
 
 .nm_sector_label <- function(bearing_deg, n_sectors) {
-  if (n_sectors == 8) {
-    idx <- max(1, min(as.integer(bearing_deg / (360.0 / 8.0)) + 1L, 8L))
-    return(.NM_SECTOR_LABELS_8[idx])
+  if (!is.finite(bearing_deg)) return(NA_character_)
+  n_sec <- as.integer(n_sectors)
+  width <- 360.0 / n_sec
+  idx <- as.integer(floor(((as.numeric(bearing_deg) %% 360.0) + width / 2.0) / width)) %% n_sec
+  if (n_sec == 8L) {
+    return(.NM_SECTOR_LABELS_8[idx + 1L])
   }
-  step <- 360.0 / n_sectors
-  as.character(max(0L, min(as.integer(bearing_deg / step), n_sectors - 1L)))
+  as.character(idx)
 }
 
 .nm_unit_coordinates <- function(df, unit_col, lat_col, lon_col) {
@@ -80,8 +82,8 @@ nm_bearing <- function(lat1, lon1, lat2, lon2) {
   }
   coords <- as.data.frame(coords, stringsAsFactors = FALSE)
   units <- coords[[unit_col]]
-  lat_med <- tapply(coords[[lat_col]], units, median, na.rm = TRUE)
-  lon_med <- tapply(coords[[lon_col]], units, median, na.rm = TRUE)
+  lat_med <- tapply(coords[[lat_col]], units, stats::median, na.rm = TRUE)
+  lon_med <- tapply(coords[[lon_col]], units, stats::median, na.rm = TRUE)
   out <- data.frame(
     .unit = names(lat_med),
     .lat = as.numeric(lat_med[names(lat_med)]),
@@ -202,7 +204,7 @@ nm_spatial_summary <- function(donor_df, n_donors = NULL, n_sectors = 8L) {
   list(
     centroid_offset_km = centroid_km,
     centroid_bearing_deg = centroid_brg,
-    sector_coverage = setNames(as.integer(counts[sectors]), sectors),
+    sector_coverage = stats::setNames(as.integer(counts[sectors]), sectors),
     sector_fraction = sector_fraction,
     n_donors_placed = n_placed,
     n_donors_missing = n_missing

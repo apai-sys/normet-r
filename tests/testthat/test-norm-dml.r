@@ -319,3 +319,12 @@ test_that("nm_dml_normalise returns the observed series when meteorology is flat
   expect_gt(stats::cor(norm, observed), 0.98)
   expect_lt(max(abs(norm - observed)), 0.1 * diff(range(observed)))
 })
+
+
+test_that("nm_dml_normalise rejects colliding quantile column names upfront", {
+  df <- data.frame(date = dml_hour_dates(10), value = seq_len(10), x = seq_len(10))
+  expect_error(
+    nm_dml_normalise(df, covariates = "x", return_quantiles = c(0.05, 0.0501)),
+    "0\\.05.*0\\.0501.*q050"
+  )
+})

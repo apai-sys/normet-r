@@ -17,7 +17,7 @@ A POSIXct vector (tz \code{"UTC"}), with attribute \code{"how"}: how the times w
 read, in words.
 }
 \description{
-Numbers are read by their size: Unix seconds (1e8 to 1e10) or milliseconds (1e12 to
+Numbers are read by their size: Unix seconds (1e6 to 1e10) or milliseconds (1e12 to
 1e13), Excel serial days (20 000 to 80 000, from 1899-12-30), 20200131 and
 2020013113 as dates and hours. Text is read value by value (ISO 8601 with a \code{T} or a
 space, \code{/}, \code{.} or \code{-} between the parts, month names, AM/PM, CJK-written dates);

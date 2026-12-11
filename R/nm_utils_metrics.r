@@ -99,6 +99,15 @@ nm_modStats <- function(df, model, subset = NULL, statistic = NULL,
     predict_fn <- base_pred
   }
 
+  # `subset` selects which rows are evaluated, so apply it before branching
+  # on `by` (the grouped path previously ignored `subset`).
+  if (!is.null(subset) && subset != "all") {
+    if (!"set" %in% names(df_eval)) {
+      stop("DataFrame has no 'set' column but a `subset` was requested.")
+    }
+    df_eval <- df_eval[df_eval$set == subset, , drop = FALSE]
+  }
+
   one <- function(df_in) {
     y_pred <- predict_fn(model, df_in)
     .stats_from_arrays(y_pred, df_in[["value"]], statistic, effective_n = effective_n)
@@ -144,15 +153,13 @@ nm_modStats <- function(df, model, subset = NULL, statistic = NULL,
     out[, c(group_cols, setdiff(colnames(out), group_cols)), drop = FALSE]
   } else if (!is.null(subset)) {
     # ----- Specific subset requested -----
-    if (subset != "all") {
-      if (!"set" %in% names(df_eval)) {
-        stop("DataFrame has no 'set' column but a `subset` was requested.")
+    df_use <- df_eval
+    if (verbose) {
+      if (subset != "all") {
+        log$info("Predicting for subset: '%s' (%d rows)", subset, nrow(df_use))
+      } else {
+        log$info("Predicting for 'all' data (%d rows)", nrow(df_use))
       }
-      df_use <- df_eval[df_eval$set == subset, , drop = FALSE]
-      if (verbose) log$info("Predicting for subset: '%s' (%d rows)", subset, nrow(df_use))
-    } else {
-      df_use <- df_eval
-      if (verbose) log$info("Predicting for 'all' data (%d rows)", nrow(df_use))
     }
     st <- one(df_use)
     st$set <- subset

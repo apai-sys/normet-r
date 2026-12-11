@@ -16,6 +16,111 @@
 # `counterfactual_p10` / `counterfactual_p90` name.
 .nm_harmonic_z90 <- 1.2815515655446004
 
+# Shared denominator floor for percentage impact / bias metrics.
+.nm_harmonic_pct_denom_floor <- 1e-3
+
+# Linear pre-intervention residual separability audit (matching normet-py's
+# counterfactual_separability_audit(..., nonlinear = FALSE, n_boot = 0)).
+.nm_harmonic_pre_audit <- function(y_obs, y_fact, X_met) {
+  y_o <- as.numeric(y_obs)
+  y_f <- as.numeric(y_fact)
+  X <- as.matrix(X_met)
+  if (ncol(X) == 0L || nrow(X) != length(y_o)) {
+    return(list(pre_rc_score_linear = NaN, pre_rho_lb_raw = NaN))
+  }
+  ok <- is.finite(y_o) & is.finite(y_f) & rowSums(!is.finite(X)) == 0L
+  n_ok <- sum(ok)
+  if (n_ok < 10L) {
+    return(list(pre_rc_score_linear = NaN, pre_rho_lb_raw = NaN))
+  }
+  yo <- y_o[ok]
+  yf <- y_f[ok]
+  Xm <- X[ok, , drop = FALSE]
+
+  all_idx <- seq_len(n_ok)
+  folds <- list()
+  if (n_ok >= 15L) {
+    n_f <- min(3L, n_ok %/% 5L)
+    edges <- as.integer(floor(seq(0, n_ok, length.out = n_f + 1L)))
+    for (fi in seq_len(n_f)) {
+      s_i <- edges[fi] + 1L
+      e_i <- edges[fi + 1L]
+      if (e_i >= s_i && (s_i > 1L || e_i < n_ok)) {
+        te <- s_i:e_i
+        tr <- setdiff(all_idx, te)
+        folds[[length(folds) + 1L]] <- list(train = tr, test = te)
+      }
+    }
+  }
+  if (length(folds) == 0L) {
+    folds <- list(list(train = all_idx, test = all_idx))
+  }
+
+  oof_ridge <- function(X_in, y_in) {
+    n <- length(y_in)
+    oof <- rep(NA_real_, n)
+    if (n < 3L || ncol(X_in) == 0L) return(oof)
+    for (fd in folds) {
+      tr <- fd$train
+      te <- fd$test
+      if (length(tr) == 0L || length(te) == 0L) next
+      x_tr <- X_in[tr, , drop = FALSE]
+      x_te <- X_in[te, , drop = FALSE]
+      mu <- colMeans(x_tr)
+      sd_x <- apply(x_tr, 2, function(v) sqrt(mean((v - mean(v))^2)))
+      sd_x[!is.finite(sd_x) | sd_x <= 1e-12] <- 1.0
+      d_tr <- cbind(1.0, sweep(sweep(x_tr, 2, mu, "-"), 2, sd_x, "/"))
+      d_te <- cbind(1.0, sweep(sweep(x_te, 2, mu, "-"), 2, sd_x, "/"))
+      gram <- crossprod(d_tr)
+      reg <- diag(nrow(gram)) * 1e-6
+      reg[1L, 1L] <- 0.0
+      rhs <- crossprod(d_tr, y_in[tr])
+      beta <- tryCatch(
+        as.numeric(solve(gram + reg, rhs)),
+        error = function(e) as.numeric(qr.solve(gram + reg, rhs))
+      )
+      oof[te] <- as.numeric(d_te %*% beta)
+    }
+    oof
+  }
+
+  r_raw <- yo - yf
+  e0 <- mean(r_raw^2)
+  rc_lin <- if (e0 <= 1e-12) {
+    0.0
+  } else {
+    c_lin <- oof_ridge(Xm, r_raw)
+    m <- is.finite(r_raw) & is.finite(c_lin)
+    if (!any(m)) {
+      0.0
+    } else {
+      e0_m <- mean(r_raw[m]^2)
+      if (e0_m <= 1e-12) 0.0 else max(0.0, (e0_m - mean((r_raw[m] - c_lin[m])^2)) / max(e0_m, 1e-12))
+    }
+  }
+
+  r2_target <- r_raw^2
+  best_v <- oof_ridge(Xm, r2_target)
+  m2 <- is.finite(r2_target) & is.finite(best_v)
+  best_r2 <- if (!any(m2)) {
+    NA_real_
+  } else {
+    sst <- sum((r2_target[m2] - mean(r2_target[m2]))^2)
+    if (sst <= 1e-12) 0.0 else 1.0 - sum((r2_target[m2] - best_v[m2])^2) / sst
+  }
+  rho_lb <- if (!is.finite(best_r2) || best_r2 <= 0.0 || !any(m2)) {
+    0.0
+  } else {
+    sh <- sqrt(pmax(best_v[m2], 0.0))
+    min(max(2.0 * mean((sh - mean(sh))^2) / max(mean(r_raw[m2]^2), 1e-12), 0.0), 2.0)
+  }
+
+  list(
+    pre_rc_score_linear = round(as.numeric(rc_lin), 4),
+    pre_rho_lb_raw = round(as.numeric(rho_lb), 4)
+  )
+}
+
 # A vector of timestamps from a data.frame column, a named numeric vector, or
 # a POSIXct vector. `as.POSIXct()` on a Date is midnight UTC.
 .nm_harmonic_times <- function(x) {
@@ -232,7 +337,7 @@
   sizes <- rep(base, k)
   if (rem > 0L) sizes[seq_len(rem)] <- sizes[seq_len(rem)] + 1L
   ends <- cumsum(sizes)
-  starts <- c(1L, head(ends, -1L) + 1L)
+  starts <- c(1L, utils::head(ends, -1L) + 1L)
   lapply(seq_len(k), function(i) if (sizes[i] > 0L) seq.int(starts[i], ends[i]) else integer(0))
 }
 
@@ -312,10 +417,10 @@ nm_harmonic_counterfactual <- function(n_harmonics = 4L, alpha_ridge = 1.0,
 #' Fit a Harmonic Counterfactual Model
 #'
 #' Fits the specification from \code{\link{nm_harmonic_counterfactual}} on
-#' pre-intervention baseline data. Missing values are linearly interpolated
-#' (edges carried by the nearest value). An optional pre-intervention
+#' pre-intervention baseline data. Missing target values are excluded from
+#' the fit (never linearly interpolated). An optional pre-intervention
 #' validation split measures out-of-sample bias on a held-out tail before
-#' the final model is refit on the whole baseline.
+#' the final model is refit on all finite baseline observations.
 #'
 #' @param model The specification.
 #' @param series Baseline observations: a data.frame with timestamp and
@@ -324,7 +429,7 @@ nm_harmonic_counterfactual <- function(n_harmonics = 4L, alpha_ridge = 1.0,
 #' @param validation_split_date Optional timestamp. When the baseline has at
 #'        least 3 points before it and 1 at or after it, that tail is held
 #'        out to measure \code{validation_bias_pct} and
-#'        \code{validation_rmse}, then the final fit uses all points.
+#'        \code{validation_rmse}, then the final fit uses all finite points.
 #' @param covariates Optional data.frame of covariates with a timestamp
 #'        column (or timestamp rownames).
 #' @param date_col Timestamp column name. Default \code{"date"}.
@@ -343,7 +448,16 @@ nm_harmonic_fit <- function(model, series, validation_split_date = NULL,
   }
   s <- .nm_harmonic_series(series, date_col = date_col, value_col = value_col)
   index <- s$index
-  y_all <- .nm_harmonic_fill(s$values, index)
+  if (length(index) == 0L) {
+    stop("Input series is empty; cannot fit HarmonicCounterfactual.", call. = FALSE)
+  }
+  # Fit strictly on observed finite values. Interpolating gaps flattens the
+  # calendar profile and inflates res_std (and with it the parametric band).
+  y_all <- as.numeric(s$values)
+  observed <- is.finite(y_all)
+  if (!any(observed)) {
+    stop("Input series has no observed value; cannot fit HarmonicCounterfactual.", call. = FALSE)
+  }
   t0 <- index[1]
 
   split_ts <- if (is.null(validation_split_date)) NULL else
@@ -354,6 +468,7 @@ nm_harmonic_fit <- function(model, series, validation_split_date = NULL,
   } else {
     rep(TRUE, length(index))
   }
+  fit_rows <- stat_mask & observed
 
   covariate_names <- character(0)
   cov_mean <- NULL
@@ -374,8 +489,8 @@ nm_harmonic_fit <- function(model, series, validation_split_date = NULL,
     covariates = covariates, covariate_names = covariate_names,
     cov_mean = cov_mean, cov_std = cov_std, date_col = date_col)
   feature_names <- colnames(X_init)
-  X_cv <- X_init[stat_mask, , drop = FALSE]
-  y_cv <- y_all[stat_mask]
+  X_cv <- X_init[fit_rows, , drop = FALSE]
+  y_cv <- y_all[fit_rows]
 
   if (is.character(model$alpha_ridge) && tolower(model$alpha_ridge[1]) == "auto") {
     grid <- if (is.null(model$alpha_grid)) {
@@ -413,12 +528,13 @@ nm_harmonic_fit <- function(model, series, validation_split_date = NULL,
 
   validation_bias <- NULL
   validation_rmse <- NULL
-  if (!is.null(split_ts) && !all(stat_mask)) {
+  val_mask <- !stat_mask & observed
+  if (!is.null(split_ts) && any(val_mask) && length(y_cv) > 0L) {
     fit_v <- .nm_ridge_fit(X_cv, y_cv, alpha_selected)
-    val_preds <- pmax(0, .nm_ridge_predict(fit_v, X_init[!stat_mask, , drop = FALSE]))
-    val_obs <- y_all[!stat_mask]
+    val_preds <- pmax(0, .nm_ridge_predict(fit_v, X_init[val_mask, , drop = FALSE]))
+    val_obs <- y_all[val_mask]
     val_obs_m <- mean(val_obs)
-    validation_bias <- (mean(val_preds) - val_obs_m) / max(val_obs_m, 1e-3) * 100
+    validation_bias <- (mean(val_preds) - val_obs_m) / max(val_obs_m, .nm_harmonic_pct_denom_floor) * 100
     validation_rmse <- sqrt(mean((val_obs - val_preds)^2))
   }
 
@@ -434,9 +550,11 @@ nm_harmonic_fit <- function(model, series, validation_split_date = NULL,
   }
   feature_names <- colnames(X_full)
 
-  fit_full <- .nm_ridge_fit(X_full, y_all, alpha_selected)
-  preds <- .nm_ridge_predict(fit_full, X_full)
-  residuals <- y_all - preds
+  X_arr <- X_full[observed, , drop = FALSE]
+  y_obs <- y_all[observed]
+  fit_full <- .nm_ridge_fit(X_arr, y_obs, alpha_selected)
+  preds <- .nm_ridge_predict(fit_full, X_arr)
+  residuals <- y_obs - preds
   res_std <- sqrt(mean(residuals^2))
 
   structure(c(model, list(
@@ -451,8 +569,8 @@ nm_harmonic_fit <- function(model, series, validation_split_date = NULL,
     feature_names = feature_names,
     coef = fit_full$coef,
     intercept = fit_full$intercept,
-    train_X = X_full,
-    train_y = y_all,
+    train_X = X_arr,
+    train_y = y_obs,
     train_residuals = residuals,
     res_std = res_std,
     index = index
@@ -541,6 +659,15 @@ nm_harmonic_predict <- function(model, future_times, t0_timestamp = NULL,
 #' @param block_hours Moving-block length in rows. Default 24.
 #' @param random_state Random seed for the bootstrap.
 #' @param date_col,value_col Column names in \code{full_series}.
+#' @param residual_carryover Logical. When \code{TRUE}, carry the decaying
+#'        AR(1) pre-intervention residual anomaly into the post-intervention
+#'        BAU baseline (and bounds) when the pre-intervention lag-1
+#'        autocorrelation is at least \code{carryover_min_phi}. Default
+#'        \code{FALSE}.
+#' @param carryover_min_phi Numeric. Minimum lag-1 residual autocorrelation
+#'        required to apply \code{residual_carryover}. Default 0.2.
+#' @param carryover_window Integer. Trailing pre-intervention residual window
+#'        averaged to form the initial carryover offset. Default 6.
 #'
 #' @return A list of class \code{nm_harmonic_result} with the observed and
 #'         counterfactual series, p10/p90 bounds, absolute and relative
@@ -556,7 +683,10 @@ nm_harmonic_evaluate <- function(model, full_series, train_end_date,
                                  covariates = NULL, uncertainty = "parametric",
                                  n_boot = 200L, block_hours = 24L,
                                  random_state = 7654321,
-                                 date_col = "date", value_col = "value") {
+                                 date_col = "date", value_col = "value",
+                                 residual_carryover = FALSE,
+                                 carryover_min_phi = 0.2,
+                                 carryover_window = 6L) {
   unc_mode <- tolower(if (is.null(uncertainty)) "parametric" else as.character(uncertainty)[1])
   if (!unc_mode %in% c("parametric", "block_bootstrap")) {
     stop(sprintf("uncertainty must be 'parametric' or 'block_bootstrap', got '%s'",
@@ -565,11 +695,34 @@ nm_harmonic_evaluate <- function(model, full_series, train_end_date,
   s <- .nm_harmonic_series(full_series, date_col = date_col, value_col = value_col)
   index <- s$index
   obs <- s$values
+  if (length(index) == 0L) {
+    stop("full_series is empty; cannot evaluate intervention.", call. = FALSE)
+  }
   train_ts <- .nm_harmonic_times(train_end_date)[1]
   interv_ts <- .nm_harmonic_times(intervention_start_date)[1]
   val_ts <- if (is.null(val_start_date)) train_ts else .nm_harmonic_times(val_start_date)[1]
 
   train_mask <- index <= train_ts
+  if (!any(train_mask)) {
+    stop(sprintf(
+      "Empty baseline window: no observations fall on or before train_end_date=%s (series starts at %s).",
+      format(train_ts), format(index[1])
+    ), call. = FALSE)
+  }
+  if (interv_ts <= train_ts) {
+    stop(sprintf(
+      "intervention_start_date (%s) must be strictly after train_end_date (%s).",
+      format(interv_ts), format(train_ts)
+    ), call. = FALSE)
+  }
+  interv_mask <- index >= interv_ts
+  if (!any(interv_mask)) {
+    stop(sprintf(
+      "Empty post-intervention window: no observations fall on or after intervention_start_date=%s (series ends at %s).",
+      format(interv_ts), format(index[length(index)])
+    ), call. = FALSE)
+  }
+
   train_df <- data.frame(date = index[train_mask], value = obs[train_mask])
   fitted <- nm_harmonic_fit(model, train_df,
     covariates = covariates, date_col = date_col, value_col = "value")
@@ -577,9 +730,10 @@ nm_harmonic_evaluate <- function(model, full_series, train_end_date,
   t0 <- index[1]
   bau_full <- as.numeric(nm_harmonic_predict(fitted, index,
     t0_timestamp = t0, covariates = covariates, date_col = date_col))
+  bau_values <- bau_full
 
-  interv_mask <- index >= interv_ts
   boot_net_stats <- list()
+  boot_draws <- NULL
   if (unc_mode == "parametric") {
     p10_full <- pmax(0, bau_full - .nm_harmonic_z90 * fitted$res_std)
     p90_full <- bau_full + .nm_harmonic_z90 * fitted$res_std
@@ -602,69 +756,137 @@ nm_harmonic_evaluate <- function(model, full_series, train_end_date,
     B <- min(max(1L, as.integer(block_hours)), max(1L, n_tr %/% 3L))
     n_b_tr <- as.integer(ceiling(n_tr / B))
     n_b_tot <- as.integer(ceiling(n_tot / B))
-    set.seed(as.integer(random_state))
     ridge_reg <- max(as.numeric(fitted$alpha_selected), 1e-8)
     eye_p <- diag(ridge_reg, n_p)
     n_rep <- max(10L, as.integer(n_boot))
-    boot_draws <- matrix(NA_real_, n_rep, n_tot)
     r_centered <- r_tr - mean(r_tr)
     max_start <- max(1L, n_tr - B + 1L)
 
     block_indices <- function(n_blocks, limit) {
       starts <- sample.int(max_start, n_blocks, replace = TRUE) - 1L
       idx <- unlist(lapply(starts, function(s0) s0 + seq_len(B)), use.names = FALSE)
-      head(idx, limit)
+      utils::head(idx, limit)
     }
 
-    for (bi in seq_len(n_rep)) {
-      idx_tr <- block_indices(n_b_tr, n_tr)
-      Xb <- X_tr[idx_tr, , drop = FALSE]
-      yb <- y_tr[idx_tr]
-      xb_mu <- colMeans(Xb)
-      yb_mu <- mean(yb)
-      Xbc <- sweep(Xb, 2, xb_mu, "-")
-      A <- crossprod(Xbc) + eye_p
-      rhs <- crossprod(Xbc, yb - yb_mu)
-      coef_b <- tryCatch(as.numeric(solve(A, rhs)),
-        error = function(e) as.numeric(qr.solve(A, rhs)))
-      int_b <- yb_mu - sum(xb_mu * coef_b)
-      mu_b <- int_b + as.numeric(X_eval %*% coef_b)
+    boot_draws <- .nm_with_local_seed(as.integer(random_state), function() {
+      draws <- matrix(NA_real_, n_rep, n_tot)
+      for (bi in seq_len(n_rep)) {
+        idx_tr <- block_indices(n_b_tr, n_tr)
+        Xb <- X_tr[idx_tr, , drop = FALSE]
+        yb <- y_tr[idx_tr]
+        xb_mu <- colMeans(Xb)
+        yb_mu <- mean(yb)
+        Xbc <- sweep(Xb, 2, xb_mu, "-")
+        A <- crossprod(Xbc) + eye_p
+        rhs <- crossprod(Xbc, yb - yb_mu)
+        coef_b <- tryCatch(as.numeric(solve(A, rhs)),
+          error = function(e) as.numeric(qr.solve(A, rhs)))
+        int_b <- yb_mu - sum(xb_mu * coef_b)
+        mu_b <- int_b + as.numeric(X_eval %*% coef_b)
 
-      idx_res <- block_indices(n_b_tot, n_tot)
-      eps_b <- r_centered[idx_res]
-      boot_draws[bi, ] <- pmax(0, mu_b + eps_b)
-    }
+        idx_res <- block_indices(n_b_tot, n_tot)
+        eps_b <- r_centered[idx_res]
+        draws[bi, ] <- pmax(0, mu_b + eps_b)
+      }
+      draws
+    })
     p10_full <- apply(boot_draws, 2, .nm_harmonic_quantile, p = 0.10)
     p90_full <- apply(boot_draws, 2, .nm_harmonic_quantile, p = 0.90)
+  }
 
-    if (any(interv_mask)) {
-      y_obs_interv <- obs[interv_mask]
-      boot_imp <- rowMeans(sweep(boot_draws[, interv_mask, drop = FALSE], 2,
-        y_obs_interv, "-"), na.rm = TRUE)
-      boot_net_stats <- list(
-        net_impact_se = round(stats::sd(boot_imp), 3),
-        net_impact_p10 = round(.nm_harmonic_quantile(boot_imp, 0.10), 2),
-        net_impact_p90 = round(.nm_harmonic_quantile(boot_imp, 0.90), 2)
+  pre_mask <- index < interv_ts
+  y_pre <- obs[pre_mask]
+  bau_pre <- bau_values[pre_mask]
+  fin_pre <- is.finite(y_pre) & is.finite(bau_pre)
+  r_pre <- y_pre[fin_pre] - bau_pre[fin_pre]
+  phi1 <- 0.0
+  if (length(r_pre) >= 12L) {
+    a_r <- r_pre[-length(r_pre)]
+    b_r <- r_pre[-1L]
+    sd_a <- sqrt(mean((a_r - mean(a_r))^2))
+    sd_b <- sqrt(mean((b_r - mean(b_r))^2))
+    if (sd_a > 1e-12 && sd_b > 1e-12) {
+      phi1 <- min(max(as.numeric(stats::cor(a_r, b_r)), 0.0), 0.99)
+    }
+  }
+
+  carryover_applied <- FALSE
+  carryover_r0 <- 0.0
+  if (isTRUE(residual_carryover) && any(interv_mask) &&
+      phi1 >= as.numeric(carryover_min_phi) && length(r_pre) > 0L) {
+    w_len <- max(1L, min(as.integer(carryover_window), length(r_pre)))
+    carryover_r0 <- mean(utils::tail(r_pre, w_len))
+    n_int <- sum(interv_mask)
+    cvec <- carryover_r0 * (phi1 ^ seq_len(n_int))
+    bau_full[interv_mask] <- pmax(0.0, bau_full[interv_mask] + cvec)
+    p10_full[interv_mask] <- pmax(0.0, p10_full[interv_mask] + cvec)
+    p90_full[interv_mask] <- pmax(0.0, p90_full[interv_mask] + cvec)
+    if (unc_mode == "block_bootstrap" && !is.null(boot_draws)) {
+      boot_draws[, interv_mask] <- pmax(
+        0.0,
+        sweep(boot_draws[, interv_mask, drop = FALSE], 2, cvec, "+")
       )
+    }
+    carryover_applied <- TRUE
+  }
+
+  if (unc_mode == "block_bootstrap" && any(interv_mask) && !is.null(boot_draws)) {
+    y_obs_interv <- obs[interv_mask]
+    boot_imp <- rowMeans(
+      sweep(-boot_draws[, interv_mask, drop = FALSE], 2, y_obs_interv, "+"),
+      na.rm = TRUE
+    )
+    boot_net_stats <- list(
+      net_impact_se = round(stats::sd(boot_imp), 3),
+      net_impact_p10 = round(.nm_harmonic_quantile(boot_imp, 0.10), 2),
+      net_impact_p90 = round(.nm_harmonic_quantile(boot_imp, 0.90), 2)
+    )
+  }
+
+  pre_audit_metrics <- list()
+  if (!is.null(covariates) && sum(fin_pre) >= 15L) {
+    cov_names_all <- if (date_col %in% names(covariates)) {
+      setdiff(names(covariates), date_col)
+    } else {
+      names(covariates)
+    }
+    num_cols <- cov_names_all[vapply(covariates[, cov_names_all, drop = FALSE], is.numeric, logical(1))]
+    if (length(num_cols) > 0L) {
+      X_pre <- .nm_harmonic_covariates(
+        covariates, index[pre_mask][fin_pre],
+        date_col = date_col, names_in = num_cols
+      )
+      X_pre[!is.finite(X_pre)] <- 0.0
+      pre_audit_metrics <- .nm_harmonic_pre_audit(y_pre[fin_pre], bau_pre[fin_pre], X_pre)
     }
   }
 
   impact_abs <- obs - bau_full
-  impact_pct <- (impact_abs / pmax(bau_full, 1)) * 100
+  impact_pct <- (impact_abs / pmax(bau_full, .nm_harmonic_pct_denom_floor)) * 100
 
-  val_mask <- index >= val_ts & index < interv_ts
+  # Validation is strictly out of sample: rows after the last training timestamp.
+  if (val_ts <= train_ts) {
+    if (!is.null(val_start_date)) {
+      warning(sprintf(
+        "val_start_date %s is not after train_end_date %s; validation uses only the rows after training.",
+        format(val_ts), format(train_ts)
+      ), call. = FALSE)
+    }
+    val_ts <- train_ts
+  }
+  val_mask <- index > train_ts & index >= val_ts & index < interv_ts
   if (any(val_mask)) {
-    val_obs_mean <- mean(obs[val_mask])
-    val_bau_mean <- mean(bau_full[val_mask])
-    val_bias_pct <- (val_bau_mean - val_obs_mean) / max(val_obs_mean, 1e-3) * 100
+    val_obs_mean <- mean(obs[val_mask], na.rm = TRUE)
+    val_bau_mean <- mean(bau_full[val_mask], na.rm = TRUE)
+    val_bias_pct <- (val_bau_mean - val_obs_mean) / max(val_obs_mean, .nm_harmonic_pct_denom_floor) * 100
   } else {
     val_bias_pct <- 0
   }
 
-  mean_obs_interv <- if (any(interv_mask)) mean(obs[interv_mask]) else NA_real_
-  mean_bau_interv <- if (any(interv_mask)) mean(bau_full[interv_mask]) else NA_real_
+  mean_obs_interv <- if (any(interv_mask)) mean(obs[interv_mask], na.rm = TRUE) else NA_real_
+  mean_bau_interv <- if (any(interv_mask)) mean(bau_full[interv_mask], na.rm = TRUE) else NA_real_
   net_impact <- mean_obs_interv - mean_bau_interv
-  net_impact_pct <- net_impact / max(mean_bau_interv, 1e-3) * 100
+  net_impact_pct <- net_impact / max(mean_bau_interv, .nm_harmonic_pct_denom_floor) * 100
   hac <- if (sum(interv_mask) >= 2L) {
     .nm_newey_west_se_mean(impact_abs[interv_mask])$se
   } else {
@@ -682,7 +904,13 @@ nm_harmonic_evaluate <- function(model, full_series, train_end_date,
     net_impact_ugm3 = round(net_impact, 2),
     net_impact_pct = round(net_impact_pct, 2),
     net_impact_hac_se = if (is.finite(hac)) round(as.numeric(hac), 3) else NA_real_
-  ), boot_net_stats)
+  ), boot_net_stats, pre_audit_metrics)
+
+  if (isTRUE(residual_carryover)) {
+    summary$residual_carryover_applied <- isTRUE(carryover_applied)
+    summary$pre_residual_phi1 <- round(as.numeric(phi1), 4)
+    summary$carryover_initial_residual <- round(as.numeric(carryover_r0), 3)
+  }
 
   coef_dict <- if (length(fitted$coef) > 0L) {
     keep <- abs(fitted$coef) > 0.01

@@ -5,7 +5,7 @@
 \alias{nm_eea_pollutant_codes}
 \title{EEA Pollutant Codes}
 \format{
-An object of class \code{integer} of length 6.
+An object of class \code{integer} of length 8.
 }
 \usage{
 nm_eea_pollutant_codes

@@ -26,7 +26,8 @@ nm_cv_score(
   return_oof = FALSE,
   seed = 7654321,
   verbose = FALSE,
-  date_col = "date"
+  date_col = "date",
+  n_cores = NULL
 )
 }
 \arguments{
@@ -81,6 +82,9 @@ out-of-fold \code{date}, \code{observed}, \code{predicted} and \code{fold}.}
 \item{verbose}{Logical. Print progress.}
 
 \item{date_col}{Character. Date column name. Default \code{"date"}.}
+
+\item{n_cores}{Integer or NULL. Optional CPU thread count forwarded to
+\code{\link{nm_train_model}}. Default \code{NULL}.}
 }
 \value{
 A data frame with one row per fold, or a list with the CV table

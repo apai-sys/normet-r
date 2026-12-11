@@ -11,6 +11,93 @@
 # IUPAC standard molar masses (g/mol) for mass <-> molar-equivalent conversion.
 .nm_chem_molar_mass <- c(O3 = 48.0000, NO2 = 46.0055, NO = 30.0061)
 
+# Per-species divisor turning concentration columns into moles:
+# "ug_m3" -> mol m^-3 (molar_mass * 1e6), "ppb" -> 1 (already molar).
+.nm_chem_molar_scale <- function(units) {
+  if (identical(units, "ug_m3")) {
+    return(.nm_chem_molar_mass * 1e6)
+  }
+  if (identical(units, "ppb")) {
+    return(c(O3 = 1.0, NO2 = 1.0, NO = 1.0))
+  }
+  nm_error_config(sprintf("`units` must be 'ug_m3' or 'ppb', got '%s'.", as.character(units)[1]))
+}
+
+#' Molar Conservation Error of an Ox-NOx Deweathered Species Frame
+#'
+#' Computes the largest absolute violation of the photochemical conservation
+#' identities (\eqn{\mathrm{O_x} = \mathrm{O_3} + \mathrm{NO_2}} and
+#' \eqn{\mathrm{NO_x} = \mathrm{NO} + \mathrm{NO_2}}) directly from the
+#' returned species frame, reported in molar units (\code{mol m^-3} when
+#' \code{units = "ug_m3"}, or \code{ppb} when \code{units = "ppb"}). When the
+#' frame's \code{Ox_normalised} and \code{NOx_normalised} columns are exact
+#' constituent sums and optional molar references \code{ox_mol}/\code{nox_mol}
+#' match the molar totals, the residual is zero to floating-point round-off;
+#' perturbing any constituent or total column raises the error proportionally.
+#'
+#' @param df Data frame carrying at least \code{O3_normalised} and
+#'   \code{NO2_normalised} (typically the \code{$species} element returned by
+#'   \code{\link{nm_normalise_ox_invariant}}).
+#' @param units Character. One of \code{"ug_m3"} (default) or \code{"ppb"}.
+#' @param ox_mol Optional numeric vector of reference deweathered molar
+#'   \eqn{\mathrm{O_x}} totals (in \code{mol m^-3} for \code{"ug_m3"}, or
+#'   \code{ppb} for \code{"ppb"}).
+#' @param nox_mol Optional numeric vector of reference deweathered molar
+#'   \eqn{\mathrm{NO_x}} totals (same molar units).
+#'
+#' @return Numeric scalar giving the maximum absolute molar conservation
+#'   residual across all checked identities (\code{NaN} if no finite rows exist).
+#' @export
+nm_ox_conservation_error <- function(df, units = "ug_m3",
+                                     ox_mol = NULL, nox_mol = NULL) {
+  mw <- .nm_chem_molar_scale(units)
+  if (!is.data.frame(df)) {
+    nm_error_data("`df` must be a data.frame with species columns.")
+  }
+  missing_cols <- setdiff(c("O3_normalised", "NO2_normalised"), names(df))
+  if (length(missing_cols) > 0L) {
+    nm_error_data(sprintf(
+      "`df` is missing the column(s) %s; expected the frame `nm_normalise_ox_invariant` returns.",
+      paste(missing_cols, collapse = ", ")
+    ))
+  }
+
+  o3_mass <- .nm_chem_as_numeric(df[["O3_normalised"]])
+  no2_mass <- .nm_chem_as_numeric(df[["NO2_normalised"]])
+  o3_moles <- o3_mass / mw[["O3"]]
+  no2_moles <- no2_mass / mw[["NO2"]]
+  has_no_col <- "NO_normalised" %in% names(df)
+  no_mass <- if (has_no_col) .nm_chem_as_numeric(df[["NO_normalised"]]) else NULL
+  no_moles <- if (has_no_col) no_mass / mw[["NO"]] else NULL
+
+  residuals <- list()
+  if ("Ox_normalised" %in% names(df)) {
+    residuals[[length(residuals) + 1L]] <-
+      (.nm_chem_as_numeric(df[["Ox_normalised"]]) - (o3_mass + no2_mass)) / mw[["O3"]]
+  }
+  if ("NOx_normalised" %in% names(df) && !is.null(no_moles)) {
+    residuals[[length(residuals) + 1L]] <-
+      (.nm_chem_as_numeric(df[["NOx_normalised"]]) - (no2_mass + no_mass)) / mw[["NO2"]]
+  }
+  if (!is.null(ox_mol)) {
+    residuals[[length(residuals) + 1L]] <- (o3_moles + no2_moles) - as.numeric(ox_mol)
+  }
+  if (!is.null(nox_mol)) {
+    nox_sum <- if (is.null(no_moles)) no2_moles else no2_moles + no_moles
+    residuals[[length(residuals) + 1L]] <- nox_sum - as.numeric(nox_mol)
+  }
+
+  worst <- NaN
+  for (res in residuals) {
+    fin <- abs(res[is.finite(res)])
+    if (length(fin) > 0L) {
+      m <- max(fin)
+      worst <- if (is.nan(worst)) m else max(worst, m)
+    }
+  }
+  as.numeric(worst)
+}
+
 # Coerce a column the way pandas' to_numeric(errors = "coerce") does.
 .nm_chem_as_numeric <- function(x) {
   if (is.factor(x)) x <- as.character(x)
@@ -298,36 +385,53 @@ nm_normalise_ox_invariant <- function(df, o3_col = "O3", no2_col = "NO2",
   no2_mol_dew <- pmin(pmax(f_dew * ox_dew, 0.0), cap)
   o3_mol_dew <- pmax(0.0, ox_dew - no2_mol_dew)
   no_mol_dew <- pmax(0.0, nox_dew - no2_mol_dew)
-  cons_vals <- abs((o3_mol_dew + no2_mol_dew) - ox_dew)
-  cons_err <- if (all(is.na(cons_vals))) NaN else max(cons_vals, na.rm = TRUE)
+
+  # Convert each deweathered constituent back to its own mass units so that
+  # Ox = O3 + NO2 and NOx = NO2 + NO hold as exact constituent sums.
+  o3_mass_dew <- o3_mol_dew * mw_o3
+  no2_mass_dew <- no2_mol_dew * mw_no2
+  no_mass_dew <- no_mol_dew * mw_no
 
   titration <- (f_clim - f_dew) * ox_dew * mw_o3
   titration_df <- data.frame(date = common, O3_titration_effect = as.numeric(titration))
 
   obs_mean <- .nm_chem_date_means(
     work,
-    c("O3_observed", "NO2_observed", "NO_observed", "Ox_observed", "NOx_observed"),
-    list(o3_obs, no2_obs, no_obs, ox_mol * mw_o3, nox_mol * mw_no2)
+    c("O3_observed", "NO2_observed", "NO_observed"),
+    list(o3_obs, no2_obs, no_obs)
   )
   obs_pos <- match(common, obs_mean$date)
+  o3_obs_g <- obs_mean$O3_observed[obs_pos]
+  no2_obs_g <- obs_mean$NO2_observed[obs_pos]
+  no_obs_g <- obs_mean$NO_observed[obs_pos]
 
   species <- data.frame(
     date = common,
-    O3_observed = obs_mean$O3_observed[obs_pos],
-    O3_normalised = o3_mol_dew * mw_o3,
-    NO2_observed = obs_mean$NO2_observed[obs_pos],
-    NO2_normalised = no2_mol_dew * mw_no2,
-    Ox_observed = obs_mean$Ox_observed[obs_pos],
-    Ox_normalised = ox_dew * mw_o3,
-    NOx_observed = obs_mean$NOx_observed[obs_pos],
-    NOx_normalised = nox_dew * mw_no2,
+    O3_observed = o3_obs_g,
+    O3_normalised = o3_mass_dew,
+    NO2_observed = no2_obs_g,
+    NO2_normalised = no2_mass_dew,
+    Ox_observed = o3_obs_g + no2_obs_g,
+    Ox_normalised = o3_mass_dew + no2_mass_dew,
+    NOx_observed = if (has_no) no2_obs_g + no_obs_g else no2_obs_g,
+    NOx_normalised = if (has_no) no2_mass_dew + no_mass_dew else no2_mass_dew,
     O3_titration_effect = as.numeric(titration),
     f_no2_normalised = f_dew
   )
   if (has_no) {
-    species[["NO_observed"]] <- obs_mean$NO_observed[obs_pos]
-    species[["NO_normalised"]] <- no_mol_dew * mw_no
+    species[["NO_observed"]] <- no_obs_g
+    species[["NO_normalised"]] <- no_mass_dew
   }
+
+  # Measure conservation directly on the returned frame against the molar
+  # deweathered reference totals (scaled to mol m^-3 when unit == "ug_m3").
+  micro_to_mol <- if (unit == "ug_m3") 1e-6 else 1.0
+  cons_err <- nm_ox_conservation_error(
+    species,
+    units = unit,
+    ox_mol = ox_dew * micro_to_mol,
+    nox_mol = if (has_no) nox_dew * micro_to_mol else NULL
+  )
 
   structure(
     list(

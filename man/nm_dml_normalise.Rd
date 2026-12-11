@@ -164,8 +164,8 @@ in-sample nor produce boundary-clamping step artefacts out-of-fold.
 \details{
 Stage 1 runs per temporal fold from \code{\link{nm_blocked_time_cv}} (with
 an \code{embargo} on both sides of each validation block). Within a fold, a
-DCT-II low-pass cosine basis in time with \code{n_harmonics} harmonics
-(derived from \code{cutoff_days} when NULL) and an L2 penalty
+half-range cosine series low-pass basis in time with \code{n_harmonics}
+harmonics (derived from \code{cutoff_days} when NULL) and an L2 penalty
 \code{ridge_alpha} estimates the slow baseline \eqn{m(t)}; the tree backend
 is fitted by \code{\link{nm_train_model}} to the baseline-residualised
 target on the meteorological covariates, and \code{\link{nm_normalise}}

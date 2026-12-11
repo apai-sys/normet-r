@@ -519,3 +519,136 @@ test_that("multisite runs use a pooled reference pool", {
     "reference_pool"
   )
 })
+
+
+test_that("nm_cv_score maps impute='median' to train-only median and forwards n_cores", {
+  n <- 30L
+  df <- data.frame(
+    date = T0 + 3600 * (seq_len(n) - 1L),
+    value = seq_len(n) * 1.0,
+    x = c(rep(10, 20), rep(1e6, 10))
+  )
+  df$x[c(5, 25)] <- NA_real_
+
+  seen_med <- list()
+  seen_cores <- list()
+  local_mocked_bindings(
+    nm_train_model = function(df, target = "value", covariates = NULL,
+                              model_config = NULL, backend = "lightgbm",
+                              seed = 1, verbose = TRUE, cache_dir = NULL,
+                              sample_weight = NULL, native_nan = FALSE,
+                              n_cores = NULL) {
+      seen_med[[length(seen_med) + 1L]] <<- df$x
+      seen_cores[[length(seen_cores) + 1L]] <<- n_cores
+      structure(list(mean_y = mean(df[[target]])), class = "mock_cv_model")
+    },
+    nm_predict = function(model, newdata, verbose = FALSE, ...) {
+      rep(model$mean_y, nrow(newdata))
+    }
+  )
+
+  nm_cv_score(
+    df, target = "value", covariates = "x", strategy = "walk_forward",
+    n_splits = 2, test_size = 5, impute = "median", n_cores = 2L
+  )
+  med_seen <- seen_med
+  expect_true(length(seen_cores) == 2L)
+  expect_true(all(vapply(seen_cores, identical, logical(1), 2L)))
+
+  # Training fill in fold 1 (train rows 1:20, test rows 21:25 with x = 1e6)
+  # must equal 10 (the training median), never pulled upward by validation rows.
+  expect_equal(med_seen[[1L]][5L], 10)
+
+  seen_med <- list()
+  nm_cv_score(
+    df, target = "value", covariates = "x", strategy = "walk_forward",
+    n_splits = 2, test_size = 5, impute = "train_median", n_cores = 2L
+  )
+  expect_identical(med_seen, seen_med)
+})
+
+
+test_that("nm_load_model supports direct file path, directory discovery and ambiguity errors", {
+  skip_if_not_installed("lightgbm")
+  df <- make_hourly(60)
+  df$value <- 40 - 2 * df$ws + 0.8 * df$temp
+  prep <- nm_prepare_data(df, "value", c("ws", "temp"), verbose = FALSE)
+  model <- nm_train_lgb(
+    prep, "value", c("ws", "temp"),
+    model_config = list(n_trials = 1, cv_folds = 2, nrounds = 5),
+    verbose = FALSE
+  )
+  expected_preds <- nm_predict(model, prep)
+
+  tmp <- tempfile("nmload_")
+  dir.create(tmp)
+  on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+
+  saved <- nm_save_model(
+    model, path = tmp, filename = "custom.rds", verbose = FALSE,
+    metadata = list(log_transform = FALSE)
+  )
+
+  # 1. Directory discovery with default filename ("automl" absent, unique .rds)
+  loaded_dir <- nm_load_model(tmp, backend = "lightgbm", verbose = FALSE)
+  expect_equal(nm_predict(loaded_dir, prep), expected_preds)
+
+  # 2. Directory discovery with filename = NULL and metadata sidecar
+  loaded_null <- nm_load_model(
+    tmp, filename = NULL, backend = "lightgbm",
+    return_metadata = TRUE, verbose = FALSE
+  )
+  expect_equal(nm_predict(loaded_null$model, prep), expected_preds)
+  expect_equal(loaded_null$metadata$features, c("ws", "temp"))
+
+  # 3. Direct file path (ignores default filename) + metadata
+  loaded_file <- nm_load_model(
+    saved, backend = "lightgbm", return_metadata = TRUE, verbose = FALSE
+  )
+  expect_equal(nm_predict(loaded_file$model, prep), expected_preds)
+  expect_equal(loaded_file$metadata$metadata$log_transform, FALSE)
+
+  # 4. Explicit missing filename does NOT silently fall back to custom.rds
+  expect_error(
+    nm_load_model(tmp, filename = "absent.rds", backend = "lightgbm", verbose = FALSE),
+    "File not found"
+  )
+
+  # 5. Multiple model files in directory -> clear error unless filename given
+  nm_save_model(model, path = tmp, filename = "second.rds", verbose = FALSE)
+  expect_error(
+    nm_load_model(tmp, backend = "lightgbm", verbose = FALSE),
+    "Several model files.*custom\\.rds.*second\\.rds"
+  )
+  expect_error(
+    nm_load_model(tmp, filename = NULL, backend = "lightgbm", verbose = FALSE),
+    "Several model files"
+  )
+  chosen <- nm_load_model(tmp, filename = "second.rds", backend = "lightgbm", verbose = FALSE)
+  expect_equal(nm_predict(chosen, prep), expected_preds)
+
+  # 6. Backward compatibility with legacy "automl" filename
+  legacy_dir <- file.path(tmp, "legacy")
+  dir.create(legacy_dir)
+  nm_save_model(model, path = legacy_dir, filename = "automl", verbose = FALSE)
+  loaded_legacy <- nm_load_model(legacy_dir, backend = "lightgbm", verbose = FALSE)
+  expect_equal(nm_predict(loaded_legacy, prep), expected_preds)
+
+  # 7. Discovery also recognises a unique .txt model file
+  txt_dir <- file.path(tmp, "txt_only")
+  dir.create(txt_dir)
+  txt_file <- file.path(txt_dir, "booster.txt")
+  writeLines("dummy", txt_file)
+  expect_equal(
+    normalizePath(normet:::.nm_discover_model_file(txt_dir, NULL)),
+    normalizePath(txt_file)
+  )
+
+  # 8. Empty directory errors cleanly
+  empty_dir <- file.path(tmp, "empty")
+  dir.create(empty_dir)
+  expect_error(
+    nm_load_model(empty_dir, backend = "lightgbm", verbose = FALSE),
+    "File not found"
+  )
+})

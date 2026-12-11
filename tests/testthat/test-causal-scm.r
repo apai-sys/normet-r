@@ -237,3 +237,134 @@ test_that("nm_run_scm dispatches the ASCM and SDID backends", {
   expect_true(is.finite(s$att_se))
   expect_true(s$p_value >= 0 && s$p_value <= 1)
 })
+
+test_that("nm_scm fits 1-donor and 2-donor panels cleanly", {
+  set.seed(0L)
+  n_periods <- 60L
+  dates <- seq(as.Date("2020-01-01"), by = "day", length.out = n_periods)
+  t_idx <- seq_len(n_periods) - 1
+  specs <- list(T = 0.0, D1 = 1.0, D2 = 2.0)
+  df <- do.call(rbind, lapply(names(specs), function(u) {
+    y <- specs[[u]] + 2.0 * sin(2 * pi * t_idx / 11.0) + stats::rnorm(n_periods, 0.0, 0.2)
+    data.frame(date = dates, code = u, poll = y, stringsAsFactors = FALSE)
+  }))
+  cutoff <- "2020-02-01"
+
+  # 1-donor: exact intercept y_hat, alpha = NA, weight = 1
+  out1 <- nm_scm(
+    df = df, date_col = "date", unit_col = "code", outcome_col = "poll",
+    treated_unit = "T", cutoff_date = cutoff, donors = "D1", verbose = FALSE
+  )
+  expect_equal(names(out1$weights), "D1")
+  expect_equal(unname(out1$weights), 1.0, tolerance = 1e-12)
+  expect_true(all(is.finite(out1$synthetic$synthetic)))
+  expect_true(all(is.finite(out1$synthetic$effect)))
+  expect_equal(length(out1$alpha), n_periods)
+  expect_true(all(is.na(unlist(out1$alpha))))
+  d1_vals <- df$poll[df$code == "D1"]
+  t_vals <- df$poll[df$code == "T"]
+  expect_equal(out1$synthetic$synthetic, d1_vals, tolerance = 1e-9)
+  expect_equal(out1$synthetic$effect, t_vals - d1_vals, tolerance = 1e-9)
+
+  # 2-donor: regular intercept ridge with finite alphas and simplex weights
+  out2 <- nm_scm(
+    df = df, date_col = "date", unit_col = "code", outcome_col = "poll",
+    treated_unit = "T", cutoff_date = cutoff, donors = c("D1", "D2"), verbose = FALSE
+  )
+  expect_equal(names(out2$weights), c("D1", "D2"))
+  expect_equal(sum(out2$weights), 1.0, tolerance = 1e-6)
+  expect_true(all(out2$weights >= -1e-9))
+  expect_true(all(is.finite(out2$synthetic$synthetic)))
+  expect_true(all(is.finite(unlist(out2$alpha))))
+})
+
+test_that("nm_run_scm accepts 'bayes' alias and dispatches 'transport' and 'deweathered'", {
+  set.seed(42L)
+  dates <- seq(as.Date("2026-01-01"), by = "day", length.out = 30L)
+  units <- c("Treated", "Donor1", "Donor2", "Donor3")
+  grid <- expand.grid(date = dates, code = units, stringsAsFactors = FALSE)
+  grid$poll <- 0
+  grid$poll[grid$code == "Donor1"] <- sin(1:30) + 10
+  grid$poll[grid$code == "Donor2"] <- cos(1:30) + 5
+  grid$poll[grid$code == "Donor3"] <- stats::runif(30) + 2
+  grid$poll[grid$code == "Treated"] <- 0.6 * grid$poll[grid$code == "Donor1"] +
+    0.4 * grid$poll[grid$code == "Donor2"] + stats::rnorm(30, sd = 0.05)
+  grid$expo <- ifelse(grid$code == "Donor1" & grid$date >= as.Date("2026-01-21"), 0.5, 0.0)
+
+  res_bayes <- nm_run_scm(
+    df = grid, date_col = "date", unit_col = "code", outcome_col = "poll",
+    treated_unit = "Treated", cutoff_date = "2026-01-21",
+    scm_backend = "bayes", draws = 50L, verbose = FALSE
+  )
+  expect_s3_class(res_bayes, "data.frame")
+  expect_true(all(c("date", "observed", "synthetic", "effect") %in% names(res_bayes)))
+  expect_equal(nrow(res_bayes), 30L)
+
+  expect_error(
+    nm_run_scm(
+      df = grid, date_col = "date", unit_col = "code", outcome_col = "poll",
+      treated_unit = "Treated", cutoff_date = "2026-01-21",
+      scm_backend = "transport", verbose = FALSE
+    ),
+    "spillover_exposure"
+  )
+  res_tr <- nm_run_scm(
+    df = grid, date_col = "date", unit_col = "code", outcome_col = "poll",
+    treated_unit = "Treated", cutoff_date = "2026-01-21",
+    scm_backend = "transport", spillover_exposure = "expo", verbose = FALSE
+  )
+  expect_s3_class(res_tr, "data.frame")
+  expect_true(all(c("date", "observed", "synthetic", "effect", "spillover_adjustment") %in% names(res_tr)))
+  expect_equal(nrow(res_tr), 30L)
+})
+
+test_that("nm_scm_mcnnm cross-validates lambda on a rank-2 null panel and is reproducible", {
+  .low_rank_null_panel <- function(n_dates = 70L, n_donors = 6L, seed = 5L) {
+    set.seed(seed)
+    dates <- seq(as.Date("2020-01-01"), by = "day", length.out = n_dates)
+    t_idx <- seq_len(n_dates) - 1
+    common <- 2.0 * sin(2 * pi * t_idx / 12.0) + 0.05 * t_idx
+    rows <- lapply(seq_len(n_donors) - 1L, function(j) {
+      y <- (j * 1.5) + (0.7 + 0.05 * j) * common + stats::rnorm(n_dates, 0.0, 0.05)
+      data.frame(date = dates, code = paste0("D", j), poll = y, stringsAsFactors = FALSE)
+    })
+    y_t <- 3.0 + 0.75 * common + stats::rnorm(n_dates, 0.0, 0.05)
+    rows[[length(rows) + 1L]] <- data.frame(
+      date = dates, code = "T", poll = y_t, stringsAsFactors = FALSE
+    )
+    list(df = do.call(rbind, rows), cutoff = dates[n_dates %/% 2L + 1L])
+  }
+
+  fx <- .low_rank_null_panel()
+  donors <- paste0("D", 0:5)
+  cutoff_str <- format(fx$cutoff, "%Y-%m-%d")
+
+  # Default 3-fold block CV avoids the shrinkage bias of the legacy heuristic.
+  out <- nm_scm_mcnnm(
+    fx$df, date_col = "date", unit_col = "code", outcome_col = "poll",
+    treated_unit = "T", cutoff_date = cutoff_str, donors = donors
+  )
+  syn <- out$synthetic
+  pre <- syn[syn$date < fx$cutoff, , drop = FALSE]
+  post <- syn[syn$date >= fx$cutoff, , drop = FALSE]
+  expect_lt(sqrt(mean(pre$effect^2)), 0.10)
+  expect_lt(abs(mean(post$effect)), 0.05)
+
+  # cv = 0 keeps the legacy 0.1 * sigma_max heuristic, which is biased here.
+  legacy <- nm_scm_mcnnm(
+    fx$df, date_col = "date", unit_col = "code", outcome_col = "poll",
+    treated_unit = "T", cutoff_date = cutoff_str, donors = donors, cv = 0L
+  )
+  legacy_post <- legacy$synthetic[legacy$synthetic$date >= fx$cutoff, , drop = FALSE]
+  expect_gt(abs(mean(legacy_post$effect)), 0.20)
+
+  # Reproducible default without explicit random_state, and leaves global RNG untouched.
+  set.seed(999L)
+  r_before <- .Random.seed
+  second <- nm_scm_mcnnm(
+    fx$df, date_col = "date", unit_col = "code", outcome_col = "poll",
+    treated_unit = "T", cutoff_date = cutoff_str, donors = donors
+  )
+  expect_identical(.Random.seed, r_before)
+  expect_equal(out$rank_lambda, second$rank_lambda, tolerance = 1e-12)
+})

@@ -1,3 +1,24 @@
+# Clean observation weights before data preparation so non-finite values warn
+# and become 0.0 instead of being median-imputed by nm_prepare_data(); negative
+# weights fail immediately.
+.nm_clean_sample_weight <- function(weights, where = "vector") {
+  w <- suppressWarnings(as.numeric(weights))
+  bad <- !is.finite(w)
+  n_bad <- sum(bad)
+  if (n_bad > 0L) {
+    warning(sprintf(
+      "%d non-finite `sample_weight` value(s) in the %s were dropped (given weight 0).",
+      n_bad, where
+    ), call. = FALSE)
+    w[bad] <- 0.0
+  }
+  if (any(w < 0.0)) {
+    stop("`sample_weight` must contain non-negative values.", call. = FALSE)
+  }
+  list(weights = w, n_bad = n_bad)
+}
+
+
 #' Train a model using a specified backend
 #'
 #' \code{nm_train_model} is a high-level wrapper function that dispatches the training
@@ -25,6 +46,8 @@
 #' @param native_nan Logical. lightgbm only: pass missing/infinite
 #'        predictors as \code{NA} so the trees learn a default direction
 #'        (default \code{FALSE}, fill with 0).
+#' @param n_cores Integer or NULL. Optional CPU thread count for training
+#'        (lightgbm only). Default \code{NULL} selects threads adaptively.
 #'
 #' @return The trained model object from the specified backend.
 #'
@@ -51,7 +74,7 @@
 nm_train_model <- function(df, target = "value", covariates = NULL, model_config = NULL,
                            backend = "lightgbm", seed = 7654321, verbose = TRUE,
                            cache_dir = NULL, sample_weight = NULL,
-                           native_nan = FALSE) {
+                           native_nan = FALSE, n_cores = NULL) {
 
   log <- nm_get_logger("model.train")
 
@@ -110,7 +133,8 @@ nm_train_model <- function(df, target = "value", covariates = NULL, model_config
     model <- nm_train_lgb(
       df = df, target = target, covariates = covariates,
       model_config = model_config, seed = seed, verbose = verbose,
-      native_nan = native_nan, sample_weight = sample_weight
+      native_nan = native_nan, sample_weight = sample_weight,
+      n_cores = n_cores
     )
 
   } else {
@@ -180,6 +204,8 @@ nm_train_model <- function(df, target = "value", covariates = NULL, model_config
 #'        predictors as \code{NA} (default \code{FALSE}, fill with 0).
 #' @param local_time Logical. Compute calendar features in the timestamp's
 #'        own timezone instead of UTC. Default \code{FALSE}.
+#' @param n_cores Integer or NULL. Optional CPU thread count forwarded to
+#'        \code{\link{nm_train_model}}. Default \code{NULL}.
 #'
 #' @return A list containing `df_prep` (the processed data) and `model` (the trained model object).
 #'
@@ -219,7 +245,8 @@ nm_build_model <- function(df,
                            log_transform = FALSE,
                            sample_weight = NULL,
                            native_nan = FALSE,
-                           local_time = FALSE) {
+                           local_time = FALSE,
+                           n_cores = NULL) {
 
   log <- nm_get_logger("model.build")
   backend <- match.arg(backend, choices = c("lightgbm", "h2o"))
@@ -243,24 +270,33 @@ nm_build_model <- function(df,
 
   # Track optional sample weights across prepare's row filtering, dedup and
   # sorting. A named column must survive prepare as a column; a vector rides
-  # along in a temporary column and comes back as a vector.
+  # along in a temporary column and comes back as a vector. Clean non-finite
+  # weights before nm_prepare_data() can median-impute them.
   sw_forward <- sample_weight
   tmp_sw_col <- "__normet_sample_weight__"
   if (is.character(sample_weight) && length(sample_weight) == 1L) {
     if (!sample_weight %in% colnames(df)) {
       stop("sample_weight column '", sample_weight, "' not found in DataFrame.")
     }
+    cleaned <- .nm_clean_sample_weight(
+      df[[sample_weight]],
+      where = sprintf("column '%s'", sample_weight)
+    )
+    if (cleaned$n_bad > 0L || !is.numeric(df[[sample_weight]])) {
+      df <- as.data.frame(df)
+      df[[sample_weight]] <- cleaned$weights
+    }
     covariates_for_prep <- unique(c(covariates_for_prep, sample_weight))
   } else if (!is.null(sample_weight)) {
-    raw_sw <- suppressWarnings(as.numeric(sample_weight))
-    if (length(raw_sw) != nrow(df)) {
+    if (length(sample_weight) != nrow(df)) {
       stop(
-        "sample_weight length (", length(raw_sw), ") must match input df (",
+        "sample_weight length (", length(sample_weight), ") must match input df (",
         nrow(df), ")."
       )
     }
+    cleaned <- .nm_clean_sample_weight(sample_weight, where = "vector")
     df <- as.data.frame(df)
-    df[[tmp_sw_col]] <- raw_sw
+    df[[tmp_sw_col]] <- cleaned$weights
     covariates_for_prep <- c(covariates_for_prep, tmp_sw_col)
   }
 
@@ -323,7 +359,8 @@ nm_build_model <- function(df,
     verbose = verbose,
     cache_dir = cache_dir,
     sample_weight = sw_forward,
-    native_nan = native_nan
+    native_nan = native_nan,
+    n_cores = n_cores
   )
 
   if (verbose) log$info("Model training completed successfully.")

@@ -180,7 +180,7 @@ nm_scm <- function(df, date_col = "date", unit_col = "code", outcome_col = "poll
   m_treated <- rep(NA_real_, n_times)
   m_donors <- matrix(NA_real_, nrow = n_times, ncol = length(donors), dimnames = list(NULL, donors))
 
-  if (all(is.finite(Y_don)) && length(donors) >= 3) {
+  if (all(is.finite(Y_don)) && length(donors) >= 3L) {
     fit <- .nm_ridge_loo(X_donors, t(Y_don), alphas, newx)
     alpha_t <- fit$alpha
     m_treated <- fit$pred[1, ]
@@ -188,16 +188,23 @@ nm_scm <- function(df, date_col = "date", unit_col = "code", outcome_col = "poll
   } else {
     for (t in seq_len(n_times)) {
       mask <- is.finite(Y_don[t, ])
-      if (sum(mask) < 3) next
-      fit <- .nm_ridge_loo(X_donors[mask, , drop = FALSE], matrix(Y_don[t, mask], ncol = 1),
+      n_fin <- sum(mask)
+      if (n_fin == 0L) next
+      if (n_fin == 1L) {
+        y_hat <- as.numeric(Y_don[t, mask][1L])
+        alpha_t[t] <- NA_real_
+        m_treated[t] <- y_hat
+        m_donors[t, mask] <- y_hat
+        next
+      }
+      fit <- .nm_ridge_loo(X_donors[mask, , drop = FALSE], matrix(Y_don[t, mask], ncol = 1L),
         alphas, newx)
-      alpha_t[t] <- fit$alpha
-      m_treated[t] <- fit$pred[1, 1]
-      m_donors[t, ] <- fit$pred[-1, 1]
+      alpha_t[t] <- fit$alpha[1L]
+      m_treated[t] <- fit$pred[1L, 1L]
+      m_donors[t, ] <- fit$pred[-1L, 1L]
     }
   }
   alpha_map <- as.list(stats::setNames(alpha_t, as.character(unique_dates)))
-  alpha_map <- alpha_map[is.finite(alpha_t)]
 
   # --- 6. Residual Construction (De-biasing) ---
   # Observed Donors Matrix - Bias Donors Matrix
@@ -519,8 +526,10 @@ nm_mlscm <- function(df,
 #'        "sdid" (synthetic difference-in-differences, Arkhangelsky et al. 2021),
 #'        "abadie" (classic Abadie simplex SCM), "did" (difference-in-differences),
 #'        "mcnnm" (matrix completion with nuclear-norm minimisation),
-#'        "robust" (HSVT-denoised robust SCM, Amjad et al. 2018), or
-#'        "bayesian" (Bayesian SCM with posterior bands, nm_bayesian_scm).
+#'        "robust" (HSVT-denoised robust SCM, Amjad et al. 2018),
+#'        "bayesian" / "bayes" (Bayesian SCM with posterior bands, nm_bayesian_scm),
+#'        "deweathered" (two-stage deweathered SCM, nm_deweathered_scm), or
+#'        "transport" (transport-adjusted SCM, nm_transport_adjusted_scm).
 #' @param model_config List of model parameters (e.g. list(nfold=5)) passed to ML-SCM.
 #' @param n_cores Number of CPU cores.
 #' @param max_mem_size Maximum memory for H2O.
@@ -582,7 +591,7 @@ nm_run_scm <- function(df,
   extra_args <- list(...)
 
   # --- 6. Dispatch to backend ---
-  if (scm_backend == "bayesian") {
+  if (scm_backend %in% c("bayesian", "bayes")) {
     # nm_bayesian_scm's own arguments (dirichlet_alpha, draws, ...); it returns
     # the synthetic table with its posterior bands.
     if (verbose) {
@@ -594,6 +603,35 @@ nm_run_scm <- function(df,
       treated_unit = treated_unit, cutoff_date = cutoff_str, donors = donor_pool,
       verbose = verbose), extra_args)
     return(do.call(nm_bayesian_scm, args_list)$synthetic)
+  }
+
+  if (scm_backend %in% c("deweathered", "transport")) {
+    if (verbose) {
+      log$info("Running SCM | backend=%s | treated=%s | donors=%d | cutoff=%s",
+        scm_backend, treated_unit, length(donor_pool), cutoff_str)
+    }
+    if (scm_backend == "transport" && !("spillover_exposure" %in% names(extra_args))) {
+      stop("scm_backend='transport' needs spillover_exposure (a wide exposure frame or the name of a column in df).")
+    }
+    fn <- if (scm_backend == "deweathered") nm_deweathered_scm else nm_transport_adjusted_scm
+    args_list <- c(list(
+      df = df, date_col = date_col, unit_col = unit_col, outcome_col = outcome_col,
+      treated_unit = treated_unit, cutoff_date = cutoff_str, donors = donor_pool), extra_args)
+    fmls <- names(formals(fn))
+    if ("model_config" %in% fmls && !is.null(model_config) && is.null(args_list$model_config)) {
+      args_list$model_config <- model_config
+    }
+    if ("n_cores" %in% fmls && !is.null(n_cores) && is.null(args_list$n_cores)) {
+      args_list$n_cores <- n_cores
+    }
+    if ("verbose" %in% fmls) {
+      if (is.null(args_list$verbose)) args_list$verbose <- verbose
+    } else {
+      args_list$verbose <- NULL
+    }
+    out <- do.call(fn, args_list)
+    if (is.list(out) && "synthetic" %in% names(out)) return(out$synthetic)
+    return(out)
   }
 
   if (scm_backend == "scm") {
@@ -672,7 +710,7 @@ nm_run_scm <- function(df,
   }
 
   stop("Unsupported scm_backend: ", scm_backend,
-       ". Use 'scm', 'mlscm', 'ascm', 'sdid', 'abadie', 'did', 'mcnnm', 'robust', or 'bayesian'.")
+       ". Use 'scm', 'mlscm', 'ascm', 'sdid', 'abadie', 'did', 'mcnnm', 'robust', 'bayesian', 'bayes', 'deweathered', or 'transport'.")
 }
 
 

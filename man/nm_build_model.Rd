@@ -24,7 +24,8 @@ nm_build_model(
   log_transform = FALSE,
   sample_weight = NULL,
   native_nan = FALSE,
-  local_time = FALSE
+  local_time = FALSE,
+  n_cores = NULL
 )
 }
 \arguments{
@@ -91,6 +92,9 @@ predictors as \code{NA} (default \code{FALSE}, fill with 0).}
 
 \item{local_time}{Logical. Compute calendar features in the timestamp's
 own timezone instead of UTC. Default \code{FALSE}.}
+
+\item{n_cores}{Integer or NULL. Optional CPU thread count forwarded to
+\code{\link{nm_train_model}}. Default \code{NULL}.}
 }
 \value{
 A list containing \code{df_prep} (the processed data) and \code{model} (the trained model object).

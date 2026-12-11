@@ -409,8 +409,7 @@ nm_read_table <- function(path, ...) {
     v <- as.numeric(values)
     fin <- v[is.finite(v)]
     if (!length(fin)) {
-      return(list(time = rep(NA_real_, length(v)), aware = rep(FALSE, length(v)),
-                  how = "as written"))
+      stop("the numeric column has no finite numbers", call. = FALSE)
     }
     lo <- min(fin)
     hi <- max(fin)
@@ -424,7 +423,7 @@ nm_read_table <- function(path, ...) {
       return(list(time = as.numeric(t), aware = none, how = "as YYYYMMDDHH"))
     }
     if (lo >= 1e12 && hi < 1e13) return(list(time = v / 1000, aware = none, how = "as Unix milliseconds"))
-    if (lo >= 1e8 && hi < 1e10) return(list(time = v, aware = none, how = "as Unix seconds"))
+    if (lo >= 1e6 && hi < 1e10) return(list(time = v, aware = none, how = "as Unix seconds"))
     if (lo >= 2e4 && hi <= 8e4) {
       origin <- as.numeric(as.POSIXct("1899-12-30", tz = "UTC"))
       return(list(time = origin + v * 86400, aware = none, how = "as Excel serial days"))
@@ -453,7 +452,7 @@ nm_read_table <- function(path, ...) {
 
 #' Parse one column of times, in whichever form they are written
 #'
-#' Numbers are read by their size: Unix seconds (1e8 to 1e10) or milliseconds (1e12 to
+#' Numbers are read by their size: Unix seconds (1e6 to 1e10) or milliseconds (1e12 to
 #' 1e13), Excel serial days (20 000 to 80 000, from 1899-12-30), 20200131 and
 #' 2020013113 as dates and hours. Text is read value by value (ISO 8601 with a `T` or a
 #' space, `/`, `.` or `-` between the parts, month names, AM/PM, CJK-written dates);

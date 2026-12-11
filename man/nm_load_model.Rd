@@ -13,9 +13,16 @@ nm_load_model(
 )
 }
 \arguments{
-\item{path}{A string specifying the directory path where the model is saved.}
+\item{path}{A string specifying either the directory path where the model is
+saved or the direct path to the model file itself.}
 
-\item{filename}{A string specifying the filename of the saved model.}
+\item{filename}{A string specifying the filename of the saved model when
+\code{path} is a directory, or \code{NULL} to discover a single
+\code{.rds}/\code{.txt} model file in the directory. When the default
+\code{"automl"} file is absent and the directory holds a single
+\code{.rds}/\code{.txt} model file, that file is discovered
+automatically; multiple candidates raise an error. Ignored when
+\code{path} is a file.}
 
 \item{backend}{A string specifying the model backend: 'lightgbm' (default) or 'h2o'.}
 

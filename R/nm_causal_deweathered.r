@@ -341,7 +341,8 @@ NULL
 #'   \item{confidence_level, scm_backend, deweather_method}{The settings
 #'     used.}
 #'   \item{unit_diagnostics}{One row per unit: role, observation count, mean
-#'     observed and deweathered values, median \code{mc_se}.}
+#'     observed and deweathered values, median \code{mc_se}, and
+#'     \code{uncertainty_basis}.}
 #' }
 #'
 #' @examples
@@ -491,6 +492,7 @@ nm_deweathered_scm <- function(df, date_col = "date", unit_col = "ID",
       mean_observed = .nm_dw_nan_mean(obs_vals),
       mean_deweathered = .nm_dw_nan_mean(est_vals),
       median_mc_se = .nm_dw_nan_median(mc_se_vals),
+      uncertainty_basis = "mc_weather_resampling",
       stringsAsFactors = FALSE
     )
   }
@@ -707,11 +709,14 @@ print.nm_deweathered_scm_result <- function(x, ...) {
     exp_val <- suppressWarnings(as.numeric(work[[spillover_exposure]]))
     exp_units <- unique(exp_unit)
     exp_dates <- sort(unique(exp_date))
-    mat <- matrix(0, nrow = length(exp_dates), ncol = length(exp_units),
+    mat <- matrix(NA_real_, nrow = length(exp_dates), ncol = length(exp_units),
       dimnames = list(as.character(exp_dates), exp_units))
     if (length(exp_val) > 0L) {
       agg <- stats::aggregate(exp_val, by = list(date = exp_date, unit = exp_unit),
-        FUN = function(z) mean(z, na.rm = TRUE))
+        FUN = function(z) {
+          z <- z[is.finite(z)]
+          if (length(z) == 0L) NA_real_ else mean(z)
+        })
       pos <- cbind(match(agg$date, exp_dates), match(agg$unit, exp_units))
       mat[pos] <- agg$x
     }
@@ -736,7 +741,10 @@ print.nm_deweathered_scm_result <- function(x, ...) {
   storage.mode(mat) <- "double"
   # Duplicate dates are averaged, as the long-column form is.
   if (anyDuplicated(exp_dates)) {
-    agg <- stats::aggregate(mat, by = list(date = exp_dates), FUN = mean, na.rm = TRUE)
+    agg <- stats::aggregate(mat, by = list(date = exp_dates), FUN = function(z) {
+      z <- z[is.finite(z)]
+      if (length(z) == 0L) NA_real_ else mean(z)
+    })
     exp_dates <- agg$date
     mat <- as.matrix(agg[, setdiff(names(agg), "date"), drop = FALSE])
   }
@@ -875,9 +883,9 @@ nm_transport_adjusted_scm <- function(df, date_col = "date", unit_col = "ID",
   for (d_u in resolved_donors) {
     if (!d_u %in% expo$units) next
     col <- expo$mat[, match(d_u, expo$units)]
-    col_aligned <- col[exp_pos]
-    col_aligned[!is.finite(col_aligned)] <- 0
-    exp_aligned[, d_u] <- col_aligned
+    # Preserve NA exposures during gamma estimation; zero-fill only when
+    # subtracting spillover_adjustment below.
+    exp_aligned[, d_u] <- col[exp_pos]
   }
 
   scm_kw <- if (is.null(scm_kwargs)) list() else as.list(scm_kwargs)
@@ -951,8 +959,8 @@ nm_transport_adjusted_scm <- function(df, date_col = "date", unit_col = "ID",
     t_denom <- rowSums(ifelse(fin, F_w^2, 0))
     ok_t <- t_denom > 1e-12
     if (sum(ok_t) >= 3L) {
-      mean_denom <- mean(t_denom)
-      psi <- t_scores / max(mean_denom, 1e-12)
+      mean_denom <- mean(t_denom[ok_t])
+      psi <- t_scores[ok_t] / max(mean_denom, 1e-12)
       gamma_se <- .nm_newey_west_se_mean(psi)$se
       gamma_p <- 2 * (1 - stats::pnorm(abs(gamma) / max(gamma_se, 1e-12)))
     } else {
@@ -1000,7 +1008,9 @@ nm_transport_adjusted_scm <- function(df, date_col = "date", unit_col = "ID",
       as.numeric(ts_panel$mat[, resolved_donors, drop = FALSE] %*% w_vec)
   }
   is_post_syn <- as.numeric(post_mask)
-  spillover_component <- as.numeric(exp_aligned %*% w_vec) * gamma * is_post_syn
+  exp_for_spill <- exp_aligned
+  exp_for_spill[!is.finite(exp_for_spill)] <- 0
+  spillover_component <- as.numeric(exp_for_spill %*% w_vec) * gamma * is_post_syn
   syn_debiased <- syn_naive_ts - spillover_component
   eff_naive <- obs_arr - syn_naive_ts
   eff_debiased <- obs_arr - syn_debiased

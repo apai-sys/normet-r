@@ -2,11 +2,11 @@
 % Please edit documentation in R/nm_norm_normalise_engine.r
 \name{.nm_back_transform_values}
 \alias{.nm_back_transform_values}
-\title{Invert log1p with an Optional Duan Smearing Multiplier}
+\title{Invert log1p with an Optional Duan Smearing Multiplier (Floored at Zero)}
 \usage{
 .nm_back_transform_values(z, smearing_factor = 1)
 }
 \description{
-Invert log1p with an Optional Duan Smearing Multiplier
+Invert log1p with an Optional Duan Smearing Multiplier (Floored at Zero)
 }
 \keyword{internal}

@@ -106,7 +106,43 @@ test_that("nm_normalise_ox_invariant conserves odd oxygen and reallocates titrat
 
   expect_equal(nrow(res$ox_result), nrow(sp))
   expect_equal(nrow(res$nox_result), nrow(sp))
+  # Exact constituent mass sums even under ug_m3.
+  expect_equal(sp$Ox_observed, sp$O3_observed + sp$NO2_observed, tolerance = 1e-12)
+  expect_equal(sp$Ox_normalised, sp$O3_normalised + sp$NO2_normalised, tolerance = 1e-12)
+  expect_equal(sp$NOx_observed, sp$NO2_observed + sp$NO_observed, tolerance = 1e-12)
+  expect_equal(sp$NOx_normalised, sp$NO2_normalised + sp$NO_normalised, tolerance = 1e-12)
+  # Direct frame diagnostic is zero to round-off and rises on perturbation.
+  expect_equal(nm_ox_conservation_error(sp, units = res$unit), 0, tolerance = 1e-15)
+  perturbed <- sp
+  perturbed$O3_normalised <- perturbed$O3_normalised + 1.0
+  expect_gt(nm_ox_conservation_error(perturbed, units = res$unit), 1e-8)
   expect_output(print.nm_ox_invariant_result(res), "nm_ox_invariant_result")
+})
+
+test_that("nm_ox_conservation_error flags O3-equivalent Ox and perturbations", {
+  o3 <- rep(40.0, 4)
+  no2 <- rep(20.0, 4)
+  ox_o3_eq <- (o3 / 48.0 + no2 / 46.0055) * 48.0
+  frame <- data.frame(
+    O3_normalised = o3,
+    NO2_normalised = no2,
+    Ox_normalised = ox_o3_eq
+  )
+  gap_ug <- abs(ox_o3_eq[1] - (o3[1] + no2[1]))
+  expect_gt(gap_ug, 0.5)
+  err <- nm_ox_conservation_error(frame, units = "ug_m3")
+  expect_equal(err, gap_ug / 48.0e6, tolerance = 1e-12)
+  expect_gt(err, 1e-8)
+
+  # Exact constituent sum closes to zero; perturbing a constituent raises it.
+  frame$Ox_normalised <- o3 + no2
+  expect_equal(nm_ox_conservation_error(frame, units = "ug_m3"), 0)
+  frame$O3_normalised <- frame$O3_normalised * 1.01
+  expect_gt(nm_ox_conservation_error(frame, units = "ug_m3"), 1e-9)
+
+  # Validation of bad inputs.
+  expect_error(nm_ox_conservation_error(frame, units = "ppm"), "units")
+  expect_error(nm_ox_conservation_error(data.frame(O3_normalised = 1)), "NO2_normalised")
 })
 
 test_that("NO-absent fallback sets NOx = NO2 and string dates coerce", {

@@ -17,7 +17,10 @@ nm_harmonic_evaluate(
   block_hours = 24L,
   random_state = 7654321,
   date_col = "date",
-  value_col = "value"
+  value_col = "value",
+  residual_carryover = FALSE,
+  carryover_min_phi = 0.2,
+  carryover_window = 6L
 )
 
 \method{as.data.frame}{nm_harmonic_result}(x, row.names = NULL, optional = FALSE, ...)
@@ -48,6 +51,18 @@ window; defaults to \code{train_end_date}.}
 \item{random_state}{Random seed for the bootstrap.}
 
 \item{date_col, value_col}{Column names in \code{full_series}.}
+
+\item{residual_carryover}{Logical. When \code{TRUE}, carry the decaying
+AR(1) pre-intervention residual anomaly into the post-intervention
+BAU baseline (and bounds) when the pre-intervention lag-1
+autocorrelation is at least \code{carryover_min_phi}. Default
+\code{FALSE}.}
+
+\item{carryover_min_phi}{Numeric. Minimum lag-1 residual autocorrelation
+required to apply \code{residual_carryover}. Default 0.2.}
+
+\item{carryover_window}{Integer. Trailing pre-intervention residual window
+averaged to form the initial carryover offset. Default 6.}
 
 \item{x}{The result of \code{\link{nm_harmonic_evaluate}}.}
 

@@ -6,8 +6,43 @@
 #' @keywords internal
 .nm_format_quantile_name <- function(q) {
   q <- as.numeric(q)
-  if (q < 0 || q > 1) stop("Quantile must be in [0,1]: got ", q)
+  if (length(q) != 1L || is.na(q) || !is.finite(q) || q < 0 || q > 1) {
+    stop("Quantile must be in [0,1]: got ", q)
+  }
   sprintf("q%03d", round(q * 1000))
+}
+
+#' Format a Vector of Quantiles as Column Names, Refusing Collisions
+#'
+#' Mirrors normet-py's \code{_quantile_column_names}: quantile column names keep
+#' three decimals of a percent (\code{q025}, \code{q500}, \code{q975}), so two
+#' distinct quantiles closer than 0.001 apart can format to the same column.
+#' Refuses collisions upfront instead of silently dropping a requested band.
+#'
+#' @keywords internal
+.nm_quantile_column_names <- function(quantiles) {
+  qs <- as.numeric(quantiles)
+  names_out <- character(length(qs))
+  seen <- list()
+  for (i in seq_along(qs)) {
+    q <- qs[i]
+    nm <- .nm_format_quantile_name(q)
+    prev <- seen[[nm]]
+    if (!is.null(prev) && !identical(prev, q)) {
+      stop(sprintf(
+        paste0(
+          "Quantiles %s and %s both format to the column name '%s' ",
+          "(quantile names keep three decimals of a percent). ",
+          "Request quantiles at least 0.001 apart -- e.g. 0.05 and 0.06 ",
+          "rather than 0.05 and 0.0501 -- or ask for one of them."
+        ),
+        format(prev), format(q), nm
+      ))
+    }
+    seen[[nm]] <- q
+    names_out[i] <- nm
+  }
+  names_out
 }
 
 
@@ -226,22 +261,26 @@ nm_normalise <- function(df, model, verbose = TRUE, cache_dir = NULL, log_transf
 
   # Validate before the cache lookup: a cached entry written while a markov
   # call without a usable block length was accepted must not bypass the
-  # refusal the engine now gives.
+  # refusal the engine now gives, and colliding quantiles fail upfront.
+  dots_early <- list(...)
   block_mode <- .nm_block_mode(block_mode)
-  .nm_validate_markov_blocks(block_mode, list(...)$block_hours)
+  .nm_validate_markov_blocks(block_mode, dots_early$block_hours)
+  if (!is.null(dots_early$return_quantiles) && length(dots_early$return_quantiles) > 0L) {
+    .nm_quantile_column_names(dots_early$return_quantiles)
+  }
 
   # --- 0. Optional Cache Check ---
   cache_key <- NULL
   if (!is.null(cache_dir)) {
-    dots <- list(...)
+    dots <- dots_early
     resample_vars <- dots$resample_vars
     resample_pool <- if (!is.null(dots$resample_df)) dots$resample_df else df
     # sort(): nm_dataframe_hash() serialises the selected columns via as.list(),
     # which carries column order, so an unsorted selection makes the same set of
     # columns hash differently. Canonicalising here is what actually lets a
     # reordered call hit the cache -- sorting the argument list alone (below) is
-    # not enough.
-    key_cols <- sort(intersect(unique(c(resample_vars, "value", "date")), colnames(df)))
+    # not enough. Include "set" when present: smearing chooses residuals by split.
+    key_cols <- sort(intersect(unique(c(resample_vars, "value", "date", "set")), colnames(df)))
     # Strata and conditional filters change which pool rows are eligible, so
     # their columns (and a pool's own dates, when month/season are derived
     # from them) join the pool hash. `date` joins only when it is needed.
@@ -845,7 +884,7 @@ nm_normalise_auto <- function(df, model, resample_vars = NULL,
     # === Step C: Check Convergence ===
     if (n_batches >= 2) {
       mean_bm <- accumulator_dt$sum_bm / n_batches
-      cum_mean <- if (is_log_geom_auto) expm1(mean_bm) else mean_bm
+      cum_mean <- if (is_log_geom_auto) pmax(expm1(mean_bm), 0) else mean_bm
       current_global_mean <- mean(cum_mean, na.rm = TRUE)
 
       if (convergence_metric == "series") {
@@ -897,7 +936,7 @@ nm_normalise_auto <- function(df, model, resample_vars = NULL,
     } else {
       mean_bm <- accumulator_dt$sum_bm / n_batches
       prev_global_mean <- mean(
-        if (is_log_geom_auto) expm1(mean_bm) else mean_bm, na.rm = TRUE
+        if (is_log_geom_auto) pmax(expm1(mean_bm), 0) else mean_bm, na.rm = TRUE
       )
     }
 
@@ -910,7 +949,7 @@ nm_normalise_auto <- function(df, model, resample_vars = NULL,
 
   # --- 3. Finalize ---
   mean_final <- accumulator_dt$sum_bm / n_batches
-  accumulator_dt[, normalised := if (is_log_geom_auto) expm1(mean_final) else mean_final]
+  accumulator_dt[, normalised := if (is_log_geom_auto) pmax(expm1(mean_final), 0) else mean_final]
   if (is_log) accumulator_dt[, observed := expm1(observed)]
 
   # Return standardized format

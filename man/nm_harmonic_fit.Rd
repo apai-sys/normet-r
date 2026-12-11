@@ -23,7 +23,7 @@ timestamps.}
 \item{validation_split_date}{Optional timestamp. When the baseline has at
 least 3 points before it and 1 at or after it, that tail is held
 out to measure \code{validation_bias_pct} and
-\code{validation_rmse}, then the final fit uses all points.}
+\code{validation_rmse}, then the final fit uses all finite points.}
 
 \item{covariates}{Optional data.frame of covariates with a timestamp
 column (or timestamp rownames).}
@@ -40,8 +40,8 @@ statistics, coefficients and training matrices.
 }
 \description{
 Fits the specification from \code{\link{nm_harmonic_counterfactual}} on
-pre-intervention baseline data. Missing values are linearly interpolated
-(edges carried by the nearest value). An optional pre-intervention
+pre-intervention baseline data. Missing target values are excluded from
+the fit (never linearly interpolated). An optional pre-intervention
 validation split measures out-of-sample bias on a held-out tail before
-the final model is refit on the whole baseline.
+the final model is refit on all finite baseline observations.
 }

@@ -1812,6 +1812,16 @@ nm_cluster_trajectories <- function(endpoints, n_clusters = NULL,
     # Receptor first: age_h descending (NA ages sort last, as in pandas).
     gs <- grp[order(-.nm_as_numeric(grp$age_h)), , drop = FALSE]
     rownames(gs) <- NULL
+    # Drop off-domain endpoints without finite coordinates before requiring
+    # at least two points per trajectory (HYSPLIT writes NA outside its grid).
+    located <- is.finite(.nm_as_numeric(gs$lat)) & is.finite(.nm_as_numeric(gs$lon))
+    if (z_scale > 0) {
+      located <- located & is.finite(.nm_as_numeric(gs$height))
+    }
+    if (!all(located)) {
+      gs <- gs[located, , drop = FALSE]
+      rownames(gs) <- NULL
+    }
     if (nrow(gs) < 2L) next
     ages <- .nm_as_numeric(gs$age_h)
     if (!all(is.finite(ages))) next

@@ -81,13 +81,19 @@ NULL
 #
 # @noRd
 .nm_cosine_diss <- function(mat) {
+  n <- nrow(mat)
   norms <- sqrt(rowSums(mat^2))
   nz <- norms > 0
-  sims <- matrix(0, nrow = nrow(mat), ncol = ncol(mat))
+  sims <- matrix(0, nrow = n, ncol = n)
   if (any(nz)) {
-    sims[nz, , drop = FALSE] <- mat[nz, , drop = FALSE] %*% t(mat) / outer(norms[nz], norms)
+    unit <- mat[nz, , drop = FALSE] / norms[nz]
+    sims[nz, nz] <- tcrossprod(unit)
   }
-  stats::as.dist(1 - sims)
+  sims[] <- pmin(pmax(sims, -1), 1)
+  diss <- 1 - sims
+  diss[diss < 0] <- 0
+  diag(diss) <- 0
+  stats::as.dist(diss)
 }
 
 

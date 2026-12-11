@@ -620,3 +620,132 @@ test_that("nm_normalise_auto agrees across batch sizes for every log back-transf
     expect_equal(mean(r10$res$normalised), mean(r20$res$normalised), tolerance = 0.05)
   }
 })
+
+
+test_that("log1p back-transforms floor negative predictions at zero across all paths", {
+  bt <- normet:::.nm_back_transform_values
+  expect_equal(bt(c(-0.5, -0.01, 0, log(2))), c(0, 0, 0, 1), tolerance = 1e-12)
+  expect_equal(bt(c(-1.0, NA_real_, 0.5), smearing_factor = 1.1),
+    c(0, NA_real_, 1.1 * exp(0.5) - 1), tolerance = 1e-12)
+
+  n <- 12L
+  df <- data.frame(
+    date = nm_hour_dates(n),
+    value = log1p(rep(0.2, n)),
+    w = seq(-2, -0.2, length.out = n)
+  )
+  # Predictor returns negative log1p values everywhere near zero
+  neg_pred <- function(newdata) -0.4 + 0.05 * newdata$w
+
+  for (bt_mode in c("geometric", "arithmetic", "smearing")) {
+    extra <- if (bt_mode == "smearing") list(smearing_factor = 1.05) else list()
+    res <- do.call(nm_engine, c(list(
+      df = df, predict_fn = neg_pred, predictors = "w",
+      resample_vars = "w", n_samples = 6, seed = 4,
+      log_transform = TRUE, back_transform = bt_mode,
+      return_quantiles = c(0.1, 0.5, 0.9), paired = "additive"
+    ), extra))
+    expect_true(all(res$normalised >= 0))
+    expect_true(all(res$factual >= 0))
+    expect_true(all(res$q100 >= 0 & res$q500 >= 0 & res$q900 >= 0))
+
+    # aggregate = FALSE wide table floors every seed column at zero
+    wide <- do.call(nm_engine, c(list(
+      df = df, predict_fn = neg_pred, predictors = "w",
+      resample_vars = "w", n_samples = 4, seed = 4,
+      aggregate = FALSE, log_transform = TRUE, back_transform = bt_mode
+    ), extra))
+    seed_cols <- setdiff(colnames(wide), c("date", "observed"))
+    for (sc in seed_cols) {
+      expect_true(all(wide[[sc]] >= 0))
+    }
+  }
+
+  # Single-pass (no resampled variables) path also floors at zero
+  sp <- nm_engine(
+    df = df, predict_fn = neg_pred, predictors = "w",
+    resample_vars = character(0), n_samples = 4, seed = 4,
+    log_transform = TRUE, back_transform = "geometric",
+    return_quantiles = c(0.2, 0.8), paired = "additive"
+  )
+  expect_true(all(sp$normalised >= 0))
+  expect_true(all(sp$factual >= 0))
+  expect_true(all(sp$q200 >= 0 & sp$q800 >= 0))
+})
+
+
+test_that("colliding quantile column names are rejected upfront", {
+  qnames <- normet:::.nm_quantile_column_names
+  expect_equal(qnames(c(0.025, 0.5, 0.975)), c("q025", "q500", "q975"))
+  expect_equal(qnames(c(0.5, 0.5)), c("q500", "q500"))
+  expect_error(qnames(c(0.05, 0.0501)), "0\\.05.*0\\.0501.*q050")
+
+  df <- data.frame(date = nm_hour_dates(10), value = 1:10, w = 1:10)
+  called <- FALSE
+  expect_error(
+    nm_engine(
+      df, function(nd) { called <<- TRUE; nd$w }, "w",
+      resample_vars = "w", n_samples = 2, return_quantiles = c(0.05, 0.0501)
+    ),
+    "q050"
+  )
+  expect_false(called)
+})
+
+
+test_that("conditional_on carries non-covariate columns from df onto the default pool", {
+  n <- 30L
+  df <- data.frame(
+    date = nm_hour_dates(n),
+    value = seq_len(n),
+    w = c(rep(10, 15), rep(100, 15)),
+    site_type = c(rep("urban", 15), rep("rural", 15)),
+    stringsAsFactors = FALSE
+  )
+  # Model predictor is only `w`; `site_type` is not a covariate.
+  res <- nm_engine(
+    df, function(nd) nd$w, "w",
+    resample_vars = "w", n_samples = 8, seed = 7,
+    conditional_on = list(site_type = "urban")
+  )
+  expect_equal(res$normalised, rep(10, n), tolerance = 1e-12)
+
+  # When an explicit resample_df is supplied without the column, it errors clearly.
+  expect_error(
+    nm_engine(
+      df, function(nd) nd$w, "w",
+      resample_vars = "w", resample_df = df[, c("date", "w")],
+      n_samples = 4, conditional_on = list(site_type = "urban")
+    ),
+    "site_type"
+  )
+})
+
+
+test_that(".nm_draw_rows refuses replace = FALSE when pool is shorter than frame", {
+  err <- tryCatch(
+    normet:::.nm_draw_rows(0, 42, n_pool = 5L, n_rows = 12L, replace = FALSE),
+    error = function(e) e
+  )
+  expect_s3_class(err, "nm_config_error")
+  expect_match(conditionMessage(err), "5")
+  expect_match(conditionMessage(err), "12")
+
+  df <- data.frame(
+    date = nm_hour_dates(12),
+    value = seq_len(12),
+    w = seq_len(12),
+    tag = c(rep("keep", 5), rep("drop", 7)),
+    stringsAsFactors = FALSE
+  )
+  err_eng <- tryCatch(
+    nm_engine(
+      df, function(nd) nd$w, "w",
+      resample_vars = "w", n_samples = 2, replace = FALSE,
+      conditional_on = list(tag = "keep")
+    ),
+    error = function(e) e
+  )
+  expect_s3_class(err_eng, "nm_config_error")
+  expect_match(conditionMessage(err_eng), "5.*12")
+})

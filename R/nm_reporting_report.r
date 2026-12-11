@@ -8,6 +8,17 @@
 
 NULL
 
+.NM_EM_DASH <- "\u2014"
+
+.NM_IMAGE_MIME <- c(
+  png  = "image/png",
+  jpg  = "image/jpeg",
+  jpeg = "image/jpeg",
+  svg  = "image/svg+xml",
+  gif  = "image/gif",
+  webp = "image/webp"
+)
+
 .nm_html_escape <- function(x) {
   x <- as.character(x)
   x <- gsub("&", "&amp;", x, fixed = TRUE)
@@ -19,19 +30,76 @@ NULL
 }
 
 .nm_format_cell <- function(v) {
-  if (length(v) == 0 || is.na(v)) return(NA_character_)
-  if (is.numeric(v)) return(formatC(v, digits = 4, format = "g"))
-  as.character(v)
+  if (is.null(v) || length(v) == 0L) return(NA_character_)
+  if (length(v) == 1L && is.na(v)) return(NA_character_)
+  if (is.logical(v)) return(as.character(v))
+  if (inherits(v, "POSIXt")) return(format(v, "%Y-%m-%d %H:%M:%S"))
+  if (inherits(v, "Date")) return(as.character(v))
+  if (is.numeric(v)) {
+    if (length(v) == 1L && is.nan(v)) return(NA_character_)
+    return(formatC(v, digits = 4, format = "g"))
+  }
+  paste(as.character(v), collapse = ", ")
+}
+
+.nm_fmt_meta <- function(val) {
+  if (is.null(val) || length(val) == 0L) return(.NM_EM_DASH)
+  if (length(val) == 1L) {
+    if (is.na(val)) return(.NM_EM_DASH)
+    s <- as.character(val)
+    if (!nzchar(s)) return(.NM_EM_DASH)
+    return(s)
+  }
+  parts <- vapply(val, function(v) {
+    if (is.null(v) || length(v) == 0L || is.na(v)) {
+      .NM_EM_DASH
+    } else {
+      s <- as.character(v)
+      if (!nzchar(s)) .NM_EM_DASH else s
+    }
+  }, character(1))
+  s <- paste(parts, collapse = ", ")
+  if (!nzchar(s)) .NM_EM_DASH else s
 }
 
 .nm_meta_get <- function(meta, key) {
-  val <- meta[[key]]
-  if (is.null(val) || length(val) == 0) return("-")
-  paste(as.character(val), collapse = ", ")
+  .nm_fmt_meta(meta[[key]])
+}
+
+# Preserve names on named atomic vectors so JSON renders {"D1": 0.6} rather than [0.6].
+.nm_json_prepare <- function(obj) {
+  if (is.atomic(obj) && !is.null(obj) && !is.null(names(obj)) && length(obj) > 0L) {
+    return(lapply(as.list(obj), .nm_json_prepare))
+  }
+  if (is.list(obj) && !is.data.frame(obj)) {
+    return(lapply(obj, .nm_json_prepare))
+  }
+  .coerce_json_safe(obj)
+}
+
+.nm_json_or_repr <- function(obj) {
+  tryCatch(
+    list(
+      lang = "json",
+      text = as.character(jsonlite::toJSON(.nm_json_prepare(obj), pretty = TRUE, auto_unbox = TRUE))
+    ),
+    error = function(e) {
+      list(
+        lang = "text",
+        text = paste(utils::capture.output(print(obj)), collapse = "\n")
+      )
+    }
+  )
+}
+
+.nm_is_report_scalar <- function(val) {
+  if (is.null(val)) return(TRUE)
+  is.atomic(val) && !is.matrix(val) && length(val) <= 1L && is.null(names(val))
 }
 
 .nm_df_table_html <- function(df, max_rows = 12) {
-  if (!is.data.frame(df) || nrow(df) == 0) return("<p><em>(empty)</em></p>")
+  if (!is.data.frame(df)) return(.nm_result_html(df, max_rows = max_rows))
+  if (nrow(df) == 0L) return("<p><em>(empty)</em></p>")
 
   head_df <- utils::head(df, max_rows)
   cols <- colnames(head_df)
@@ -40,8 +108,7 @@ NULL
   row_html <- vapply(seq_len(nrow(head_df)), function(i) {
     cells <- vapply(cols, function(col) {
       val <- .nm_format_cell(head_df[[col]][[i]])
-      if (is.na(val)) val <- "&mdash;"
-      .nm_html_escape(val)
+      if (is.na(val)) .NM_EM_DASH else .nm_html_escape(val)
     }, character(1))
     paste0("<tr>", paste0("<td>", cells, "</td>", collapse = ""), "</tr>")
   }, character(1))
@@ -52,8 +119,61 @@ NULL
   )
 }
 
+.nm_render_html_leaf <- function(val, max_rows = 12) {
+  if (is.null(val)) return("<p><em>(empty)</em></p>")
+  if (is.data.frame(val)) return(.nm_df_table_html(val, max_rows = max_rows))
+  if (is.matrix(val)) return(.nm_df_table_html(as.data.frame(val), max_rows = max_rows))
+  if (is.list(val) || (is.atomic(val) && !is.null(names(val)))) {
+    return(.nm_json_pre(val))
+  }
+  if (is.atomic(val)) {
+    if (length(val) == 0L) return("<p><em>(empty)</em></p>")
+    return(.nm_df_table_html(data.frame(value = val, stringsAsFactors = FALSE), max_rows = max_rows))
+  }
+  txt <- paste(utils::capture.output(print(val)), collapse = "\n")
+  paste0("<pre class=\"nm-meta\">", .nm_html_escape(txt), "</pre>")
+}
+
+.nm_result_html <- function(result, max_rows = 12) {
+  if (is.null(result)) return("<p><em>(empty)</em></p>")
+  if (is.data.frame(result)) return(.nm_df_table_html(result, max_rows = max_rows))
+  if (is.list(result) && !is.null(names(result)) && any(nzchar(names(result)))) {
+    if (length(result) == 0L) return("<p><em>(empty)</em></p>")
+    parts <- character(0)
+    kv_buf <- character(0)
+    flush_kv <- function() {
+      if (length(kv_buf) > 0L) {
+        parts <<- c(parts, paste0("<dl class=\"kv\">\n", paste(kv_buf, collapse = "\n"), "\n</dl>"))
+        kv_buf <<- character(0)
+      }
+    }
+    nms <- names(result)
+    for (i in seq_along(result)) {
+      key <- if (nzchar(nms[i])) nms[i] else sprintf("[[%d]]", i)
+      val <- result[[i]]
+      if (.nm_is_report_scalar(val)) {
+        kv_buf <- c(
+          kv_buf,
+          sprintf("<dt>%s</dt><dd>%s</dd>",
+                  .nm_html_escape(key), .nm_html_escape(.nm_fmt_meta(val)))
+        )
+      } else {
+        flush_kv()
+        parts <- c(
+          parts,
+          sprintf("<h3>%s</h3>\n%s", .nm_html_escape(key), .nm_render_html_leaf(val, max_rows))
+        )
+      }
+    }
+    flush_kv()
+    return(paste(parts, collapse = "\n"))
+  }
+  .nm_render_html_leaf(result, max_rows = max_rows)
+}
+
 .nm_df_table_md <- function(df, max_rows = 12) {
-  if (!is.data.frame(df) || nrow(df) == 0) return("*(empty)*")
+  if (!is.data.frame(df)) return(.nm_result_md(df, max_rows = max_rows))
+  if (nrow(df) == 0L) return("*(empty)*")
 
   head_df <- utils::head(df, max_rows)
   cols <- colnames(head_df)
@@ -63,7 +183,11 @@ NULL
   rows <- vapply(seq_len(nrow(head_df)), function(i) {
     vals <- vapply(cols, function(col) {
       val <- .nm_format_cell(head_df[[col]][[i]])
-      if (is.na(val)) "NA" else val
+      if (is.na(val)) {
+        .NM_EM_DASH
+      } else {
+        gsub("\n", " ", gsub("|", "\\|", val, fixed = TRUE), fixed = TRUE)
+      }
     }, character(1))
     paste0("| ", paste(vals, collapse = " | "), " |")
   }, character(1))
@@ -71,11 +195,54 @@ NULL
   paste(c(header, align, rows), collapse = "\n")
 }
 
+.nm_render_md_leaf <- function(val, max_rows = 12) {
+  if (is.null(val)) return("*(empty)*")
+  if (is.data.frame(val)) return(.nm_df_table_md(val, max_rows = max_rows))
+  if (is.matrix(val)) return(.nm_df_table_md(as.data.frame(val), max_rows = max_rows))
+  if (is.list(val) || (is.atomic(val) && !is.null(names(val)))) {
+    res <- .nm_json_or_repr(val)
+    return(paste(c(paste0("```", res$lang), res$text, "```"), collapse = "\n"))
+  }
+  if (is.atomic(val)) {
+    if (length(val) == 0L) return("*(empty)*")
+    return(.nm_df_table_md(data.frame(value = val, stringsAsFactors = FALSE), max_rows = max_rows))
+  }
+  txt <- paste(utils::capture.output(print(val)), collapse = "\n")
+  paste(c("```text", txt, "```"), collapse = "\n")
+}
+
+.nm_result_md <- function(result, max_rows = 12) {
+  if (is.null(result)) return("*(empty)*")
+  if (is.data.frame(result)) return(.nm_df_table_md(result, max_rows = max_rows))
+  if (is.list(result) && !is.null(names(result)) && any(nzchar(names(result)))) {
+    if (length(result) == 0L) return("*(empty)*")
+    lines <- character(0)
+    in_bullets <- FALSE
+    nms <- names(result)
+    for (i in seq_along(result)) {
+      key <- if (nzchar(nms[i])) nms[i] else sprintf("[[%d]]", i)
+      val <- result[[i]]
+      if (.nm_is_report_scalar(val)) {
+        lines <- c(lines, sprintf("- **%s**: `%s`", key, .nm_fmt_meta(val)))
+        in_bullets <- TRUE
+      } else {
+        if (in_bullets) {
+          lines <- c(lines, "")
+          in_bullets <- FALSE
+        }
+        lines <- c(lines, paste0("### ", key), "", .nm_render_md_leaf(val, max_rows), "")
+      }
+    }
+    if (length(lines) > 0L && identical(lines[length(lines)], "")) {
+      lines <- lines[-length(lines)]
+    }
+    return(paste(lines, collapse = "\n"))
+  }
+  .nm_render_md_leaf(result, max_rows = max_rows)
+}
+
 .nm_json_pre <- function(obj) {
-  s <- tryCatch(
-    as.character(jsonlite::toJSON(.coerce_json_safe(obj), pretty = TRUE, auto_unbox = TRUE)),
-    error = function(e) paste(utils::capture.output(print(obj)), collapse = "\n")
-  )
+  s <- .nm_json_or_repr(obj)$text
   paste0("<pre class=\"nm-meta\">", .nm_html_escape(s), "</pre>")
 }
 
@@ -135,6 +302,33 @@ NULL
   ggplot2::ggsave(tmp, plot = plot_obj, width = width, height = height, dpi = dpi, bg = "white")
   raw <- readBin(tmp, what = "raw", n = file.info(tmp)$size)
   paste0("data:image/png;base64,", base64enc::base64encode(raw))
+}
+
+.nm_image_to_b64 <- function(path) {
+  if (!is.character(path) || length(path) != 1L || is.na(path) || !nzchar(path)) {
+    stop("image path must be a non-empty character string", call. = FALSE)
+  }
+  ext <- tolower(tools::file_ext(path))
+  if (!nzchar(ext) || !ext %in% names(.NM_IMAGE_MIME)) {
+    stop(
+      sprintf(
+        "cannot embed '%s': use one of %s",
+        basename(path),
+        paste0(".", sort(names(.NM_IMAGE_MIME)), collapse = ", ")
+      ),
+      call. = FALSE
+    )
+  }
+  if (!file.exists(path)) {
+    stop(sprintf("image file not found: '%s'", path), call. = FALSE)
+  }
+  nm_require("base64enc", hint = "install.packages('base64enc')")
+  sz <- file.info(path)$size
+  raw <- if (is.finite(sz) && sz > 0) readBin(path, what = "raw", n = sz) else raw(0)
+  list(
+    src = paste0("data:", .NM_IMAGE_MIME[[ext]], ";base64,", base64enc::base64encode(raw)),
+    alt = basename(path)
+  )
 }
 
 # Pick a sensible default plot for an nm_run, based on the columns present
@@ -241,11 +435,15 @@ footer { margin-top: 3rem; color: #888; font-size: .8rem; border-top: 1px solid 
 #'        headings, labels and its figure's texts. Data's own words (column names,
 #'        file names, the provenance record) stay as they are. Figures drawn while
 #'        \code{options(normet.lang = "zh")} is set are in Chinese too.
+#' @param extra_images Character vector of paths to browser-displayable image
+#'        files (\code{.png}, \code{.jpg}, \code{.jpeg}, \code{.svg}, \code{.gif},
+#'        \code{.webp}) to embed in order below the plots. Unsupported suffixes or
+#'        missing files emit a warning and are skipped.
 #'
 #' @return Invisibly, \code{out_path}.
 #' @export
 nm_generate_html <- function(run, out_path, title = NULL, extra_plots = NULL,
-                             lang = c("en", "zh")) {
+                             lang = c("en", "zh"), extra_images = NULL) {
   if (!inherits(run, "nm_run")) stop("`run` must be an 'nm_run' object (see nm_make_run()).")
   lang <- match.arg(lang)
   log <- nm_get_logger("report")
@@ -278,11 +476,28 @@ nm_generate_html <- function(run, out_path, title = NULL, extra_plots = NULL,
       plot_parts <- c(plot_parts, sprintf('<img class="nm-plot" src="%s" alt="user plot">', b64))
     }
   }
+  if (!is.null(extra_images) && length(extra_images) > 0L) {
+    for (img in as.list(extra_images)) {
+      embedded <- tryCatch(.nm_image_to_b64(img), error = function(e) {
+        msg <- sprintf("extra image serialisation failed: %s", conditionMessage(e))
+        log$warn("%s", msg)
+        warning(msg, call. = FALSE)
+        NULL
+      })
+      if (!is.null(embedded)) {
+        plot_parts <- c(
+          plot_parts,
+          sprintf('<img class="nm-plot" src="%s" alt="%s">',
+                  embedded$src, .nm_html_escape(embedded$alt))
+        )
+      }
+    }
+  }
   plot_block <- if (length(plot_parts) > 0) paste(plot_parts, collapse = "\n") else {
     sprintf("<p><em>%s</em></p>", .nm_html_escape(say("No plot available.")))
   }
 
-  table_block <- .nm_df_table_html(run$result)
+  table_block <- .nm_result_html(run$result)
   meta_block <- .nm_json_pre(meta)
 
   # A log-scale run gets one paragraph saying its numbers are back in the
@@ -292,11 +507,11 @@ nm_generate_html <- function(run, out_path, title = NULL, extra_plots = NULL,
   model_block <- ""
   if (!is.null(run$model)) {
     model_type <- class(run$model)[1]
-    backend <- attr(run$model, "backend") %||% "-"
+    backend <- .nm_fmt_meta(attr(run$model, "backend"))
     model_block <- paste0(
       "\n<h2>", say("Model"), "</h2>\n<dl class=\"kv\">\n",
       sprintf("<dt>%s</dt><dd>%s</dd>\n", say("type"), .nm_html_escape(model_type)),
-      sprintf("<dt>%s</dt><dd>%s</dd>\n", say("backend"), .nm_html_escape(as.character(backend))),
+      sprintf("<dt>%s</dt><dd>%s</dd>\n", say("backend"), .nm_html_escape(backend)),
       "</dl>\n"
     )
   }
@@ -321,7 +536,7 @@ nm_generate_html <- function(run, out_path, title = NULL, extra_plots = NULL,
     "</body></html>\n"
   )
 
-  writeLines(body, out_path, useBytes = TRUE)
+  writeLines(enc2utf8(body), out_path, useBytes = TRUE)
   log$info("HTML report -> %s (%.1f KB)", out_path, file.info(out_path)$size / 1024)
   invisible(out_path)
 }
@@ -354,27 +569,24 @@ nm_report_to_markdown <- function(run, out_path, title = NULL) {
   }
   lines <- c(lines, "")
 
-  lines <- c(lines, "## Result Preview", "", .nm_df_table_md(run$result), "")
+  lines <- c(lines, "## Result Preview", "", .nm_result_md(run$result), "")
 
   if (!is.null(run$model)) {
     model_type <- class(run$model)[1]
-    backend <- attr(run$model, "backend") %||% "-"
+    backend <- .nm_fmt_meta(attr(run$model, "backend"))
     lines <- c(lines, "## Model Summary", "",
       sprintf("- **type**: `%s`", model_type),
-      sprintf("- **backend**: `%s`", as.character(backend)),
+      sprintf("- **backend**: `%s`", backend),
       "")
   }
 
-  json_str <- tryCatch(
-    as.character(jsonlite::toJSON(.coerce_json_safe(meta), pretty = TRUE, auto_unbox = TRUE)),
-    error = function(e) paste(utils::capture.output(print(meta)), collapse = "\n")
-  )
+  json_str <- .nm_json_or_repr(meta)$text
   lines <- c(lines, "## Full Provenance Metadata", "", "```json", json_str, "```", "")
 
   generated_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   lines <- c(lines, sprintf("Generated by normet on %s.", generated_at))
 
-  writeLines(paste(lines, collapse = "\n"), out_path, useBytes = TRUE)
+  writeLines(enc2utf8(paste(lines, collapse = "\n")), out_path, useBytes = TRUE)
   log$info("Markdown report -> %s (%.1f KB)", out_path, file.info(out_path)$size / 1024)
   invisible(out_path)
 }

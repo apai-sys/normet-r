@@ -16,7 +16,13 @@ nm_scm_mcnnm(
   max_iter = 300,
   tol = 1e-05,
   with_unit_fe = TRUE,
-  with_time_fe = TRUE
+  with_time_fe = TRUE,
+  cv = 3L,
+  lam_grid = NULL,
+  cv_strategy = "block",
+  block_len = NULL,
+  max_rank = NULL,
+  random_state = NULL
 )
 }
 \arguments{
@@ -34,8 +40,10 @@ nm_scm_mcnnm(
 
 \item{donors}{Optional character vector of donor unit identifiers. If NULL, uses all non-treated units.}
 
-\item{lam}{Numeric. Nuclear-norm regularisation strength. If NULL,
-defaults to \code{0.1 * sigma_max} of the observed pre-period matrix.}
+\item{lam}{Numeric. Nuclear-norm regularisation strength. If NULL and
+\code{cv > 1}, selected by cross-validation over \code{lam_grid}
+(defaulting to 8 log-spaced values in \code{[1e-3, 1] * sigma_max});
+if \code{cv <= 1}, defaults to \code{0.1 * sigma_max}.}
 
 \item{max_iter}{Integer. Maximum iterations. Default 300.}
 
@@ -44,6 +52,23 @@ defaults to \code{0.1 * sigma_max} of the observed pre-period matrix.}
 \item{with_unit_fe}{Logical. Include unit fixed effects. Default TRUE.}
 
 \item{with_time_fe}{Logical. Include time fixed effects. Default TRUE.}
+
+\item{cv}{Integer. Number of cross-validation folds when \code{lam} is
+NULL. Set \code{0L} to keep the \code{0.1 * sigma_max} heuristic.
+Default \code{3L}.}
+
+\item{lam_grid}{Optional numeric vector of candidate \code{lam} values for
+cross-validation.}
+
+\item{cv_strategy}{Character. Cross-validation holdout scheme:
+\code{"block"} (default) or \code{"random"}.}
+
+\item{block_len}{Optional integer block length for \code{cv_strategy = "block"}.}
+
+\item{max_rank}{Optional integer rank cap for SVD soft-thresholding.}
+
+\item{random_state}{Optional integer random seed for CV fold splits. When
+NULL, uses \code{7654321L} locally without modifying the caller's RNG state.}
 }
 \value{
 A list with \code{synthetic}, \code{weights} (filled with NaN),

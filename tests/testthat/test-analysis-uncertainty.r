@@ -90,6 +90,121 @@ test_that("the guards refuse a degenerate run", {
                "n_models.*at least 2")
   expect_error(nm_decompose_uncertainty(df, "y", "lightgbm"), "covariates")
   expect_error(nm_decompose_uncertainty(df, "y", "no-such-backend", "x"), "Unknown backend")
+  expect_error(
+    nm_decompose_uncertainty(df, "y", "lightgbm", "x", estimate = "bogus"),
+    "estimate"
+  )
+})
+
+test_that("lightgbm defaults to 6 trials when model_config is NULL and honours explicit config", {
+  df <- data.frame(
+    date = as.POSIXct("2024-01-01", tz = "UTC") + (0:59) * 3600,
+    y = 10 + stats::rnorm(60),
+    ws = 3 + stats::rnorm(60)
+  )
+  seen_configs <- list()
+  fake_train <- function(df, target, covariates, model_config, seed, verbose) {
+    seen_configs[[length(seen_configs) + 1L]] <<- model_config
+    list(seed = seed)
+  }
+  fake_norm <- function(df, model, resample_vars, n_samples, aggregate, seed,
+                        n_cores, resample_df, memory_save, verbose) {
+    out <- data.frame(date = df$date, observed = df$value)
+    for (j in seq_len(n_samples)) out[[as.character(j)]] <- rep(10.0 + j, nrow(df))
+    out
+  }
+
+  testthat::local_mocked_bindings(
+    nm_train_lgb = fake_train,
+    nm_normalise = fake_norm,
+    .package = "normet"
+  )
+
+  res_def <- nm_decompose_uncertainty(
+    df, target = "y", backend = "lightgbm", covariates = "ws",
+    n_models = 2, n_samples = 3
+  )
+  expect_equal(res_def$estimate, "level")
+  expect_length(seen_configs, 2L)
+  expect_true(all(vapply(seen_configs, identical, logical(1), list(n_trials = 6))))
+
+  seen_configs <- list()
+  explicit_cfg <- list(n_trials = 2, nrounds = 50)
+  nm_decompose_uncertainty(
+    df, target = "y", backend = "lightgbm", covariates = "ws",
+    n_models = 2, n_samples = 3, model_config = explicit_cfg
+  )
+  expect_true(all(vapply(seen_configs, identical, logical(1), explicit_cfg)))
+})
+
+test_that("paired uncertainty decomposition cancels shared model offset bias", {
+  set.seed(123)
+  n <- 40
+  df <- data.frame(
+    date = as.POSIXct("2024-01-01", tz = "UTC") + (0:(n - 1)) * 3600,
+    y = 20 + stats::rnorm(n, 0, 2),
+    ws = 3 + stats::rnorm(n, 0, 1)
+  )
+  # Member 1 and Member 2 differ ONLY by a constant additive bias (+5 vs -5).
+  # In level mode that creates huge model variance; in paired additive mode
+  # obs - (factual - normalised) cancels the constant offset completely.
+  model_offsets <- c(-5.0, 5.0)
+  idx_counter <- 0L
+  fake_train <- function(df, target, covariates, model_config, seed, verbose) {
+    idx_counter <<- idx_counter + 1L
+    list(offset = model_offsets[idx_counter])
+  }
+  fake_norm <- function(df, model, resample_vars, n_samples, aggregate, seed,
+                        n_cores, resample_df, memory_save, verbose) {
+    out <- data.frame(date = df$date, observed = df$value)
+    for (j in seq_len(n_samples)) {
+      out[[as.character(j)]] <- 15.0 + model$offset + 2.0 * j
+    }
+    out
+  }
+  fake_predict <- function(model, newdata, verbose = FALSE, ...) {
+    rep(15.0 + model$offset, nrow(newdata))
+  }
+
+  testthat::local_mocked_bindings(
+    nm_train_lgb = fake_train,
+    nm_normalise = fake_norm,
+    nm_predict = fake_predict,
+    .package = "normet"
+  )
+
+  idx_counter <- 0L
+  res_level <- nm_decompose_uncertainty(
+    df, target = "y", backend = "lightgbm", covariates = "ws",
+    n_models = 2, n_samples = 4, estimate = "level"
+  )
+  expect_equal(res_level$estimate, "level")
+  expect_true(all(res_level$var_model > 20))
+
+  idx_counter <- 0L
+  res_paired <- nm_decompose_uncertainty(
+    df, target = "y", backend = "lightgbm", covariates = "ws",
+    n_models = 2, n_samples = 4, estimate = "paired", paired_mode = "auto"
+  )
+  expect_equal(res_paired$estimate, "paired")
+  expect_equal(res_paired$var_total,
+               res_paired$var_weather + res_paired$var_model + res_paired$var_interaction,
+               tolerance = 1e-12)
+  # Constant offset bias cancels completely in paired additive mode.
+  expect_true(max(abs(res_paired$var_model)) < 1e-12)
+  expect_true(all(res_paired$var_weather > 0))
+  expect_true(any(grepl("Paired action-contrast", res_paired$notes)))
+
+  # Also test explicit paired_mode = "log_ratio".
+  idx_counter <- 0L
+  res_lr <- nm_decompose_uncertainty(
+    df, target = "y", backend = "lightgbm", covariates = "ws",
+    n_models = 2, n_samples = 4, estimate = "paired", paired_mode = "log_ratio"
+  )
+  expect_equal(res_lr$estimate, "paired")
+  expect_equal(res_lr$var_total,
+               res_lr$var_weather + res_lr$var_model + res_lr$var_interaction,
+               tolerance = 1e-12)
 })
 
 test_that("the lightgbm pipeline decomposes a small run additively", {
