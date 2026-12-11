@@ -35,7 +35,11 @@ emission decomposition's separated long-term component (date_unix + emi_base).}
 
 \item{name}{A label for the one-line report; defaults to the column's.}
 
-\item{seasonal_period}{Forwarded to \code{\link{nm_mann_kendall}} (Sen 1968).}
+\item{seasonal_period}{The repeating calendar period in steps of the record
+(24 hourly, 7 daily, 12 monthly), \code{"auto"} for the cycle the record's step
+implies (see \code{\link{nm_infer_seasonal_period}}), or \code{NULL} for the
+classical test. Forwarded to both sub-tests: the seasonal Mann-Kendall
+test and the seasonal Kendall slope.}
 
 \item{test_alpha}{The threshold at which the AR(1) diagnostic triggers the bootstrap.}
 
@@ -46,16 +50,16 @@ Politis-Romano 3 n^(1/3) heuristic and one calendar week for sub-daily records.}
 
 \item{seed}{The RNG seed; the bootstrap output is reproducible.}
 
-\item{bootstrap_scheme}{{"moving", "residual"}, default "moving". How the block
-bootstrap resamples. "moving" draws contiguous blocks of the series and
+\item{bootstrap_scheme}{One of \code{"moving"} or \code{"residual"}, default \code{"moving"}. How the block
+bootstrap resamples. \code{"moving"} draws contiguous blocks of the series and
 recomputes the slope, repairing serial correlation in the values themselves.
-"residual" holds the fitted Theil-Sen line and resamples blocks of its residuals,
+\code{"residual"} holds the fitted Theil-Sen line and resamples blocks of its residuals,
 adding them back to the fitted values -- the trend is preserved and only its
 low-frequency noise is resampled (the monthly residual-block protocol).}
 
-\item{replicate_estimator}{{"ols", "theil-sen"}, default "ols". Slope recomputed in
-each replicate. "ols" is O(n) per draw and the only practical choice on a long
-record; "theil-sen" is robust but O(n^2) per draw, meant for a monthly or
+\item{replicate_estimator}{One of \code{"ols"} or \code{"theil-sen"}, default \code{"ols"}. Slope recomputed in
+each replicate. \code{"ols"} is O(n) per draw and the only practical choice on a long
+record; \code{"theil-sen"} is robust but O(n^2) per draw, meant for a monthly or
 otherwise short series.}
 
 \item{object}{The fitted object (the \code{summary} method).}

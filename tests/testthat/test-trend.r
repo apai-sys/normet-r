@@ -32,9 +32,12 @@ test_that("the mann-kendall test matches the reference (classical and seasonal)"
   expect_true(t2$seasonal)
   expect_equal(t2$n_periods, 24L)
 
-  # A partial period is refused rather than tested on uneven groups.
-  expect_error(nm_mann_kendall(rbind(df2, df2[1, ]), value_col = "d2", seasonal_period = 24),
-               "whole number of periods")
+  # A record that ends part-way through a cycle is tested as it is: the variance is
+  # the sum of each slot's, so the slots need not hold equal counts.
+  t3 <- nm_mann_kendall(rbind(df2, df2[1, ]), value_col = "d2", seasonal_period = 24)
+  expect_true(t3$seasonal)
+  expect_equal(t3$n_periods, 24L)
+  expect_equal(t3$n, 481L)
 })
 
 test_that("nm_trend matches the reference on a clean hourly record", {
@@ -190,4 +193,225 @@ test_that("the long-term component is read natively from the decomposition's col
   # And a table without the decomposition's columns refuses the alias.
   expect_error(nm_trend_breaks(.nm_trend_df("nm_trend_breaks_demo.csv"), value_col = "long-term"),
                "no 'date_unix' column")
+})
+
+# ---------------------------------------------------------------------------
+# Seasonal Mann-Kendall, seasonal Kendall slope, auto period & deseasonalising
+# ---------------------------------------------------------------------------
+
+.nm_seasonal_mk_by_hand <- function(values, slots, period) {
+  S <- 0
+  var_S <- 0
+  for (m in seq_len(period) - 1L) {
+    g <- values[is.finite(values) & (slots %% period == m)]
+    n <- length(g)
+    if (n >= 2) {
+      for (i in seq_len(n - 1L)) {
+        S <- S + sum(sign(g[(i + 1L):n] - g[i]))
+      }
+    }
+    t_cnt <- as.numeric(table(g))
+    t_cnt <- t_cnt[t_cnt > 1]
+    tie_term <- if (length(t_cnt)) sum(t_cnt * (t_cnt - 1) * (2 * t_cnt + 5)) else 0
+    var_S <- var_S + (n * (n - 1) * (2 * n + 5) - tie_term) / 18
+  }
+  list(S = S, var_S = var_S)
+}
+
+.nm_within_slot_slopes <- function(values, period) {
+  out <- list()
+  for (m in seq_len(period)) {
+    idx <- seq(m, length(values), by = period)
+    t <- as.numeric(idx - 1L)
+    v <- values[idx]
+    keep <- is.finite(v)
+    t <- t[keep]
+    v <- v[keep]
+    if (length(v) >= 2) {
+      for (i in seq_len(length(v) - 1L)) {
+        out[[length(out) + 1L]] <- (v[(i + 1L):length(v)] - v[i]) /
+          (t[(i + 1L):length(t)] - t[i])
+      }
+    }
+  }
+  unlist(out, use.names = FALSE)
+}
+
+test_that("nm_infer_seasonal_period infers the cycle implied by the time step", {
+  hourly <- as.POSIXct("2020-01-01", tz = "UTC") + (0:47) * 3600
+  half_hourly <- as.POSIXct("2020-01-01", tz = "UTC") + (0:95) * 1800
+  daily <- seq(as.Date("2020-01-01"), by = "day", length.out = 30)
+  monthly <- seq(as.Date("2020-01-01"), by = "month", length.out = 24)
+  yearly <- seq(as.Date("2000-01-01"), by = "year", length.out = 20)
+
+  expect_identical(nm_infer_seasonal_period(hourly), 24L)
+  expect_identical(nm_infer_seasonal_period(half_hourly), 48L)
+  expect_identical(nm_infer_seasonal_period(daily), 7L)
+  expect_identical(nm_infer_seasonal_period(monthly), 12L)
+  expect_null(nm_infer_seasonal_period(yearly))
+  expect_null(nm_infer_seasonal_period(1:30))
+  expect_null(nm_infer_seasonal_period(hourly[1:14]))
+
+  df <- data.frame(date = hourly, v = c(rep(1, 14), rep(NA_real_, 34)))
+  expect_null(nm_infer_seasonal_period(df, value_col = "v"))
+  expect_identical(nm_infer_seasonal_period(df), 24L)
+
+  expect_error(nm_mann_kendall(df$v[1:14], seasonal_period = "weekly"), "integer, 'auto' or NULL")
+  expect_error(nm_mann_kendall(1:20, seasonal_period = NA), "integer, 'auto' or NULL")
+})
+
+test_that("seasonal Mann-Kendall accepts unequal slot counts", {
+  y <- c(3, 1, 4, 1, 5, 9, 2, 6, 5, 3)
+  df <- data.frame(date = as.POSIXct("2020-01-01", tz = "UTC") + (0:9) * 3600, v = y)
+  res <- nm_mann_kendall(df, value_col = "v", seasonal_period = 7)
+  ref <- .nm_seasonal_mk_by_hand(y, 0:9, 7L)
+  expect_equal(res$S, ref$S)
+  expect_equal(res$var_S, ref$var_S, tolerance = 1e-12)
+  expect_identical(res$n_periods, 7L)
+  expect_true(res$seasonal)
+})
+
+test_that("seasonal Mann-Kendall slots do not shift across NA or dropped-row gaps", {
+  set.seed(0)
+  n <- 24L * 60L
+  t_idx <- 0:(n - 1L)
+  y <- (t_idx %% 24L) + rnorm(n, 0, 0.5)
+  dates <- as.POSIXct("2020-01-01", tz = "UTC") + t_idx * 3600
+  lost <- c(49:54, (n - 23L):(n - 6L))  # 6 h lost early, 18 h lost late
+
+  y_na <- y
+  y_na[lost] <- NA_real_
+  ref <- .nm_seasonal_mk_by_hand(y_na, t_idx, 24L)
+
+  res_na <- nm_mann_kendall(data.frame(date = dates, v = y_na), value_col = "v", seasonal_period = 24)
+  res_drop <- nm_mann_kendall(data.frame(date = dates[-lost], v = y[-lost]), value_col = "v", seasonal_period = 24)
+
+  expect_equal(res_na$S, ref$S)
+  expect_equal(res_na$var_S, ref$var_S, tolerance = 1e-12)
+  expect_gt(res_na$p, 0.05)
+
+  expect_equal(res_drop$S, ref$S)
+  expect_equal(res_drop$var_S, ref$var_S, tolerance = 1e-12)
+  expect_gt(res_drop$p, 0.05)
+})
+
+test_that("seasonal Mann-Kendall slots monthly calendar records by row", {
+  set.seed(2)
+  dates <- seq(as.Date("2000-01-01"), by = "month", length.out = 12L * 8L)
+  y <- 5 * cos(2 * pi * (0:(length(dates) - 1L)) / 12) + rnorm(length(dates), 0, 0.3)
+  y[c(4L, 41L, 78L)] <- NA_real_
+  res <- nm_mann_kendall(data.frame(date = dates, v = y), value_col = "v", seasonal_period = 12)
+  ref <- .nm_seasonal_mk_by_hand(y, seq_along(dates) - 1L, 12L)
+  expect_equal(res$S, ref$S)
+  expect_equal(res$var_S, ref$var_S, tolerance = 1e-12)
+})
+
+test_that("seasonal Kendall slope matches the median of within-slot slopes (including tied x)", {
+  set.seed(5)
+  n <- 131L
+  t_idx <- 0:(n - 1L)
+  y <- 0.01 * t_idx + 3 * sin(2 * pi * t_idx / 12) + rnorm(n, 0, 1)
+  y[sample.int(n, 13L)] <- NA_real_
+  res <- nm_theil_sen(y, seasonal_period = 12)
+  slopes <- .nm_within_slot_slopes(y, 12L)
+  expect_identical(res$seasonal_period, 12L)
+  expect_equal(res$slope, stats::median(slopes), tolerance = 1e-12)
+  expect_lt(sum(slopes < res$ci_low), length(slopes) / 2)
+  expect_gt(sum(slopes <= res$ci_high), length(slopes) / 2)
+
+  # Tied timestamps within a slot: every duplicate at x_j must still pair with
+  # all strictly earlier timestamps x_i < x_j in the same slot.
+  base_date <- as.POSIXct("2020-01-01", tz = "UTC")
+  # Two slots (period = 2): slot 0 has days 0, 2, 2, 4; slot 1 has days 1, 3, 5.
+  d_tied <- base_date + c(0, 1, 2, 2, 3, 4, 5) * 86400
+  v_tied <- c(10, 1, 14, 22, 3, 26, 5)
+  df_tied <- data.frame(date = d_tied, v = v_tied)
+  res_tied <- nm_theil_sen(df_tied, value_col = "v", seasonal_period = 2)
+  # Slot 0 exact pairs with x_j > x_i (x in days):
+  # (0->2): (14-10)/2 = 2, (22-10)/2 = 6; (0->4): (26-10)/4 = 4;
+  # (2->4): (26-14)/2 = 6, (26-22)/2 = 2.
+  # Slot 1 exact pairs: (1->3): 1, (1->5): 1, (3->5): 1.
+  expected_slopes <- c(2, 6, 4, 6, 2, 1, 1, 1)
+  expect_equal(res_tied$slope, stats::median(expected_slopes), tolerance = 1e-12)
+})
+
+test_that("nm_trend pairs the seasonal test with the seasonal Kendall slope", {
+  set.seed(11)
+  true_per_month <- 0.02
+  n <- 12L * 6L + 5L
+  t_idx <- 0:(n - 1L)
+  dates <- seq(as.Date("2015-04-01"), by = "month", length.out = n)
+  cycle <- 24 * ((t_idx %% 12L) < 3L) + 4 * sin(2 * pi * t_idx / 12)
+
+  seasonal <- numeric(60)
+  classical <- numeric(60)
+  last_res <- NULL
+  for (i in seq_along(seasonal)) {
+    df <- data.frame(date = dates, v = true_per_month * t_idx + cycle + rnorm(n, 0, 1))
+    res <- nm_trend(df, value_col = "v", seasonal_period = "auto",
+                    block_length = 3, n_bootstrap = 50)
+    expect_identical(res$slope$seasonal_period, 12L)
+    expect_identical(res$test$n_periods, 12L)
+    seasonal[i] <- res$slope$slope_per_year / 12
+    classical[i] <- nm_theil_sen(df, value_col = "v")$slope_per_year / 12
+    last_res <- res
+  }
+  expect_lt(abs(mean(seasonal) - true_per_month), 0.002)
+  expect_gt(abs(mean(classical) - true_per_month), 0.005)
+  expect_true("slope_estimator" %in% summary(last_res)$metric)
+})
+
+test_that("a seasonal cycle is not read as AR(1) autocorrelation while AR(1) noise is caught", {
+  make_monthly_cycle <- function(noise) {
+    n <- length(noise)
+    t_idx <- 0:(n - 1L)
+    data.frame(
+      date = seq(as.Date("2010-01-01"), by = "month", length.out = n),
+      v = 0.02 * t_idx + 6 * sin(2 * pi * t_idx / 12) + 3 * cos(4 * pi * t_idx / 12) + noise
+    )
+  }
+
+  flagged <- logical(20)
+  for (s in seq_len(20)) {
+    set.seed(s)
+    res <- nm_trend(make_monthly_cycle(rnorm(120, 0, 1)), value_col = "v",
+                    seasonal_period = 12, n_bootstrap = 50)
+    flagged[s] <- res$ar_autocorrelated
+  }
+  expect_lte(sum(flagged), 4L)
+
+  set.seed(1)
+  res0 <- nm_trend(make_monthly_cycle(rnorm(120, 0, 1)), value_col = "v",
+                   seasonal_period = 12)
+  expect_true(any(grepl("12-slot cycle", res0$notes, fixed = TRUE)))
+
+  set.seed(1)
+  e <- rnorm(120, 0, 1)
+  noise <- numeric(120)
+  noise[1] <- e[1]
+  for (i in 2:120) noise[i] <- 0.7 * noise[i - 1L] + e[i]
+  res_ar <- nm_trend(make_monthly_cycle(noise), value_col = "v",
+                     seasonal_period = 12, n_bootstrap = 100)
+  expect_true(res_ar$ar_autocorrelated)
+  expect_true(!is.null(res_ar$boot_slope_se) && is.finite(res_ar$boot_slope_se))
+})
+
+test_that("seasonal slope falls back to classical Theil-Sen past max pairs and notes it", {
+  old_opt <- options(normet.seasonal_sen_max_pairs = 10)
+  on.exit(options(old_opt), add = TRUE)
+  dates <- as.POSIXct("2020-01-01", tz = "UTC") + (0:47) * 3600
+  df <- data.frame(date = dates, v = (0:47) + rep(0:23, 2))
+  expect_null(nm_theil_sen(df, value_col = "v", seasonal_period = 24)$seasonal_period)
+  res <- nm_trend(df, value_col = "v", seasonal_period = 24)
+  expect_null(res$slope$seasonal_period)
+  expect_true(any(grepl("classical Theil-Sen", res$notes, fixed = TRUE)))
+})
+
+test_that("nm_trend bootstrap does not clobber the caller's RNG state", {
+  set.seed(42)
+  before <- get(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
+  res <- nm_trend(.nm_trend_df("nm_trend_ar1.csv"), value_col = "ar1", n_bootstrap = 25)
+  expect_true(res$ar_autocorrelated)
+  after <- get(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
+  expect_identical(after, before)
 })

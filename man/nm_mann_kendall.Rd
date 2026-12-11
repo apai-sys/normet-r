@@ -13,7 +13,7 @@ vector (positional).}
 \item{value_col}{The value column where \code{series} is a data frame.}
 
 \item{seasonal_period}{The repeating calendar period in steps of the record
-(24 hourly, 7 daily, 12 monthly), or NULL for the classical test.}
+(24 hourly, 7 daily, 12 monthly), "auto", or NULL for the classical test.}
 }
 \value{
 An object of class \code{nm_trend_test}: \code{S}, \code{var_S}, \code{z}, \code{p}, \code{n}, \code{seasonal}
@@ -23,9 +23,10 @@ and \code{n_periods} (the calendar groups, when seasonal).
 The Mann-Kendall test on one series: the S statistic with the tie correction of
 Hirsch et al. (1982), its variance, the continuity-corrected z and the two-sided
 p. Missing values are dropped and counted in \code{n}. With \code{seasonal_period} the
-seasonal (Sen 1968) variant: the S statistic is the sum of the classical S computed
-within each calendar slot (for a 24-hour period, slot m is every value recorded at
-hour m, ordered by day). The record must hold a whole number of full periods after
-dropping missing values; anything else errors rather than testing uneven groups,
-which is where the variance formula silently breaks.
+seasonal variant of Hirsch, Slack & Smith (1982): the S statistic is the sum of
+the classical S computed within each slot of the cycle (for a 24-hour period, slot
+m is every value recorded at hour m, ordered by day), the slots read off the time
+grid so a gap does not shift what follows it, and the variance is the sum of each
+slot's -- the slots need not hold equal counts. \code{seasonal_period = "auto"} takes
+the cycle the record's step implies (see \code{\link{nm_infer_seasonal_period}}).
 }

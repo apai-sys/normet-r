@@ -151,6 +151,7 @@ reference:
   - nm_trend_breaks
   - nm_mann_kendall
   - nm_theil_sen
+  - nm_infer_seasonal_period
 
 - title: Causal Inference
   contents:

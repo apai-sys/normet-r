@@ -9,16 +9,25 @@
 # ships the test with the corrections the data demand:
 #
 # - nm_mann_kendall  : S statistic with tie correction (Hirsch et al. 1982), including
-#                      the seasonal variant of Sen (1968) for records that carry a
-#                      repeating calendar structure.
+#                      the seasonal variant of Hirsch, Slack & Smith (1982) for records
+#                      that carry a repeating calendar structure: slots read off the
+#                      time grid (a gap does not shift what follows it), each slot's S
+#                      and variance summed, no whole-number-of-periods requirement.
 # - nm_theil_sen     : robust median pair-wise slope with the analytic Sen (1968) 95 %
 #                      confidence interval, in units of *per day* when the input is a
 #                      datetime series, so hourly, daily and monthly records compare.
+#                      With `seasonal_period` it is the seasonal Kendall slope: the
+#                      median of the within-slot slopes, the cycle never entering a
+#                      slope.
+# - nm_infer_seasonal_period : the cycle a record's step implies (24 h a day, 7 days
+#                      a week, 12 months a year).
 # - nm_trend         : the entry point. Runs both, diagnoses serial correlation of the
 #                      trend residuals, and -- when it finds a problem -- replaces the
 #                      slope's error estimate with a moving-block bootstrap (block
 #                      length long enough to keep the calendar structure together) and a
-#                      Wald p-value computed from that bootstrap standard error.
+#                      Wald p-value computed from that bootstrap standard error. Under a
+#                      seasonal test the cycle is removed (slot means about the seasonal
+#                      slope) before the AR(1) check and the bootstrap.
 # - nm_trend_breaks  : piecewise (segmented) trend, for records whose level or slope
 #                      changes part-way through -- a policy year, a lockdown. Splits the
 #                      record into up to max_segments linear segments, each reported with
@@ -76,7 +85,19 @@
       )
     }
     dates <- .nm_trend_dates(series[["date"]])
-    if (is.null(dates)) positional <- TRUE
+    if (is.null(dates)) {
+      positional <- TRUE
+    } else {
+      # A NaT index entry is a missing time, not a timestamp; drop it before
+      # anything reads the grid (the py counterpart drops it in _to_series).
+      keep <- !is.na(dates)
+      y <- y[keep]
+      dates <- dates[keep]
+      # Sort by time, as py's s.sort_index() does.
+      ord <- order(dates, method = "radix")
+      y <- y[ord]
+      dates <- dates[ord]
+    }
   } else {
     y <- as.numeric(series)
     dates <- NULL
@@ -120,11 +141,121 @@
   finite <- is.finite(y)
   t <- as.numeric(dates[finite])
   if (length(t) < 2) return(NULL)
-  deltas <- diff(sort(t))
+  deltas <- diff(t)
   deltas <- deltas[deltas > 0]
   if (!length(deltas)) return(NULL)
   med <- median(deltas) / 86400
   if (is.finite(med) && med > 0) med else NULL
+}
+
+#' Each value's step on the record's time grid, gaps counted rather than closed up.
+#'
+#' On a fixed-step grid (hourly, daily, an integer index) the step is the time
+#' itself, so a missing value or a missing row leaves every later value in its
+#' own slot. A calendar step (monthly: 28-31 days) is not a fixed length; there
+#' the row position is used, which still counts a missing value as a step.
+#' @noRd
+.nm_trend_grid_positions <- function(dates, positional, y) {
+  n <- length(y)
+  if (n >= 2 && !positional && !is.null(dates)) {
+    t <- as.numeric(dates)
+    if (!any(is.na(t))) {
+      d <- diff(t)
+      step <- if (any(d > 0)) min(d[d > 0]) else 0
+      if (step > 0 && !any((t - t[1]) %% step != 0)) {
+        return((t - t[1]) / step)
+      }
+    }
+  }
+  seq_len(n) - 1L
+}
+
+#' The cycle a record's step implies: 24 h a day (or 48 half-hours), 7 days a week,
+#' 12 months a year. NULL where the index is not dated, the step is a year or more,
+#' or there are fewer than 15 observed values.
+#' @noRd
+.nm_infer_seasonal_period <- function(dates, n_observed = NULL, positional = FALSE) {
+  if (positional || is.null(dates) || length(dates) < 2) return(NULL)
+  n <- if (is.null(n_observed)) length(dates) else n_observed
+  if (n < 15) return(NULL)
+  med <- stats::median(diff(dates))
+  if (is.na(med) || med <= 0) return(NULL)
+  sec <- as.numeric(med, units = "secs")
+  if (sec <= 86400 * 0.25) return(as.integer(max(2L, round(86400 / sec))))
+  if (sec <= 86400 * 1.5) return(7L)
+  if (sec <= 45 * 86400) return(12L)
+  NULL
+}
+
+#' Infer the seasonal period implied by a series' time step
+#'
+#' Returns the repeating calendar cycle a record's median time step implies:
+#' 24 for hourly (or 48 for half-hourly, etc.), 7 for daily, and 12 for
+#' monthly records. Returns `NULL` when the input carries no calendar time,
+#' the step is a year or more, or there are fewer than 15 observed values (a
+#' record too short for the seasonal test).
+#'
+#' @param series A data frame with a `date` column, or a `POSIXct` / `Date`
+#'   vector of timestamps.
+#' @param value_col Optional value column name when `series` is a data frame;
+#'   when given (and `n_observed` is `NULL`), the observed count is the number
+#'   of finite entries in that column (`"long-term"` is also supported).
+#' @param n_observed Optional observed value count override.
+#' @return An integer seasonal period (e.g. `24L`, `7L`, `12L`), or `NULL`.
+#' @export
+nm_infer_seasonal_period <- function(series, value_col = NULL, n_observed = NULL) {
+  if (is.data.frame(series) || data.table::is.data.table(series)) {
+    if (!"date" %in% names(series)) return(NULL)
+    dates <- .nm_trend_dates(series[["date"]])
+    if (is.null(dates)) return(NULL)
+    keep <- !is.na(dates)
+    dates <- dates[keep]
+    if (is.null(n_observed) && !is.null(value_col)) {
+      if (identical(value_col, "long-term")) {
+        for (col in c("date_unix", "emi_base")) {
+          if (!col %in% names(series)) {
+            stop(sprintf(
+              "the table has no '%s' column: 'long-term' is the emission decomposition's separated long-term component.",
+              col
+            ), call. = FALSE)
+          }
+        }
+        y <- as.numeric(series[["date_unix"]] + series[["emi_base"]])[keep]
+      } else {
+        if (!value_col %in% names(series)) {
+          stop(sprintf("Column '%s' not in the table.", value_col), call. = FALSE)
+        }
+        y <- as.numeric(series[[value_col]])[keep]
+      }
+      n_observed <- sum(is.finite(y))
+    }
+  } else {
+    dates <- .nm_trend_dates(series)
+    if (is.null(dates)) return(NULL)
+    dates <- dates[!is.na(dates)]
+  }
+  if (length(dates) < 2) return(NULL)
+  dates <- sort(dates)
+  .nm_infer_seasonal_period(dates, n_observed = n_observed, positional = FALSE)
+}
+
+#' Resolve the seasonal period: "auto" reads the cycle the record's step implies,
+#' an integer is used as given, NULL is the classical test.
+#' @noRd
+.nm_resolve_seasonal_period <- function(dates, positional, y, seasonal_period) {
+  if (is.null(seasonal_period)) return(NULL)
+  if (length(seasonal_period) != 1L || is.na(seasonal_period) || is.logical(seasonal_period)) {
+    stop("seasonal_period is an integer, 'auto' or NULL.", call. = FALSE)
+  }
+  if (is.character(seasonal_period)) {
+    if (tolower(trimws(seasonal_period)) != "auto") {
+      stop(sprintf(
+        "seasonal_period is an integer, 'auto' or NULL, got '%s'.", seasonal_period
+      ), call. = FALSE)
+    }
+    return(.nm_infer_seasonal_period(dates, sum(is.finite(y)), positional))
+  }
+  as.integer(seasonal_period)
 }
 
 #' A break point, spoken the way a report would: date to the minute, or step.
@@ -176,17 +307,18 @@
 #' The Mann-Kendall test on one series: the S statistic with the tie correction of
 #' Hirsch et al. (1982), its variance, the continuity-corrected z and the two-sided
 #' p. Missing values are dropped and counted in `n`. With `seasonal_period` the
-#' seasonal (Sen 1968) variant: the S statistic is the sum of the classical S computed
-#' within each calendar slot (for a 24-hour period, slot m is every value recorded at
-#' hour m, ordered by day). The record must hold a whole number of full periods after
-#' dropping missing values; anything else errors rather than testing uneven groups,
-#' which is where the variance formula silently breaks.
+#' seasonal variant of Hirsch, Slack & Smith (1982): the S statistic is the sum of
+#' the classical S computed within each slot of the cycle (for a 24-hour period, slot
+#' m is every value recorded at hour m, ordered by day), the slots read off the time
+#' grid so a gap does not shift what follows it, and the variance is the sum of each
+#' slot's -- the slots need not hold equal counts. `seasonal_period = "auto"` takes
+#' the cycle the record's step implies (see \code{\link{nm_infer_seasonal_period}}).
 #'
 #' @param series A data frame with a `date` column and a value column, or a numeric
 #'   vector (positional).
 #' @param value_col The value column where `series` is a data frame.
 #' @param seasonal_period The repeating calendar period in steps of the record
-#'   (24 hourly, 7 daily, 12 monthly), or NULL for the classical test.
+#'   (24 hourly, 7 daily, 12 monthly), "auto", or NULL for the classical test.
 #' @return An object of class `nm_trend_test`: `S`, `var_S`, `z`, `p`, `n`, `seasonal`
 #'   and `n_periods` (the calendar groups, when seasonal).
 #' @export
@@ -201,35 +333,23 @@ nm_mann_kendall <- function(series, value_col = NULL, seasonal_period = NULL) {
     ), call. = FALSE)
   }
   n_periods_out <- NULL
-  if (!is.null(seasonal_period)) {
-    period <- as.integer(seasonal_period)
+  period <- .nm_resolve_seasonal_period(tin$dates, tin$positional, y, seasonal_period)
+  if (!is.null(period)) {
     if (period < 2) stop(sprintf("seasonal_period must be >= 2, got %d.", period), call. = FALSE)
-    n_periods <- length(x) %/% period
-    remainder <- length(x) %% period
-    if (remainder != 0) {
-      stop(sprintf(
-        "a seasonal test with period %d needs a whole number of periods, but the record holds %d values (%d full periods + %d). Drop the trailing partial period or leave seasonal_period NULL.",
-        period, length(x), n_periods, remainder
-      ), call. = FALSE)
-    }
-    g <- period
-    # Sen (1968): slot m is every m-th value from the start -- grouping consecutive
-    # periods instead would measure the cycle's own rise-then-fall shape, not the
-    # between-year trend, and come out systematically signed for any cyclic signal.
-    slots <- seq_along(x) - 1L
+    # Slots read off the time grid, not the row position: a missing value or a
+    # missing row leaves every later value in its own slot.
+    grid <- .nm_trend_grid_positions(tin$dates, tin$positional, y)
+    slot <- grid %% period
+    finite <- is.finite(y)
     S <- 0
-    tie_sum <- 0
-    for (m in seq_len(g)) {
-      grp <- x[slots %% g == (m - 1L)]
+    var_S <- 0
+    for (m in seq_len(period)) {
+      grp <- y[finite & (slot == (m - 1L))]
       S <- S + .nm_mk_s_statistic(grp)
-      tie_sum <- tie_sum + .nm_mk_tie_correction(grp)
+      var_S <- var_S + (length(grp) * (length(grp) - 1) * (2 * length(grp) + 5) -
+        .nm_mk_tie_correction(grp)) / 18
     }
-    m_size <- length(x) %/% g
-    # Per-slot classical variance, summed across the slots: Var(S) of one group of
-    # size m is m(m-1)(2m+5)/18 (Hirsch et al. 1982); the slots are disjoint, so
-    # their variances add.
-    var_S <- g * (m_size * (m_size - 1) * (2 * m_size + 5)) / 18 - tie_sum / 18
-    n_periods_out <- g
+    n_periods_out <- period
   } else {
     S <- .nm_mk_s_statistic(x)
     # Standard MK variance with tie correction (Hirsch et al. 1982):
@@ -245,7 +365,7 @@ nm_mann_kendall <- function(series, value_col = NULL, seasonal_period = NULL) {
   }
   z <- if (S > 0) (S - 1) / sqrt(var_S) else if (S < 0) (S + 1) / sqrt(var_S) else 0
   p <- 2 * (1 - stats::pnorm(abs(z)))
-  .nm_trend_test(S, var_S, z, p, length(x), !is.null(seasonal_period), n_periods_out)
+  .nm_trend_test(S, var_S, z, p, length(x), !is.null(period), n_periods_out)
 }
 
 #' @noRd
@@ -392,6 +512,67 @@ nm_mann_kendall <- function(series, value_col = NULL, seasonal_period = NULL) {
   out
 }
 
+#' Normalise a slope's zero sign (py adds 0.0 to canonicalize -0.0).
+#' @noRd
+.nm_canonical_zero <- function(value) {
+  value + 0.0
+}
+
+#' The seasonal Kendall slope (Hirsch, Slack & Smith 1982) and its Sen interval.
+#'
+#' The median of the slopes between values in the same slot of the cycle only,
+#' so the cycle never enters a slope: a record that starts or ends part-way
+#' through a cycle does not tilt it. The interval ranks those slopes with the
+#' seasonal Mann-Kendall variance (the sum of each slot's), as the classical
+#' Theil-Sen does with the classical one. NULL when the slopes would not fit in
+#' memory (over 5 x 10^7 within-slot pairs).
+#' @noRd
+.nm_seasonal_theil_sen <- function(xtime, y, slot, period,
+                                   max_pairs = getOption("normet.seasonal_sen_max_pairs", 5e7)) {
+  sizes <- as.numeric(tabulate(slot + 1L, nbins = period))
+  total_pairs <- sum(sizes * (sizes - 1) / 2)
+  if (total_pairs > max_pairs) return(NULL)
+  parts <- list()
+  sigsq <- 0
+  for (m in seq_len(period)) {
+    sel <- slot == (m - 1L)
+    xg <- xtime[sel]
+    yg <- y[sel]
+    n <- length(xg)
+    if (n < 2) next
+    ord <- order(xg, method = "radix")
+    xg <- xg[ord]
+    yg <- yg[ord]
+    # Slopes between values in the same slot with distinct x (the classical
+    # Theil-Sen pairs i < j with x_j > x_i). Because xg is sorted,
+    # match(xg, xg) - 1L gives the exact count of entries strictly earlier
+    # than xg[j] even when xg has tied timestamps.
+    earlier <- match(xg, xg) - 1L
+    for (j in 2:n) {
+      k <- earlier[j]
+      if (k == 0L) next
+      parts[[length(parts) + 1L]] <- (yg[j] - yg[1:k]) / (xg[j] - xg[1:k])
+    }
+    nx <- as.numeric(table(xg))
+    ny <- as.numeric(table(yg))
+    sigsq <- sigsq + (n * (n - 1) * (2 * n + 5) -
+      sum(nx * (nx - 1) * (2 * nx + 5)) -
+      sum(ny * (ny - 1) * (2 * ny + 5))) / 18
+  }
+  if (!length(parts)) return(list(slope = NA_real_, ci_low = NA_real_, ci_high = NA_real_))
+  slopes <- unlist(parts, use.names = FALSE)
+  m_all <- length(slopes)
+  z <- stats::qnorm(0.025)
+  sigma <- sqrt(max(sigsq, 0))
+  ru <- min(round((m_all - z * sigma) / 2), m_all - 1)
+  rl <- max(round((m_all + z * sigma) / 2) - 1, 0)
+  slopes <- sort(slopes, method = "radix")
+  mid_lo <- (m_all - 1L) %/% 2L
+  mid_hi <- m_all %/% 2L
+  slope <- if (m_all %% 2L == 1L) slopes[mid_hi + 1L] else (slopes[mid_lo + 1L] + slopes[mid_hi + 1L]) / 2
+  list(slope = slope, ci_low = slopes[rl + 1L], ci_high = slopes[ru + 1L])
+}
+
 #' Theil-Sen slope of a series against time
 #'
 #' The robust median pair-wise slope (as scipy.stats.theilslopes), with the analytic
@@ -400,13 +581,22 @@ nm_mann_kendall <- function(series, value_col = NULL, seasonal_period = NULL) {
 #' *step* for a positional one; `slope_per_year` is the day slope times 365.25, given
 #' only where a per-year conversion is meaningful.
 #'
+#' With `seasonal_period` (an integer or "auto") it is the seasonal Kendall slope
+#' that goes with the seasonal Mann-Kendall test: only values in the same slot of
+#' the cycle are paired, so the cycle cannot bias the slope. Past 5 x 10^7
+#' within-slot pairs the classical slope is returned and `seasonal_period` on the
+#' result is NULL.
+#'
 #' @param series A data frame with a `date` column and a value column, or a numeric
 #'   vector (positional).
 #' @param value_col The value column where `series` is a data frame.
+#' @param seasonal_period The repeating calendar period in steps of the record
+#'   (24 hourly, 7 daily, 12 monthly), "auto", or NULL for the classical slope.
 #' @return An object of class `nm_trend_slope`: `slope`, `ci_low`, `ci_high`, `n`,
-#'   `time_unit` ("day" or "step") and, where temporal, the per-year figures.
+#'   `time_unit` ("day" or "step"), `seasonal_period` (the cycle the slope is read
+#'   against, or NULL) and, where temporal, the per-year figures.
 #' @export
-nm_theil_sen <- function(series, value_col = NULL) {
+nm_theil_sen <- function(series, value_col = NULL, seasonal_period = NULL) {
   tin <- .nm_trend_input(series, value_col)
   y <- tin$y
   x <- y[is.finite(y)]
@@ -416,12 +606,29 @@ nm_theil_sen <- function(series, value_col = NULL) {
     )
   }
   xtime <- .nm_trend_time_grid(y, tin$dates, tin$positional)
-  fit <- .nm_theil_sen_fit(xtime, x)
+  period <- .nm_resolve_seasonal_period(tin$dates, tin$positional, y, seasonal_period)
+  seasonal_out <- NULL
+  if (!is.null(period)) {
+    if (period < 2) stop(sprintf("seasonal_period must be >= 2, got %d.", period), call. = FALSE)
+    grid <- .nm_trend_grid_positions(tin$dates, tin$positional, y)
+    slot <- (grid %% period)[is.finite(y)]
+    seasonal_out <- .nm_seasonal_theil_sen(xtime, x, slot, period)
+  }
+  if (!is.null(seasonal_out)) {
+    fit <- seasonal_out
+    seasonal_period_out <- period
+  } else {
+    fit <- .nm_theil_sen_fit(xtime, x)
+    seasonal_period_out <- NULL
+  }
   time_unit <- if (tin$positional) "step" else "day"
   out <- list(
-    slope = fit$slope, ci_low = fit$ci_low, ci_high = fit$ci_high,
+    slope = .nm_canonical_zero(fit$slope),
+    ci_low = .nm_canonical_zero(fit$ci_low),
+    ci_high = .nm_canonical_zero(fit$ci_high),
     n = length(x), time_unit = time_unit,
-    slope_per_year = NULL, ci_low_per_year = NULL, ci_high_per_year = NULL
+    slope_per_year = NULL, ci_low_per_year = NULL, ci_high_per_year = NULL,
+    seasonal_period = seasonal_period_out
   )
   if (!is.null(.nm_trend_median_days(y, tin$dates, tin$positional))) {
     days <- 365.25
@@ -435,6 +642,21 @@ nm_theil_sen <- function(series, value_col = NULL) {
 # ---------------------------------------------------------------------------
 # Serial-correlation diagnostic + block bootstrap
 # ---------------------------------------------------------------------------
+
+#' The record's level and trend kept, but each slot's mean departure from the
+#' line of slope *slope* removed: the cycle is estimated about the trend, not
+#' from raw slot means, so a slot observed mostly late in the record does not
+#' take part of the trend with it.
+#' @noRd
+.nm_remove_slot_means <- function(y, xtime, slot, slope) {
+  resid <- y - slope * xtime
+  effect <- numeric(max(slot) + 1L)
+  for (m in seq_along(effect)) {
+    sel <- slot == (m - 1L)
+    if (any(sel)) effect[m] <- mean(resid[sel])
+  }
+  y - effect[slot + 1L] + mean(resid)
+}
 
 #' ACF(1) of the OLS trend residuals and a large-sample p-value.
 #'
@@ -512,13 +734,6 @@ nm_theil_sen <- function(series, value_col = NULL) {
   (length(x) * sxy - sx * sy) / denom
 }
 
-#' Seed the global RNG for a bootstrap run (the package's convention).
-#' @noRd
-.nm_rng <- function(seed) {
-  set.seed(seed)
-  invisible(TRUE)
-}
-
 #' Block bootstrap of the trend slope.
 #'
 #' ``scheme="moving"`` (default) draws blocks of `block_length` contiguous points from
@@ -536,7 +751,6 @@ nm_theil_sen <- function(series, value_col = NULL) {
 .nm_block_bootstrap_slopes <- function(x, y, block_length, n_bootstrap, seed,
                                        scheme = "moving", estimator = "ols") {
   n <- length(x)
-  .nm_rng(seed)
   n_starts <- n - block_length + 1L
   full <- n %/% block_length
   remain <- n - full * block_length
@@ -544,36 +758,38 @@ nm_theil_sen <- function(series, value_col = NULL) {
   if (scheme == "residual") {
     base <- .nm_theil_sen_fit(x, y)
     # scipy.stats.theilslopes' intercept: median(y) - slope * median(x).
-    base_intercept <- median(y) - base$slope * median(x)
+    base_intercept <- stats::median(y) - base$slope * stats::median(x)
     fit <- base_intercept + base$slope * x
     resid <- y - fit
   }
-  slopes <- numeric(n_bootstrap)
-  for (b in seq_len(n_bootstrap)) {
-    if (full > 0) {
-      starts <- sample.int(n_starts, size = full, replace = TRUE) - 1L
-      idx <- unlist(lapply(starts, function(s) s:(s + block_length - 1L)))
-    } else {
-      idx <- integer(0)
+  .nm_with_local_seed(seed, function() {
+    slopes <- numeric(n_bootstrap)
+    for (b in seq_len(n_bootstrap)) {
+      if (full > 0) {
+        starts <- sample.int(n_starts, size = full, replace = TRUE) - 1L
+        idx <- unlist(lapply(starts, function(s) s:(s + block_length - 1L)))
+      } else {
+        idx <- integer(0)
+      }
+      if (remain > 0 && n_starts > 0) {
+        s0 <- sample.int(n_starts, 1L) - 1L
+        idx <- c(idx, s0:(s0 + remain - 1L))
+      }
+      if (scheme == "residual") {
+        xb <- x
+        yb <- fit + resid[idx + 1L]
+      } else {
+        xb <- x[idx + 1L]
+        yb <- y[idx + 1L]
+      }
+      if (estimator == "theil-sen") {
+        slopes[b] <- .nm_theil_sen_fit(xb, yb)$slope
+      } else {
+        slopes[b] <- .nm_ols_slope(xb, yb)
+      }
     }
-    if (remain > 0 && n_starts > 0) {
-      s0 <- sample.int(n_starts, 1L) - 1L
-      idx <- c(idx, s0:(s0 + remain - 1L))
-    }
-    if (scheme == "residual") {
-      xb <- x
-      yb <- fit + resid[idx + 1L]
-    } else {
-      xb <- x[idx + 1L]
-      yb <- y[idx + 1L]
-    }
-    if (estimator == "theil-sen") {
-      slopes[b] <- .nm_theil_sen_fit(xb, yb)$slope
-    } else {
-      slopes[b] <- .nm_ols_slope(xb, yb)
-    }
-  }
-  slopes
+    slopes
+  })
 }
 
 # ---------------------------------------------------------------------------
@@ -746,18 +962,19 @@ nm_theil_sen <- function(series, value_col = NULL) {
 .nm_break_search_p <- function(x, y, max_segments, min_segment, improvement_obs,
                                block_length, n_bootstrap, seed) {
   n <- length(x)
-  .nm_rng(seed)
-  ge <- 0L
-  for (b in seq_len(n_bootstrap)) {
-    idx <- .nm_block_indices(n, block_length)
-    xb <- x[idx]
-    yb <- y[idx]
-    pre <- .nm_prefix_sums(xb, yb)
-    sse_single_rep <- .nm_segment_sse(pre, 1L, n + 1L)
-    greedy <- .nm_greedy_segments(xb, yb, max_segments, min_segment)
-    if (sse_single_rep - greedy$sse >= improvement_obs - 1e-9) ge <- ge + 1L
-  }
-  (1 + ge) / (1 + n_bootstrap)
+  .nm_with_local_seed(seed, function() {
+    ge <- 0L
+    for (b in seq_len(n_bootstrap)) {
+      idx <- .nm_block_indices(n, block_length)
+      xb <- x[idx]
+      yb <- y[idx]
+      pre <- .nm_prefix_sums(xb, yb)
+      sse_single_rep <- .nm_segment_sse(pre, 1L, n + 1L)
+      greedy <- .nm_greedy_segments(xb, yb, max_segments, min_segment)
+      if (sse_single_rep - greedy$sse >= improvement_obs - 1e-9) ge <- ge + 1L
+    }
+    (1 + ge) / (1 + n_bootstrap)
+  })
 }
 
 #' Theil-Sen slope of one segment [i, j) (1-based) straight off the time grid.
@@ -769,9 +986,12 @@ nm_theil_sen <- function(series, value_col = NULL) {
 .nm_segment_theil_sen <- function(xtime, y, i, j, positional) {
   fit <- .nm_theil_sen_fit(xtime[i:(j - 1L)], y[i:(j - 1L)])
   out <- list(
-    slope = fit$slope, ci_low = fit$ci_low, ci_high = fit$ci_high,
+    slope = .nm_canonical_zero(fit$slope),
+    ci_low = .nm_canonical_zero(fit$ci_low),
+    ci_high = .nm_canonical_zero(fit$ci_high),
     n = j - i, time_unit = if (positional) "step" else "day",
-    slope_per_year = NULL, ci_low_per_year = NULL, ci_high_per_year = NULL
+    slope_per_year = NULL, ci_low_per_year = NULL, ci_high_per_year = NULL,
+    seasonal_period = NULL
   )
   if (!positional) {
     out$slope_per_year <- out$slope * 365.25
@@ -1001,21 +1221,25 @@ nm_trend_breaks <- function(series, value_col = NULL, name = NULL, max_segments 
 #' @param value_col The value column where `series` is a data frame. "long-term" is the
 #'   emission decomposition's separated long-term component (date_unix + emi_base).
 #' @param name A label for the one-line report; defaults to the column's.
-#' @param seasonal_period Forwarded to \code{\link{nm_mann_kendall}} (Sen 1968).
+#' @param seasonal_period The repeating calendar period in steps of the record
+#'   (24 hourly, 7 daily, 12 monthly), `"auto"` for the cycle the record's step
+#'   implies (see \code{\link{nm_infer_seasonal_period}}), or `NULL` for the
+#'   classical test. Forwarded to both sub-tests: the seasonal Mann-Kendall
+#'   test and the seasonal Kendall slope.
 #' @param test_alpha The threshold at which the AR(1) diagnostic triggers the bootstrap.
 #' @param block_length Bootstrap block length in points. Defaults to the longer of the
 #'   Politis-Romano 3 n^(1/3) heuristic and one calendar week for sub-daily records.
 #' @param n_bootstrap Bootstrap replicates.
 #' @param seed The RNG seed; the bootstrap output is reproducible.
-#' @param bootstrap_scheme {"moving", "residual"}, default "moving". How the block
-#'   bootstrap resamples. "moving" draws contiguous blocks of the series and
+#' @param bootstrap_scheme One of `"moving"` or `"residual"`, default `"moving"`. How the block
+#'   bootstrap resamples. `"moving"` draws contiguous blocks of the series and
 #'   recomputes the slope, repairing serial correlation in the values themselves.
-#'   "residual" holds the fitted Theil-Sen line and resamples blocks of its residuals,
+#'   `"residual"` holds the fitted Theil-Sen line and resamples blocks of its residuals,
 #'   adding them back to the fitted values -- the trend is preserved and only its
 #'   low-frequency noise is resampled (the monthly residual-block protocol).
-#' @param replicate_estimator {"ols", "theil-sen"}, default "ols". Slope recomputed in
-#'   each replicate. "ols" is O(n) per draw and the only practical choice on a long
-#'   record; "theil-sen" is robust but O(n^2) per draw, meant for a monthly or
+#' @param replicate_estimator One of `"ols"` or `"theil-sen"`, default `"ols"`. Slope recomputed in
+#'   each replicate. `"ols"` is O(n) per draw and the only practical choice on a long
+#'   record; `"theil-sen"` is robust but O(n^2) per draw, meant for a monthly or
 #'   otherwise short series.
 #' @param object The fitted object (the `summary` method).
 #' @param x The fitted object (the `format` and `print` methods).
@@ -1042,9 +1266,22 @@ nm_trend <- function(series, value_col = NULL, name = NULL, seasonal_period = NU
   # The original series goes to both sub-tests (each re-runs the input handling); the
   # finite values' time grid and values go to the diagnostic and the bootstrap.
   test <- nm_mann_kendall(series, value_col, seasonal_period = seasonal_period)
-  slope <- nm_theil_sen(series, value_col)
+  slope <- nm_theil_sen(series, value_col,
+                       seasonal_period = if (test$seasonal) test$n_periods else NULL)
   xtime <- .nm_trend_time_grid(y, tin$dates, tin$positional)
-  acf <- .nm_ar1_residuals_acf(x, xtime)
+  y_work <- x
+  deseasonalised <- FALSE
+  if (test$seasonal && !is.null(test$n_periods) && is.finite(slope$slope)) {
+    # Under the seasonal model y = a + b t + s(slot) + e the AR(1) check and the
+    # bootstrap are about e. Left in, a smooth cycle reads as strong lag-1
+    # autocorrelation (it fired on every iid record) and inflates the replicate
+    # slopes' spread, so the "corrected" p lost its power.
+    grid <- .nm_trend_grid_positions(tin$dates, tin$positional, y)
+    slot <- (grid %% test$n_periods)[finite]
+    y_work <- .nm_remove_slot_means(x, xtime, slot, slope$slope)
+    deseasonalised <- TRUE
+  }
+  acf <- .nm_ar1_residuals_acf(y_work, xtime)
   autocorrelated <- is.finite(acf[2]) && acf[2] < test_alpha
 
   result <- structure(
@@ -1058,6 +1295,24 @@ nm_trend <- function(series, value_col = NULL, name = NULL, seasonal_period = NU
     ),
     class = "nm_trend_result"
   )
+  if (deseasonalised) {
+    result$notes <- c(
+      result$notes,
+      sprintf(
+        "The %d-slot cycle (slot means about the seasonal slope) was removed before the AR(1) residual check and any block bootstrap.",
+        test$n_periods
+      )
+    )
+  }
+  if (test$seasonal && is.null(slope$seasonal_period)) {
+    result$notes <- c(
+      result$notes,
+      sprintf(
+        "Too many within-season pairs for the seasonal Kendall slope; the slope is the classical Theil-Sen one (the cycle's %d slots pooled).",
+        test$n_periods
+      )
+    )
+  }
   scheme <- tolower(trimws(as.character(bootstrap_scheme)))
   if (!scheme %in% c("moving", "residual")) {
     stop(sprintf(
@@ -1093,7 +1348,7 @@ nm_trend <- function(series, value_col = NULL, name = NULL, seasonal_period = NU
       med_days = .nm_trend_median_days(y, tin$dates, tin$positional)
     )
   bl <- max(1L, min(bl, length(x) %/% 3))
-  boots <- .nm_block_bootstrap_slopes(xtime, x, bl, as.integer(n_bootstrap), seed,
+  boots <- .nm_block_bootstrap_slopes(xtime, y_work, bl, as.integer(n_bootstrap), seed,
                                       scheme = scheme, estimator = estimator)
   finite_b <- is.finite(boots)
   if (sum(finite_b) < 10) {
@@ -1161,7 +1416,15 @@ summary.nm_trend_result <- function(object, ...) {
     list("MK_S", as.character(object$test$S)),
     list("MK_z", format(round(object$test$z, 3), trim = TRUE)),
     list("MK_p_two_sided", format(round(object$test$p, 5), trim = TRUE)),
-    list("direction", .nm_trend_direction(object$test)),
+    list("direction", .nm_trend_direction(object$test))
+  )
+  if (!is.null(object$slope$seasonal_period)) {
+    rows <- c(rows, list(list(
+      "slope_estimator",
+      sprintf("seasonal Kendall (%d slots)", object$slope$seasonal_period)
+    )))
+  }
+  rows <- c(rows, list(
     list(
       if (object$slope$time_unit == "day") "slope_per_day" else "slope_per_step",
       as.character(object$slope$slope)
@@ -1176,7 +1439,7 @@ summary.nm_trend_result <- function(object, ...) {
     ),
     list("ar1_residual_acf", format(round(object$ar1_acf, 3), trim = TRUE)),
     list("ar1_p", format(round(object$ar1_p, 5), trim = TRUE))
-  )
+  ))
   if (object$ar_autocorrelated) {
     rows <- c(rows, list(
       list("bootstrap_SE",

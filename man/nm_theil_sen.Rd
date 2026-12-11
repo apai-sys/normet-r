@@ -4,17 +4,21 @@
 \alias{nm_theil_sen}
 \title{Theil-Sen slope of a series against time}
 \usage{
-nm_theil_sen(series, value_col = NULL)
+nm_theil_sen(series, value_col = NULL, seasonal_period = NULL)
 }
 \arguments{
 \item{series}{A data frame with a \code{date} column and a value column, or a numeric
 vector (positional).}
 
 \item{value_col}{The value column where \code{series} is a data frame.}
+
+\item{seasonal_period}{The repeating calendar period in steps of the record
+(24 hourly, 7 daily, 12 monthly), "auto", or NULL for the classical slope.}
 }
 \value{
 An object of class \code{nm_trend_slope}: \code{slope}, \code{ci_low}, \code{ci_high}, \code{n},
-\code{time_unit} ("day" or "step") and, where temporal, the per-year figures.
+\code{time_unit} ("day" or "step"), \code{seasonal_period} (the cycle the slope is read
+against, or NULL) and, where temporal, the per-year figures.
 }
 \description{
 The robust median pair-wise slope (as scipy.stats.theilslopes), with the analytic
@@ -22,4 +26,11 @@ Sen (1968) 95 \% interval on the slope. The slope is per \emph{day} where the re
 carries calendar time -- so hourly, daily and monthly records compare -- and per
 \emph{step} for a positional one; \code{slope_per_year} is the day slope times 365.25, given
 only where a per-year conversion is meaningful.
+}
+\details{
+With \code{seasonal_period} (an integer or "auto") it is the seasonal Kendall slope
+that goes with the seasonal Mann-Kendall test: only values in the same slot of
+the cycle are paired, so the cycle cannot bias the slope. Past 5 x 10^7
+within-slot pairs the classical slope is returned and \code{seasonal_period} on the
+result is NULL.
 }
