@@ -42,8 +42,9 @@ nm_run_scm(
 "mcnnm" (matrix completion with nuclear-norm minimisation),
 "robust" (HSVT-denoised robust SCM, Amjad et al. 2018),
 "bayesian" / "bayes" (Bayesian SCM with posterior bands, nm_bayesian_scm),
-"deweathered" (two-stage deweathered SCM, nm_deweathered_scm), or
-"transport" (transport-adjusted SCM, nm_transport_adjusted_scm).}
+"deweathered" (two-stage deweathered SCM, nm_deweathered_scm),
+"transport" (transport-adjusted SCM, nm_transport_adjusted_scm), or
+"jepa" (action-conditioned JEPA deweathered SCM, nm_jepa_scm).}
 
 \item{model_config}{List of model parameters (e.g. list(nfold=5)) passed to ML-SCM.}
 

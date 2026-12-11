@@ -137,6 +137,13 @@ reference:
   - nm_normalise_lgb
   - nm_normalise_ext
   - nm_ox_conservation_error
+  - nm_normalise_path_conditional
+  - nm_audit_thermal_mediation
+  - nm_normalise_tracer_ratio
+  - nm_calibrate_met_errors
+  - nm_simex_deweather
+  - nm_audit_diurnal_eiv
+  - nm_fuse_latent_blh
   - nm_rolling
   - nm_decompose
   - nm_decompose_multisite
@@ -155,6 +162,36 @@ reference:
   - nm_mann_kendall
   - nm_theil_sen
   - nm_infer_seasonal_period
+
+- title: World Model
+  desc: Separable latent atmospheric world model, action-conditioned JEPA, and hierarchical multi-site decomposition.
+  contents:
+  - nm_world_model_config
+  - nm_fit_world_model
+  - nm_wm_encode
+  - nm_wm_decode
+  - nm_wm_normalise
+  - nm_to_normet_frame
+  - nm_wm_rollout
+  - nm_wm_audit
+  - nm_wm_operating_window
+  - nm_wm_save
+  - nm_wm_load
+  - nm_fit_latent_jepa
+  - nm_jepa_predict_latents
+  - nm_jepa_anomaly_scores
+  - nm_detect_jepa_events
+  - nm_jepa_select_donors
+  - nm_jepa_scm
+  - nm_fit_multisite_world_model
+  - nm_wm_multisite_decompose
+  - nm_wm_local_anomaly_scores
+  - nm_wm_regional_what_if
+  - nm_benchmark_world_models
+  - nm_benchmark_interaction_sweep
+  - nm_plot_separability_landscape
+  - nm_plot_rollout
+  - nm_plot_jepa_anomalies
 
 - title: Causal Inference
   contents:

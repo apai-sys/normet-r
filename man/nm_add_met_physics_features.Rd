@@ -17,7 +17,16 @@ nm_add_met_physics_features(
   residence_tau_hours = NULL,
   ssrd_col = NULL,
   precip_col = NULL,
-  group_col = NULL
+  group_col = NULL,
+  include_stability = FALSE,
+  upper_temp_col = NULL,
+  upper_height_m = 100,
+  upper_pressure_hpa = NULL,
+  surface_pressure_hpa = 1013.25,
+  net_lw_col = NULL,
+  friction_velocity_col = NULL,
+  heating_base_c = 18,
+  cooling_base_c = 24
 )
 }
 \arguments{
@@ -36,7 +45,7 @@ Default \code{FALSE}.}
 
 \item{residence_tau_hours}{Numeric or \code{NULL}. Residence time in hours
 of the stagnation and wet-scavenging kernels; \code{NULL} uses the
-Python default of 12. Must be positive.}
+default of 12. Must be positive.}
 
 \item{ssrd_col, precip_col}{Character column names for the shortwave
 radiation and precipitation inputs of the memory integrals.
@@ -44,17 +53,50 @@ radiation and precipitation inputs of the memory integrals.
 name absent from \code{df} silently skips that feature.}
 
 \item{group_col}{Character column name, or \code{NULL} (the default): the
-panel's site column, at which the memory state restarts.}
+panel's site column, at which the memory and stability states restart.}
+
+\item{include_stability}{Logical. Add causal stability and thermal-emission
+proxies (\code{nocturnal_cooling_rate}, \code{diurnal_temp_range},
+\code{hdd}, \code{cdd}, and \code{shear_stability_proxy}).
+Default \code{FALSE}.}
+
+\item{upper_temp_col}{Character column name of an upper-air temperature
+observation (e.g. 100 m tower or pressure-level temperature), or
+\code{NULL} to skip \code{dtheta_dz} and \code{bulk_richardson}.}
+
+\item{upper_height_m}{Numeric. Height difference in metres between the
+surface and \code{upper_temp_col} when \code{upper_pressure_hpa} is
+\code{NULL}. Must be positive. Default \code{100.0}.}
+
+\item{upper_pressure_hpa}{Numeric or \code{NULL}. Pressure level (hPa) of
+\code{upper_temp_col} for hypsometric potential-temperature gradient
+calculation; must lie strictly between 0 and
+\code{surface_pressure_hpa}. Default \code{NULL}.}
+
+\item{surface_pressure_hpa}{Numeric. Surface pressure (hPa) used when
+\code{upper_pressure_hpa} is provided. Default \code{1013.25}.}
+
+\item{net_lw_col}{Character column name of net surface longwave radiation
+flux (positive downward), or \code{NULL}. When present, adds
+\code{radiative_cooling_flux = -net_lw}.}
+
+\item{friction_velocity_col}{Character column name of friction velocity
+(\eqn{u_*}), or \code{NULL}. When present alongside \code{blh_col},
+adds \code{mechanical_mixing_scale = max(u_*, 0) * max(blh, 0)}.}
+
+\item{heating_base_c}{Numeric. Base temperature (degrees C) for heating
+degree-days (\code{hdd}). Default \code{18.0}.}
+
+\item{cooling_base_c}{Numeric. Base temperature (degrees C) for cooling
+degree-days (\code{cdd}). Default \code{24.0}.}
 }
 \value{
-A data frame with the derivable physics columns appended. With
-\code{include_memory = TRUE} it also carries whichever of
-\code{stagnation_memory}, \code{photochemical_dose} and
-\code{wet_scavenging_memory} could be computed.
+A data frame with the derivable physics columns appended.
 }
 \description{
-Add physically meaningful boundary-layer and thermodynamic features from
-whichever input columns are available, without mutating \code{df}:
+Add physically meaningful boundary-layer, thermodynamic, residence-memory,
+and atmospheric stability features from whichever input columns are
+available, without mutating \code{df}:
 \itemize{
 \item \code{u_wind}, \code{v_wind} from wind speed and direction
 (via \code{\link{nm_wind_to_uv}}, meteorological convention);
@@ -73,8 +115,18 @@ kernel of \code{residence_tau_hours}). Each accumulates
 \code{s[t] = d[t] * s[t-1] + (1 - d[t]) * x[t]} in date order with
 \code{d[t] = exp(-dt / tau)} per elapsed hour, so hourly, daily and
 irregular records share one physical kernel; without a datetime column one
-row is taken as one hour. A feature is silently skipped when its input
-column is absent. The integrals are causal and stateful, so a panel of
-several sites must be accumulated per site: with \code{group_col} set the
-state restarts at each group and rows are ordered by group then date.
+row is taken as one hour.
+
+With \code{include_stability = TRUE} (or when \code{upper_temp_col},
+\code{net_lw_col}, or \code{friction_velocity_col} is supplied), it adds
+independent boundary-layer stability and thermal-emission proxies:
+\code{nocturnal_cooling_rate}, \code{diurnal_temp_range},
+\code{shear_stability_proxy}, \code{hdd}, \code{cdd},
+\code{dtheta_dz} (K per 100 m), \code{bulk_richardson},
+\code{radiative_cooling_flux}, and \code{mechanical_mixing_scale}.
+
+A feature is silently skipped when its input column is absent. The memory
+and stability integrals are causal and stateful, so a panel of several sites
+must be accumulated per site: with \code{group_col} set the state restarts
+at each group and rows are ordered by group then date.
 }

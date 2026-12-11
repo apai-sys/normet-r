@@ -203,3 +203,289 @@ test_that("the memory state resets at each site", {
     "not a column"
   )
 })
+
+# Stability and thermal-emission physics features (ported from normet-py
+# tests/test_eiv.py::TestStabilityPhysicsFeatures).
+
+stability_panel <- function(n_hours = 72L) {
+  hours <- seq_len(n_hours) - 1L
+  tod <- hours %% 24L
+  # Diurnal surface temperature (cold at night, warm mid-afternoon)
+  t2m <- 15 - 6 * cos(2 * pi * (tod - 3) / 24)
+  # Nocturnal surface inversion: 100 m is warmer than 2 m at night, cooler by day
+  inv_offset <- ifelse(tod %in% c(0L, 1L, 2L, 3L, 22L, 23L), 2.5, -0.8)
+  t_100m <- t2m + inv_offset
+  ws <- ifelse(tod %in% c(0L, 1L, 2L, 3L, 22L, 23L), 1.2, 4.5)
+  blh <- ifelse(tod %in% c(0L, 1L, 2L, 3L, 22L, 23L), 180, 1100)
+  net_lw <- ifelse(tod %in% c(0L, 1L, 2L, 3L, 22L, 23L), -75, -30)
+  u_star <- ifelse(tod %in% c(0L, 1L, 2L, 3L, 22L, 23L), 0.12, 0.42)
+  data.frame(
+    date = as.POSIXct("2023-07-01 00:00:00", tz = "UTC") + hours * 3600,
+    t2m = t2m,
+    t_100m = t_100m,
+    ws = ws,
+    wd = (hours * 15) %% 360,
+    blh = blh,
+    rh = 60,
+    net_lw = net_lw,
+    u_star = u_star
+  )
+}
+
+test_that("stability columns are absent by default (backward compatibility)", {
+  df <- stability_panel(48L)
+  out_default <- nm_add_met_physics_features(df, include_memory = TRUE)
+  out_explicit_false <- nm_add_met_physics_features(
+    df,
+    include_memory = TRUE,
+    include_stability = FALSE
+  )
+  expect_identical(out_default, out_explicit_false)
+
+  stability_cols <- c(
+    "nocturnal_cooling_rate",
+    "diurnal_temp_range",
+    "shear_stability_proxy",
+    "hdd",
+    "cdd",
+    "dtheta_dz",
+    "bulk_richardson",
+    "radiative_cooling_flux",
+    "mechanical_mixing_scale"
+  )
+  expect_false(any(stability_cols %in% names(out_default)))
+  expect_true(all(c(
+    "u_wind", "v_wind", "ventilation_coef", "vpd",
+    "dewpoint_depression", "stagnation_memory"
+  ) %in% names(out_default)))
+})
+
+test_that("stability and thermal-emission proxies match exact physics formulas", {
+  df <- stability_panel(72L)
+  out <- nm_add_met_physics_features(
+    df,
+    upper_temp_col = "t_100m",
+    upper_height_m = 100.0,
+    net_lw_col = "net_lw",
+    friction_velocity_col = "u_star",
+    include_stability = TRUE,
+    heating_base_c = 18.0,
+    cooling_base_c = 24.0
+  )
+
+  expected_cols <- c(
+    "nocturnal_cooling_rate",
+    "diurnal_temp_range",
+    "shear_stability_proxy",
+    "hdd",
+    "cdd",
+    "dtheta_dz",
+    "bulk_richardson",
+    "radiative_cooling_flux",
+    "mechanical_mixing_scale"
+  )
+  expect_true(all(expected_cols %in% names(out)))
+
+  # Dry-adiabatic potential temperature gradient: (T_up - T_sfc + 0.0098 * dz) / dz * 100
+  expected_dtheta <- (df$t_100m - df$t2m) + 0.98
+  expect_equal(out$dtheta_dz, expected_dtheta, tolerance = 1e-12)
+
+  # Bulk Richardson number
+  t_bar_k <- 0.5 * ((df$t2m + 273.15) + (df$t_100m + 273.15))
+  d_theta <- (df$t_100m - df$t2m) + 0.0098 * 100.0
+  expected_ri <- (9.80665 / pmax(t_bar_k, 150.0)) * (d_theta * 100.0) / (df$ws^2 + 0.25)
+  expect_equal(out$bulk_richardson, expected_ri, tolerance = 1e-12)
+
+  # Radiative cooling flux and mechanical mixing scale
+  expect_equal(out$radiative_cooling_flux, -df$net_lw, tolerance = 1e-12)
+  expect_equal(out$mechanical_mixing_scale, pmax(df$u_star, 0) * pmax(df$blh, 0), tolerance = 1e-12)
+
+  # HDD and CDD
+  expect_equal(out$hdd, pmax(0, 18.0 - df$t2m), tolerance = 1e-12)
+  expect_equal(out$cdd, pmax(0, df$t2m - 24.0), tolerance = 1e-12)
+
+  # Nocturnal cooling rate: -dT/dt for hourly data, NA at first row
+  expected_cool <- c(NA_real_, -diff(df$t2m))
+  expect_equal(out$nocturnal_cooling_rate, expected_cool, tolerance = 1e-12)
+
+  # Shear stability proxy: max(0, cooling_rate) / (ws^2 + 0.5)
+  expected_shear <- ifelse(
+    is.finite(expected_cool),
+    pmax(0, expected_cool) / (df$ws^2 + 0.5),
+    NA_real_
+  )
+  expect_equal(out$shear_stability_proxy, expected_shear, tolerance = 1e-12)
+
+  # Nocturnal inversion has higher dtheta_dz and positive bulk_richardson on average
+  hrs <- as.integer(format(df$date, "%H", tz = "UTC"))
+  night_m <- hrs %in% c(0L, 1L, 2L, 3L)
+  day_m <- hrs %in% c(13L, 14L, 15L)
+  expect_gt(mean(out$dtheta_dz[night_m]), mean(out$dtheta_dz[day_m]))
+  expect_gt(mean(out$bulk_richardson[night_m]), 0)
+
+  # Custom heating/cooling base temperatures and Kelvin auto-detection
+  df_k <- df
+  df_k$t2m <- df$t2m + 273.15
+  df_k$t_100m <- df$t_100m + 273.15
+  out_k <- nm_add_met_physics_features(
+    df_k,
+    upper_temp_col = "t_100m",
+    include_stability = TRUE,
+    heating_base_c = 16.0,
+    cooling_base_c = 20.0
+  )
+  expect_equal(out_k$dtheta_dz, expected_dtheta, tolerance = 1e-10)
+  expect_equal(out_k$hdd, pmax(0, 16.0 - df$t2m), tolerance = 1e-10)
+  expect_equal(out_k$cdd, pmax(0, df$t2m - 20.0), tolerance = 1e-10)
+})
+
+test_that("pressure-level hypsometric dtheta_dz and flux features work independently", {
+  df <- stability_panel(24L)
+  out_p <- nm_add_met_physics_features(
+    df,
+    upper_temp_col = "t_100m",
+    upper_pressure_hpa = 950.0,
+    surface_pressure_hpa = 1013.25,
+    net_lw_col = "net_lw",
+    friction_velocity_col = "u_star"
+  )
+  expect_true(all(c(
+    "dtheta_dz", "bulk_richardson",
+    "radiative_cooling_flux", "mechanical_mixing_scale"
+  ) %in% names(out_p)))
+  expect_false("nocturnal_cooling_rate" %in% names(out_p))
+
+  t_sfc_k <- df$t2m + 273.15
+  t_up_k <- df$t_100m + 273.15
+  theta_sfc <- t_sfc_k * ((1000.0 / 1013.25)^0.2854)
+  theta_up <- t_up_k * ((1000.0 / 950.0)^0.2854)
+  d_theta <- theta_up - theta_sfc
+  theta_bar <- 0.5 * (theta_sfc + theta_up)
+  dz_m <- (287.05 / 9.80665) * (0.5 * (t_sfc_k + t_up_k)) * log(1013.25 / 950.0)
+  expect_equal(out_p$dtheta_dz, (d_theta / dz_m) * 100.0, tolerance = 1e-12)
+  expect_equal(
+    out_p$bulk_richardson,
+    (9.80665 / pmax(theta_bar, 150.0)) * (d_theta * dz_m) / (df$ws^2 + 0.25),
+    tolerance = 1e-12
+  )
+})
+
+test_that("diurnal_temp_range and nocturnal_cooling_rate handle gaps, boundaries, and missing dates", {
+  # Hourly series where index 1 has a spike (100 C): included at t = 23h, excluded at t = 24h
+  ts <- as.POSIXct("2023-01-01 00:00:00", tz = "UTC") + (0:25) * 3600
+  vals <- as.numeric(0:25)
+  vals[1L] <- 100.0
+  df <- data.frame(date = ts, t2m = vals)
+  out <- nm_add_met_physics_features(df, include_stability = TRUE)
+  expect_true(is.na(out$diurnal_temp_range[[1L]]))
+  expect_equal(out$diurnal_temp_range[[2L]], 99.0, tolerance = 1e-12)
+  expect_equal(out$diurnal_temp_range[[24L]], 99.0, tolerance = 1e-12)
+  expect_equal(out$diurnal_temp_range[[25L]], 23.0, tolerance = 1e-12)
+  expect_equal(out$diurnal_temp_range[[26L]], 23.0, tolerance = 1e-12)
+
+  # Gaps > 6h and duplicate timestamps yield NA cooling rate
+  df_gap <- data.frame(
+    date = as.POSIXct("2023-01-01 00:00:00", tz = "UTC") + c(0, 2, 2, 10, 13) * 3600,
+    t2m = c(20, 16, 15, 10, 7)
+  )
+  out_gap <- nm_add_met_physics_features(df_gap, include_stability = TRUE)
+  expect_true(is.na(out_gap$nocturnal_cooling_rate[[1L]]))
+  expect_equal(out_gap$nocturnal_cooling_rate[[2L]], 2.0, tolerance = 1e-12)
+  expect_true(is.na(out_gap$nocturnal_cooling_rate[[3L]]))
+  expect_true(is.na(out_gap$nocturnal_cooling_rate[[4L]]))
+  expect_equal(out_gap$nocturnal_cooling_rate[[5L]], 1.0, tolerance = 1e-12)
+
+  # Without a date column, 24-row trailing window and 1h steps are used
+  nodate <- data.frame(t2m = vals)
+  out_nd <- nm_add_met_physics_features(nodate, include_stability = TRUE)
+  expect_equal(out_nd$diurnal_temp_range, out$diurnal_temp_range, tolerance = 1e-12)
+  expect_equal(out_nd$nocturnal_cooling_rate, out$nocturnal_cooling_rate, tolerance = 1e-12)
+
+  # Missing ws omits shear_stability_proxy cleanly
+  expect_false("shear_stability_proxy" %in% names(out_nd))
+
+  # Interior NAs in temperature do not break DTR when >= 2 finite values exist
+  df_na <- data.frame(
+    date = as.POSIXct("2023-01-01 00:00:00", tz = "UTC") + (0:3) * 3600,
+    t2m = c(10, NA_real_, 20, NA_real_)
+  )
+  out_na <- nm_add_met_physics_features(df_na, include_stability = TRUE)
+  expect_true(is.na(out_na$diurnal_temp_range[[1L]]))
+  expect_true(is.na(out_na$diurnal_temp_range[[2L]]))
+  expect_equal(out_na$diurnal_temp_range[[3L]], 10.0, tolerance = 1e-12)
+  expect_equal(out_na$diurnal_temp_range[[4L]], 10.0, tolerance = 1e-12)
+})
+
+test_that("stability features are isolated per site and invariant to row order", {
+  base_df <- stability_panel(48L)
+  df_a <- base_df
+  df_b <- base_df
+  df_b$t2m <- df_b$t2m + 25.0
+  df_a$site <- "A"
+  df_b$site <- "B"
+  panel <- rbind(df_a, df_b)
+
+  # Shuffle rows to ensure date/group sorting restores original row order
+  perm <- seq.int(nrow(panel), 1L)
+  panel_shuf <- panel[perm, , drop = FALSE]
+
+  out_panel <- nm_add_met_physics_features(
+    panel_shuf,
+    include_stability = TRUE,
+    group_col = "site"
+  )
+  out_b_alone <- nm_add_met_physics_features(df_b, include_stability = TRUE)
+
+  sub_b <- out_panel[out_panel$site == "B", , drop = FALSE]
+  sub_b <- sub_b[order(sub_b$date), , drop = FALSE]
+
+  expect_equal(sub_b$nocturnal_cooling_rate, out_b_alone$nocturnal_cooling_rate, tolerance = 1e-12)
+  expect_equal(sub_b$diurnal_temp_range, out_b_alone$diurnal_temp_range, tolerance = 1e-12)
+  expect_equal(sub_b$shear_stability_proxy, out_b_alone$shear_stability_proxy, tolerance = 1e-12)
+  expect_equal(sub_b$hdd, out_b_alone$hdd, tolerance = 1e-12)
+  expect_equal(sub_b$cdd, out_b_alone$cdd, tolerance = 1e-12)
+
+  expect_error(
+    nm_add_met_physics_features(panel, include_stability = TRUE, group_col = "nosuch"),
+    "not a column"
+  )
+})
+
+test_that("stability parameter validation rejects invalid heights, pressures, and handles 0 rows", {
+  df <- stability_panel(6L)
+  expect_error(
+    nm_add_met_physics_features(df, upper_temp_col = "t_100m", upper_height_m = 0),
+    "positive"
+  )
+  expect_error(
+    nm_add_met_physics_features(df, upper_temp_col = "t_100m", upper_height_m = -50),
+    "positive"
+  )
+  expect_error(
+    nm_add_met_physics_features(
+      df,
+      upper_temp_col = "t_100m",
+      upper_pressure_hpa = 1013.25,
+      surface_pressure_hpa = 1013.25
+    ),
+    "upper_pressure_hpa"
+  )
+  expect_error(
+    nm_add_met_physics_features(
+      df,
+      upper_temp_col = "t_100m",
+      upper_pressure_hpa = -10
+    ),
+    "upper_pressure_hpa"
+  )
+
+  empty_out <- nm_add_met_physics_features(
+    df[0L, , drop = FALSE],
+    upper_temp_col = "t_100m",
+    net_lw_col = "net_lw",
+    friction_velocity_col = "u_star",
+    include_stability = TRUE
+  )
+  expect_equal(nrow(empty_out), 0L)
+  expect_true(all(c("dtheta_dz", "radiative_cooling_flux", "mechanical_mixing_scale") %in% names(empty_out)))
+})

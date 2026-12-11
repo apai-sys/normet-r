@@ -528,8 +528,9 @@ nm_mlscm <- function(df,
 #'        "mcnnm" (matrix completion with nuclear-norm minimisation),
 #'        "robust" (HSVT-denoised robust SCM, Amjad et al. 2018),
 #'        "bayesian" / "bayes" (Bayesian SCM with posterior bands, nm_bayesian_scm),
-#'        "deweathered" (two-stage deweathered SCM, nm_deweathered_scm), or
-#'        "transport" (transport-adjusted SCM, nm_transport_adjusted_scm).
+#'        "deweathered" (two-stage deweathered SCM, nm_deweathered_scm),
+#'        "transport" (transport-adjusted SCM, nm_transport_adjusted_scm), or
+#'        "jepa" (action-conditioned JEPA deweathered SCM, nm_jepa_scm).
 #' @param model_config List of model parameters (e.g. list(nfold=5)) passed to ML-SCM.
 #' @param n_cores Number of CPU cores.
 #' @param max_mem_size Maximum memory for H2O.
@@ -709,8 +710,36 @@ nm_run_scm <- function(df,
     return(out)
   }
 
+  if (scm_backend == "jepa") {
+    met_cols <- extra_args$met_cols
+    extra_args$met_cols <- NULL
+    if (is.null(met_cols)) {
+      stop("scm_backend='jepa' needs met_cols: the meteorological columns its donor ranking and deweathering read.")
+    }
+    met_names <- as.character(met_cols)
+    if (length(met_names) == 0L || anyNA(met_names) || any(!nzchar(met_names))) {
+      stop("scm_backend='jepa' needs at least one met column.")
+    }
+    absent <- setdiff(met_names, colnames(df))
+    if (length(absent) > 0L) {
+      stop("met_cols not in df: ", paste(absent, collapse = ", "))
+    }
+    if (verbose) {
+      log$info("Running SCM | backend=%s | treated=%s | donors=%d | cutoff=%s",
+        scm_backend, treated_unit, length(donor_pool), cutoff_str)
+    }
+    args_list <- c(list(
+      df = df, date_col = date_col, unit_col = unit_col, outcome_col = outcome_col,
+      met_cols = met_names, treated_unit = treated_unit, cutoff_date = cutoff_str,
+      donors = donor_pool), extra_args)
+    if (!("verbose" %in% names(formals(nm_jepa_scm)))) args_list$verbose <- NULL
+    out <- do.call(nm_jepa_scm, args_list)
+    if (is.list(out) && "synthetic" %in% names(out)) return(out$synthetic)
+    return(out)
+  }
+
   stop("Unsupported scm_backend: ", scm_backend,
-       ". Use 'scm', 'mlscm', 'ascm', 'sdid', 'abadie', 'did', 'mcnnm', 'robust', 'bayesian', 'bayes', 'deweathered', or 'transport'.")
+       ". Use 'scm', 'mlscm', 'ascm', 'sdid', 'abadie', 'did', 'mcnnm', 'robust', 'bayesian', 'bayes', 'deweathered', 'transport', or 'jepa'.")
 }
 
 

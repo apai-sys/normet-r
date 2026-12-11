@@ -727,6 +727,14 @@ DEFAULT_MET_BOUNDS <- list(
   suppressWarnings(as.numeric(x))
 }
 
+.nm_phys_to_celsius <- function(x, temp_unit) {
+  raw <- .nm_phys_numeric(x)
+  fin <- raw[is.finite(raw)]
+  is_k <- temp_unit == "K" ||
+    (temp_unit == "auto" && length(fin) > 0L && stats::median(fin) > 150)
+  if (is_k) raw - 273.15 else raw
+}
+
 # Saturation vapour pressure (kPa) via the Magnus formula for T in Celsius.
 .nm_magnus_es <- function(temp_c) {
   denom <- temp_c + 237.3
@@ -756,11 +764,71 @@ DEFAULT_MET_BOUNDS <- list(
   out
 }
 
-# Row order and elapsed hours for the memory integrals. Rows are ordered by
-# `group_col` (when given) then by the `date` column when it is a Date/POSIXt
-# axis; without one, one row is taken as one hour. Duplicate timestamps get
-# dt = 0 (the state is carried forward), each group's first row restarts the
-# state (dt = 1), and missing steps fall back to one hour, as in Python.
+# Causal 24-hour (or 24-row without timestamps) trailing temperature amplitude
+# (max - min) with min_periods = 2, matching pandas rolling("24h", min_periods=2)
+# (right-closed interval (t - 24h, t]).
+.nm_rolling_dtr <- function(vals, ts_sec = NULL) {
+  m <- length(vals)
+  out <- rep(NA_real_, m)
+  if (m < 2L) return(out)
+  v <- as.numeric(vals)
+  fin <- is.finite(v)
+  v[!fin] <- NA_real_
+  cs_fin <- c(0L, cumsum(fin))
+
+  if (is.null(ts_sec)) {
+    left <- pmax(1L, seq_len(m) - 23L)
+  } else {
+    ts <- as.numeric(ts_sec)
+    ts_ok <- is.finite(ts)
+    left <- rep(NA_integer_, m)
+    if (any(ts_ok)) {
+      ok_idx <- which(ts_ok)
+      ts_fin <- ts[ok_idx]
+      left[ok_idx] <- ok_idx[findInterval(ts_fin - 86400, ts_fin) + 1L]
+    }
+  }
+
+  cur_max_idx <- 0L
+  cur_min_idx <- 0L
+  cur_max <- -Inf
+  cur_min <- Inf
+  for (i in seq_len(m)) {
+    l <- left[[i]]
+    if (is.na(l) || (cs_fin[[i + 1L]] - cs_fin[[l]]) < 2L) {
+      cur_max_idx <- 0L
+      cur_min_idx <- 0L
+      next
+    }
+    if (cur_max_idx < l) {
+      sub <- v[l:i]
+      k_max <- which.max(sub)
+      cur_max_idx <- l + k_max - 1L
+      cur_max <- sub[[k_max]]
+    } else if (fin[[i]] && v[[i]] >= cur_max) {
+      cur_max_idx <- i
+      cur_max <- v[[i]]
+    }
+    if (cur_min_idx < l) {
+      sub <- v[l:i]
+      k_min <- which.min(sub)
+      cur_min_idx <- l + k_min - 1L
+      cur_min <- sub[[k_min]]
+    } else if (fin[[i]] && v[[i]] <= cur_min) {
+      cur_min_idx <- i
+      cur_min <- v[[i]]
+    }
+    out[[i]] <- cur_max - cur_min
+  }
+  out
+}
+
+# Row order and elapsed hours for the memory and stability integrals. Rows are
+# ordered by `group_col` (when given) then by the `date` column when it is a
+# Date/POSIXt axis; without one, one row is taken as one hour. Duplicate
+# timestamps get dt = 0 (the memory state is carried forward), each group's
+# first row restarts the state (dt = 1 for memory, NA for cooling rate), and
+# missing steps fall back to one hour for memory integrals, as in Python.
 .nm_memory_axis <- function(out, group_col = NULL) {
   n <- nrow(out)
   dates <- NULL
@@ -793,19 +861,29 @@ DEFAULT_MET_BOUNDS <- list(
   if (is.null(dates)) {
     step <- rep(1, n)
     if (!is.null(reset)) step[reset] <- 1
-    return(list(order = ord, dt_hours = step, reset = reset))
+    return(list(
+      order = ord, dt_hours = step, raw_dt_hours = rep(1, n),
+      reset = reset, dates = NULL
+    ))
   }
   per_unit <- if (inherits(dates, "Date")) 24 else 1 / 3600
-  step <- c(1, diff(codes[ord]) * per_unit)
+  raw_step <- if (n > 1L) c(NA_real_, diff(codes[ord]) * per_unit) else NA_real_
+  if (!is.null(reset)) raw_step[reset] <- NA_real_
+  step <- raw_step
+  if (n > 0L) step[[1L]] <- 1
   if (!is.null(reset)) step[reset] <- 1
   step[!is.finite(step) | step < 0] <- 1
-  list(order = ord, dt_hours = step, reset = reset)
+  list(
+    order = ord, dt_hours = step, raw_dt_hours = raw_step,
+    reset = reset, dates = dates
+  )
 }
 
 #' Derive Meteorological Physics Features
 #'
-#' Add physically meaningful boundary-layer and thermodynamic features from
-#' whichever input columns are available, without mutating \code{df}:
+#' Add physically meaningful boundary-layer, thermodynamic, residence-memory,
+#' and atmospheric stability features from whichever input columns are
+#' available, without mutating \code{df}:
 #' \itemize{
 #'   \item \code{u_wind}, \code{v_wind} from wind speed and direction
 #'         (via \code{\link{nm_wind_to_uv}}, meteorological convention);
@@ -823,10 +901,20 @@ DEFAULT_MET_BOUNDS <- list(
 #' \code{s[t] = d[t] * s[t-1] + (1 - d[t]) * x[t]} in date order with
 #' \code{d[t] = exp(-dt / tau)} per elapsed hour, so hourly, daily and
 #' irregular records share one physical kernel; without a datetime column one
-#' row is taken as one hour. A feature is silently skipped when its input
-#' column is absent. The integrals are causal and stateful, so a panel of
-#' several sites must be accumulated per site: with \code{group_col} set the
-#' state restarts at each group and rows are ordered by group then date.
+#' row is taken as one hour.
+#'
+#' With \code{include_stability = TRUE} (or when \code{upper_temp_col},
+#' \code{net_lw_col}, or \code{friction_velocity_col} is supplied), it adds
+#' independent boundary-layer stability and thermal-emission proxies:
+#' \code{nocturnal_cooling_rate}, \code{diurnal_temp_range},
+#' \code{shear_stability_proxy}, \code{hdd}, \code{cdd},
+#' \code{dtheta_dz} (K per 100 m), \code{bulk_richardson},
+#' \code{radiative_cooling_flux}, and \code{mechanical_mixing_scale}.
+#'
+#' A feature is silently skipped when its input column is absent. The memory
+#' and stability integrals are causal and stateful, so a panel of several sites
+#' must be accumulated per site: with \code{group_col} set the state restarts
+#' at each group and rows are ordered by group then date.
 #'
 #' @param df A data frame of observations.
 #' @param ws_col,wd_col,blh_col,temp_col,rh_col,dewpoint_col Character column
@@ -839,18 +927,41 @@ DEFAULT_MET_BOUNDS <- list(
 #'        Default \code{FALSE}.
 #' @param residence_tau_hours Numeric or \code{NULL}. Residence time in hours
 #'        of the stagnation and wet-scavenging kernels; \code{NULL} uses the
-#'        Python default of 12. Must be positive.
+#'        default of 12. Must be positive.
 #' @param ssrd_col,precip_col Character column names for the shortwave
 #'        radiation and precipitation inputs of the memory integrals.
 #'        \code{NULL} (the default) uses \code{"ssrd"} and \code{"tp"}; a
 #'        name absent from \code{df} silently skips that feature.
 #' @param group_col Character column name, or \code{NULL} (the default): the
-#'        panel's site column, at which the memory state restarts.
+#'        panel's site column, at which the memory and stability states restart.
+#' @param include_stability Logical. Add causal stability and thermal-emission
+#'        proxies (\code{nocturnal_cooling_rate}, \code{diurnal_temp_range},
+#'        \code{hdd}, \code{cdd}, and \code{shear_stability_proxy}).
+#'        Default \code{FALSE}.
+#' @param upper_temp_col Character column name of an upper-air temperature
+#'        observation (e.g. 100 m tower or pressure-level temperature), or
+#'        \code{NULL} to skip \code{dtheta_dz} and \code{bulk_richardson}.
+#' @param upper_height_m Numeric. Height difference in metres between the
+#'        surface and \code{upper_temp_col} when \code{upper_pressure_hpa} is
+#'        \code{NULL}. Must be positive. Default \code{100.0}.
+#' @param upper_pressure_hpa Numeric or \code{NULL}. Pressure level (hPa) of
+#'        \code{upper_temp_col} for hypsometric potential-temperature gradient
+#'        calculation; must lie strictly between 0 and
+#'        \code{surface_pressure_hpa}. Default \code{NULL}.
+#' @param surface_pressure_hpa Numeric. Surface pressure (hPa) used when
+#'        \code{upper_pressure_hpa} is provided. Default \code{1013.25}.
+#' @param net_lw_col Character column name of net surface longwave radiation
+#'        flux (positive downward), or \code{NULL}. When present, adds
+#'        \code{radiative_cooling_flux = -net_lw}.
+#' @param friction_velocity_col Character column name of friction velocity
+#'        (\eqn{u_*}), or \code{NULL}. When present alongside \code{blh_col},
+#'        adds \code{mechanical_mixing_scale = max(u_*, 0) * max(blh, 0)}.
+#' @param heating_base_c Numeric. Base temperature (degrees C) for heating
+#'        degree-days (\code{hdd}). Default \code{18.0}.
+#' @param cooling_base_c Numeric. Base temperature (degrees C) for cooling
+#'        degree-days (\code{cdd}). Default \code{24.0}.
 #'
-#' @return A data frame with the derivable physics columns appended. With
-#'        \code{include_memory = TRUE} it also carries whichever of
-#'        \code{stagnation_memory}, \code{photochemical_dose} and
-#'        \code{wet_scavenging_memory} could be computed.
+#' @return A data frame with the derivable physics columns appended.
 #' @export
 nm_add_met_physics_features <- function(df, ws_col = "ws", wd_col = "wd",
                                         blh_col = "blh", temp_col = "t2m",
@@ -859,7 +970,16 @@ nm_add_met_physics_features <- function(df, ws_col = "ws", wd_col = "wd",
                                         include_memory = FALSE,
                                         residence_tau_hours = NULL,
                                         ssrd_col = NULL, precip_col = NULL,
-                                        group_col = NULL) {
+                                        group_col = NULL,
+                                        include_stability = FALSE,
+                                        upper_temp_col = NULL,
+                                        upper_height_m = 100.0,
+                                        upper_pressure_hpa = NULL,
+                                        surface_pressure_hpa = 1013.25,
+                                        net_lw_col = NULL,
+                                        friction_velocity_col = NULL,
+                                        heating_base_c = 18.0,
+                                        cooling_base_c = 24.0) {
   if (!temp_unit %in% c("auto", "C", "K")) {
     stop("`temp_unit` must be 'auto', 'C', or 'K', got '", temp_unit, "'.")
   }
@@ -867,6 +987,23 @@ nm_add_met_physics_features <- function(df, ws_col = "ws", wd_col = "wd",
   if (length(tau_base) != 1L || !is.finite(tau_base) || tau_base <= 0) {
     stop("`residence_tau_hours` must be positive, got '", residence_tau_hours, "'.")
   }
+  uh_m <- if (is.null(upper_height_m)) 100.0 else as.numeric(upper_height_m)
+  if (length(uh_m) != 1L || !is.finite(uh_m) || uh_m <= 0) {
+    stop("`upper_height_m` must be positive, got '", upper_height_m, "'.")
+  }
+  p_sfc <- if (is.null(surface_pressure_hpa)) 1013.25 else as.numeric(surface_pressure_hpa)
+  if (length(p_sfc) != 1L || !is.finite(p_sfc) || p_sfc <= 0) {
+    stop("`surface_pressure_hpa` must be positive, got '", surface_pressure_hpa, "'.")
+  }
+  if (!is.null(upper_pressure_hpa)) {
+    p_up <- as.numeric(upper_pressure_hpa)
+    if (length(p_up) != 1L || !is.finite(p_up) || !(p_up > 0 && p_up < p_sfc)) {
+      stop("`upper_pressure_hpa` must lie strictly between 0 and `surface_pressure_hpa`.")
+    }
+  }
+  hb_c <- if (is.null(heating_base_c)) 18.0 else as.numeric(heating_base_c)
+  cb_c <- if (is.null(cooling_base_c)) 24.0 else as.numeric(cooling_base_c)
+
   out <- as.data.frame(df)
 
   if (!is.null(ws_col) && !is.null(wd_col) &&
@@ -885,12 +1022,9 @@ nm_add_met_physics_features <- function(df, ws_col = "ws", wd_col = "wd",
       .nm_phys_numeric(out[[blh_col]])
   }
 
+  t_c <- NULL
   if (!is.null(temp_col) && temp_col %in% names(out)) {
-    t_raw <- .nm_phys_numeric(out[[temp_col]])
-    fin_t <- t_raw[is.finite(t_raw)]
-    is_k <- temp_unit == "K" ||
-      (temp_unit == "auto" && length(fin_t) > 0 && stats::median(fin_t) > 150)
-    t_c <- if (is_k) t_raw - 273.15 else t_raw
+    t_c <- .nm_phys_to_celsius(out[[temp_col]], temp_unit)
     es_t <- .nm_magnus_es(t_c)
 
     has_rh <- !is.null(rh_col) && rh_col %in% names(out)
@@ -910,11 +1044,7 @@ nm_add_met_physics_features <- function(df, ws_col = "ws", wd_col = "wd",
     }
 
     if (has_td) {
-      td_raw <- .nm_phys_numeric(out[[dewpoint_col]])
-      fin_td <- td_raw[is.finite(td_raw)]
-      is_td_k <- temp_unit == "K" ||
-        (temp_unit == "auto" && length(fin_td) > 0 && stats::median(fin_td) > 150)
-      td_c <- if (is_td_k) td_raw - 273.15 else td_raw
+      td_c <- .nm_phys_to_celsius(out[[dewpoint_col]], temp_unit)
       out$dewpoint_depression <- t_c - td_c
       if (!has_rh) {
         es_td <- .nm_magnus_es(td_c)
@@ -924,21 +1054,27 @@ nm_add_met_physics_features <- function(df, ws_col = "ws", wd_col = "wd",
     }
   }
 
-  if (isTRUE(include_memory) && nrow(out) > 0L) {
-    n <- nrow(out)
+  n <- nrow(out)
+  need_axis <- n > 0L && (isTRUE(include_memory) || (isTRUE(include_stability) && !is.null(t_c)))
+  axis <- NULL
+  restore <- NULL
+  if (need_axis) {
     if (!is.null(group_col) && !group_col %in% names(out)) {
       stop("`group_col` '", group_col, "' is not a column of `df`.")
     }
     axis <- .nm_memory_axis(out, group_col)
     ord <- axis$order
-    dt_hours <- axis$dt_hours
     reset <- axis$reset
-    # The ordered emissions accumulate in `ord` order; put them back on the rows.
+    # The ordered series accumulate in `ord` order; put them back on the rows.
     restore <- function(x) {
       v <- numeric(n)
       v[ord] <- x
       v
     }
+  }
+
+  if (isTRUE(include_memory) && !is.null(axis)) {
+    dt_hours <- axis$dt_hours
 
     if (!is.null(blh_col) && blh_col %in% names(out)) {
       blh_arr <- .nm_phys_numeric(out[[blh_col]])[ord]
@@ -969,6 +1105,95 @@ nm_add_met_physics_features <- function(df, ws_col = "ws", wd_col = "wd",
       tp_clean <- pmax(ifelse(is.finite(tp_arr), tp_arr, 0), 0)
       decay_tp <- exp(-dt_hours / max(tau_base, 0.5))
       out$wet_scavenging_memory <- restore(.nm_causal_ema(tp_clean, decay_tp, reset))
+    }
+  }
+
+  if (!is.null(net_lw_col) && net_lw_col %in% names(out)) {
+    out$radiative_cooling_flux <- -.nm_phys_numeric(out[[net_lw_col]])
+  }
+
+  if (!is.null(friction_velocity_col) && friction_velocity_col %in% names(out) &&
+    !is.null(blh_col) && blh_col %in% names(out)) {
+    out$mechanical_mixing_scale <- pmax(.nm_phys_numeric(out[[friction_velocity_col]]), 0) *
+      pmax(.nm_phys_numeric(out[[blh_col]]), 0)
+  }
+
+  if (!is.null(upper_temp_col) && upper_temp_col %in% names(out) && !is.null(t_c)) {
+    tu_c <- .nm_phys_to_celsius(out[[upper_temp_col]], temp_unit)
+    t_sfc_k <- t_c + 273.15
+    t_up_k <- tu_c + 273.15
+    if (!is.null(upper_pressure_hpa)) {
+      p_up <- as.numeric(upper_pressure_hpa)
+      theta_sfc <- t_sfc_k * ((1000.0 / p_sfc)^0.2854)
+      theta_up <- t_up_k * ((1000.0 / p_up)^0.2854)
+      d_theta <- theta_up - theta_sfc
+      theta_bar <- 0.5 * (theta_sfc + theta_up)
+      dz_m <- (287.05 / 9.80665) * (0.5 * (t_sfc_k + t_up_k)) * log(p_sfc / p_up)
+    } else {
+      dz_m <- uh_m
+      d_theta <- (tu_c - t_c) + 0.0098 * dz_m
+      theta_bar <- 0.5 * (t_sfc_k + t_up_k)
+    }
+    out$dtheta_dz <- (d_theta / dz_m) * 100.0
+    if (!is.null(ws_col) && ws_col %in% names(out)) {
+      ws_v <- pmax(.nm_phys_numeric(out[[ws_col]]), 0)
+      out$bulk_richardson <- (9.80665 / pmax(theta_bar, 150.0)) *
+        (d_theta * dz_m) / (ws_v * ws_v + 0.25)
+    }
+  }
+
+  if (isTRUE(include_stability) && !is.null(axis) && !is.null(t_c)) {
+    dt_s <- axis$raw_dt_hours
+    t_ord <- t_c[ord]
+    cooling_ord <- rep(NA_real_, n)
+    if (n > 1L) {
+      dt_tail <- dt_s[-1L]
+      dt_valid <- is.finite(dt_tail) & dt_tail > 0 & dt_tail <= 6.0
+      idx <- which(dt_valid)
+      if (length(idx) > 0L) {
+        cooling_ord[idx + 1L] <- -(t_ord[idx + 1L] - t_ord[idx]) / dt_tail[idx]
+      }
+      if (!is.null(reset)) {
+        cooling_ord[reset] <- NA_real_
+      }
+    }
+    cooling_rate <- restore(cooling_ord)
+    out$nocturnal_cooling_rate <- cooling_rate
+
+    dtr_ord <- rep(NA_real_, n)
+    seg_starts <- if (is.null(reset)) 1L else which(reset)
+    if (length(seg_starts) == 0L || seg_starts[[1L]] != 1L) {
+      seg_starts <- c(1L, seg_starts)
+    }
+    seg_stops <- c(seg_starts[-1L] - 1L, n)
+    ts_ord <- if (is.null(axis$dates)) {
+      NULL
+    } else if (inherits(axis$dates, "Date")) {
+      as.numeric(axis$dates[ord]) * 86400
+    } else {
+      as.numeric(axis$dates[ord])
+    }
+    for (k in seq_along(seg_starts)) {
+      s0 <- seg_starts[[k]]
+      s1 <- seg_stops[[k]]
+      dtr_ord[s0:s1] <- .nm_rolling_dtr(
+        t_ord[s0:s1],
+        if (is.null(ts_ord)) NULL else ts_ord[s0:s1]
+      )
+    }
+    out$diurnal_temp_range <- restore(dtr_ord)
+
+    out$hdd <- ifelse(is.finite(t_c), pmax(0, hb_c - t_c), NA_real_)
+    out$cdd <- ifelse(is.finite(t_c), pmax(0, t_c - cb_c), NA_real_)
+
+    if (!is.null(ws_col) && ws_col %in% names(out)) {
+      ws_v2 <- pmax(.nm_phys_numeric(out[[ws_col]]), 0)
+      ok_ss <- is.finite(cooling_rate) & is.finite(ws_v2)
+      out$shear_stability_proxy <- ifelse(
+        ok_ss,
+        pmax(0, cooling_rate) / (ws_v2 * ws_v2 + 0.5),
+        NA_real_
+      )
     }
   }
 

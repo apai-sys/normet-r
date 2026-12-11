@@ -206,8 +206,54 @@ NULL
 .nm_dw_normalise_unit <- function(df_u, method, outcome_col, cov_list, res_list,
                                   ml_backend, model_config, cutoff_days, n_splits,
                                   embargo, n_samples, log_transform, seed, n_cores,
-                                  verbose) {
+                                  verbose, use_paired = TRUE,
+                                  variables_resample = NULL) {
   paired_mode <- if (isTRUE(log_transform)) "log_ratio" else "additive"
+  if (identical(method, "world_model") ||
+      identical(tolower(as.character(ml_backend)[1L]), "world_model")) {
+    if (!is.null(variables_resample)) {
+      weather <- cov_list[cov_list %in% names(df_u) &
+        !vapply(cov_list, .nm_is_time_feature, logical(1))]
+      absent <- setdiff(res_list, names(df_u))
+      if (length(absent) > 0L) {
+        nm_error_config(sprintf(
+          "`variables_resample` names %s, which `df` does not hold. The world model builds its calendar terms from the timestamps and does not resample them.",
+          paste(absent, collapse = ", ")
+        ))
+      }
+      held <- setdiff(weather, res_list)
+      if (length(held) > 0L) {
+        nm_error_config(sprintf(
+          "`deweather_method = 'world_model'` resamples all of its meteorological predictors together, so %s cannot be held at their observed values.",
+          paste(held, collapse = ", ")
+        ))
+      }
+    }
+    wm_met_cols <- res_list[res_list %in% names(df_u)]
+    wm_cfg_args <- if (is.null(model_config)) {
+      list()
+    } else if (inherits(model_config, "nm_world_model_config")) {
+      unclass(model_config)
+    } else {
+      as.list(model_config)
+    }
+    if (is.null(wm_cfg_args$seed)) wm_cfg_args$seed <- as.integer(seed)
+    wm_cfg <- do.call(nm_world_model_config, wm_cfg_args)
+    wm_fit <- nm_fit_world_model(
+      df = df_u,
+      target_cols = outcome_col,
+      met_cols = wm_met_cols,
+      config = wm_cfg
+    )
+    wm_norm <- nm_wm_normalise(
+      model = wm_fit,
+      df = df_u,
+      paired = isTRUE(use_paired),
+      method = "auto",
+      seed = as.integer(seed)
+    )
+    return(nm_to_normet_frame(wm_norm, species = outcome_col))
+  }
   if (method == "dml") {
     fn <- get0("nm_dml_normalise", mode = "function")
     if (is.null(fn)) {
@@ -294,7 +340,9 @@ NULL
 #' @param variables_resample Optional character vector of variables to
 #'        marginalise over in Stage 1. Default: the non-time covariates.
 #' @param deweather_method Stage-1 normaliser: \code{"dml"} (default),
-#'        \code{"crossfit"} or \code{"standard"}.
+#'        \code{"crossfit"}, \code{"standard"}, or \code{"world_model"} (exact
+#'        separable world-model deweathering via \code{\link{nm_fit_world_model}}
+#'        and \code{\link{nm_wm_normalise}}).
 #' @param ml_backend Model backend for Stage 1 (\code{"lightgbm"} or
 #'        \code{"h2o"}). Default \code{"lightgbm"}.
 #' @param model_config Optional backend configuration list, forwarded to the
@@ -377,12 +425,14 @@ nm_deweathered_scm <- function(df, date_col = "date", unit_col = "ID",
   if (is.null(treated_unit) || !nzchar(treated_unit)) {
     nm_error_config("`treated_unit` must be a non-empty string.")
   }
-  if (!deweather_method %in% c("dml", "crossfit", "standard")) {
+  if (!deweather_method %in% c("dml", "crossfit", "standard", "world_model")) {
     nm_error_config(sprintf(
-      "`deweather_method` must be 'dml', 'crossfit', or 'standard', got '%s'.",
+      "`deweather_method` must be 'dml', 'crossfit', 'standard', or 'world_model', got '%s'.",
       deweather_method
     ))
   }
+  use_world_model <- identical(deweather_method, "world_model") ||
+    identical(tolower(as.character(ml_backend)[1L]), "world_model")
   if (!(confidence_level > 0 && confidence_level < 1)) {
     nm_error_config(sprintf(
       "`confidence_level` must lie in (0, 1), got %s.", confidence_level
@@ -458,7 +508,8 @@ nm_deweathered_scm <- function(df, date_col = "date", unit_col = "ID",
       model_config = model_config, cutoff_days = cutoff_days,
       n_splits = n_splits, embargo = embargo, n_samples = n_samples,
       log_transform = log_transform, seed = unit_seed, n_cores = n_cores,
-      verbose = verbose
+      verbose = verbose, use_paired = use_paired,
+      variables_resample = variables_resample
     )
 
     est_col <- if (isTRUE(use_paired) && "paired" %in% names(res_u)) "paired" else "normalised"
@@ -492,7 +543,7 @@ nm_deweathered_scm <- function(df, date_col = "date", unit_col = "ID",
       mean_observed = .nm_dw_nan_mean(obs_vals),
       mean_deweathered = .nm_dw_nan_mean(est_vals),
       median_mc_se = .nm_dw_nan_median(mc_se_vals),
-      uncertainty_basis = "mc_weather_resampling",
+      uncertainty_basis = if (use_world_model) "world_model_exact" else "mc_weather_resampling",
       stringsAsFactors = FALSE
     )
   }

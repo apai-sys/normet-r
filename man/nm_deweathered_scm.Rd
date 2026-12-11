@@ -62,7 +62,9 @@ and \code{hour} (and \code{date_unix} for non-DML methods).}
 marginalise over in Stage 1. Default: the non-time covariates.}
 
 \item{deweather_method}{Stage-1 normaliser: \code{"dml"} (default),
-\code{"crossfit"} or \code{"standard"}.}
+\code{"crossfit"}, \code{"standard"}, or \code{"world_model"} (exact
+separable world-model deweathering via \code{\link{nm_fit_world_model}}
+and \code{\link{nm_wm_normalise}}).}
 
 \item{ml_backend}{Model backend for Stage 1 (\code{"lightgbm"} or
 \code{"h2o"}). Default \code{"lightgbm"}.}
