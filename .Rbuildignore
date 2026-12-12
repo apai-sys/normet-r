@@ -18,6 +18,8 @@
 ^Meta$
 ^data-raw$
 ^gui$
+^native-mac$
+^dist$
 ^check$
 ^CODE_OF_CONDUCT\.md$
 ^SECURITY\.md$
