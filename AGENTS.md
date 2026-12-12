@@ -16,9 +16,7 @@ acting on a terse prompt such as "continue".
   `gui/tools/vendor_py_gui.py <normet-py>` copies normet-py's GUI modules and GUI tests
   into `gui/normet_r_gui/` and `gui/tests/`, then applies the R-specific patches in
   `gui/tools/r_patches.py`. Run `vendor_py_gui.py <normet-py> --check` to see what would
-  change (the sync gate: `0 of 111 file(s) would change`; the prep-model-eval-v2 sync
-  added `nm/causal/_common.py`, the package-layout sync added `nm/core/` and
-  `nm/viz/`). Do not hand-edit vendored files — change them in normet-py and
+  change (the sync gate: `0 of 121 file(s) would change` against `normet-py` `fbb21d7`). Do not hand-edit vendored files — change them in normet-py and
   re-vendor.
 
 ## The two kinds of change
@@ -64,21 +62,13 @@ Run before saying a change is done, and report the actual output:
 
 ```bash
 PY=/Users/user/miniforge3/envs/normet/bin/python
-cd gui && $PY tools/vendor_py_gui.py ../../normet-py --check   # 0 of 111 would change
+cd gui && $PY tools/vendor_py_gui.py ../../normet-py --check   # 0 of 121 would change
 cd gui && OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 $PY -m pytest -q -p no:cacheprovider tests/
 ```
 
-The GUI suite baseline is **277 passed / 1 skipped** (the PR #15 sync adds
-`test_chem_combo_offers_an_explicit_no_column`; the PR #14 sync adds
-`test_add_met_features_ingests_the_enriched_table` and its R-own forwarding test;
-the PR #12 sync adds
-`test_multisite_tdump_directories_name_their_sites`,
-`test_multisite_inversion_fits_every_receptor` and the ten R-own bridge tests in
-`tests/test_r_bridge_surfaces.py`; the prep-model-eval-v2 sync adds
-`test_transport_studio_layer1_physics_dateline_and_layer2_analysis`; the e5199e9 sync
-adds `test_each_receptor_keeps_its_own_tdumps`; the 8a85d39 sync brought the count
-before them to 257; 69144ad added the FLAML-clock test and its R-script counterpart;
-the H2O model-bound change adds the legacy-seconds read-back of a recorded call). The SCM test
+The GUI suite baseline is **327 passed / 1 skipped** (after the `fbb21d7` sync, which added
+`network_window.py`, `test_gui_causal_physics.py`, and the 8 pure-Python `LIBRARY` modules).
+The SCM test
 `test_gui_scm_inference.py::test_the_fit_checks_run_on_the_example`, which used to hit a
 QThread `numpy.linalg.inv` bus error on this Mac, now passes: the vendored pre-trend
 slope's SE is closed-form (`nm/causal/prediagnostics.py`). A single R-RPC test can flake

@@ -20,7 +20,7 @@ utils::globalVariables(c(
   # the embedding diagnostics' scatter and silhouette curve (aes() bindings)
   "x", "y", "group", "k", "silhouette",
   # normalise v2: data.table columns and per-date accumulators
-  ".SD", "factual", "weather_effect", "paired", "mc_se", "z", "v",
+  ".SD", "factual", "weather_effect", "paired", "mc_se", "discretisation_band", "z", "v",
   # decomposition v2: names bound in the PSOCK coalition worker's environment
   "norm_log_flag", "is_mult", "dates",
   # the SCM event-study plot (aes() binding)
