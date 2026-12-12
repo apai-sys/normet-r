@@ -15,7 +15,7 @@ tell the two apart.
 from __future__ import annotations
 
 from .transport import FootprintInversionResult, ReceptorGridResult, TrajectoryClusterResult
-from .trend import TrendBreaks, TrendResult, TrendSlope, TrendTest
+from .trend import TrendBreaks, TrendResult, TrendSlope, TrendTest, infer_seasonal_period
 from .uncertainty import UncDecomposition
 from .verification import (  # noqa: F401 - arithmetic, normet-py's own
     crps_from_quantiles,
@@ -33,6 +33,7 @@ __all__ = [
     "TrendSlope",
     "TrendTest",
     "UncDecomposition",
+    "infer_seasonal_period",
     "crps_from_quantiles",
     "crps_from_samples",
     "crps_observed",

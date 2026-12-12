@@ -275,6 +275,20 @@ _KNOWN: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "trend_breaks_call": ("Segmented trend analysis", "trend_result", ()),
     "events_call": ("Find events", "scores, events", ()),
     "decompose_uncertainty": ("Uncertainty decomposition", "uncertainty", ()),
+    "normet_r_gui._run_analyse.normalise_ox_frame": ("Normalise (Ox–NOx)", "normalised", ()),
+    "normet_r_gui._run_analyse.normalise_regime_frame": ("Normalise (regime)", "normalised", ()),
+    "normet_r_gui._run_analyse.dml_normalise_frame": ("Normalise (DML)", "normalised", ()),
+    "normet_r_gui._run_analyse.world_model_frame": ("Normalise (world model)", "normalised", ()),
+    "normet_r_gui._run_analyse.separability_call": ("Separability check", "diagnostics", ()),
+    "normet_r_gui._run_analyse.normalise_path_frame": ("Normalise (path conditional)", "normalised", ()),
+    "normet_r_gui._run_analyse.normalise_tracer_frame": ("Normalise (tracer ratio)", "normalised", ()),
+    "normet_r_gui._run_analyse.simex_deweather_frame": ("Normalise (SIMEX EIV)", "normalised", ()),
+    "normet_r_gui._run_analyse.mediation_audit_call": ("Thermal mediation audit", "mediation_audit", ()),
+    "normet_r_gui._run_analyse.diurnal_eiv_audit_call": ("Diurnal EIV audit", "eiv_audit", ()),
+    "normet_r_gui._run_analyse.fuse_blh_call": ("Fuse latent BLH", "fused_blh", ()),
+    "normet_r_gui._run_analyse.jepa_events_call": ("Events (latent)", "events", ()),
+    "normet_r_gui._run_analyse.shapley_interactions_frame": ("Shapley interactions", "interactions", ()),
+    "normet_r_gui.network_window.network_call": ("Fit the network", "network", ()),
 }
 
 
@@ -430,7 +444,8 @@ def task(
         return Entry(
             title, call(target, fn_name, [render(frame)], keywords), notes=tuple(dict.fromkeys(notes))
         )
-    known = _KNOWN.get(name)
+    full = f"{getattr(fn, '__module__', '')}.{name}"
+    known = _KNOWN.get(full) or _KNOWN.get(name)
     if known is None:
         return None
     title, target, after = known

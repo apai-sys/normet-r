@@ -275,3 +275,171 @@ def test_the_benchmark_menu_scores_a_perfect_estimate():
     assert scores["nrmse_pct"] == pytest.approx(0.0, abs=1e-8)
     assert scores["pearson_r"] == pytest.approx(1.0)
     assert np.isfinite(scores["absorption_pct"])
+
+
+def test_n_cores_and_fast_track_options_forward_to_r(calls):
+    seen = calls({"df_prep": _frame(value=[1.0]), "model": _rpc.RObject("/m", {"backend": "lightgbm"})})
+    _r.build_model(_frame(NO2=[1.0], ws=[2.0]), "NO2", covariates=["ws"], n_cores=4)
+    assert seen[0][0] == "nm_build_model" and seen[0][2]["n_cores"] == 4
+
+    seen = calls(pd.DataFrame({"fold": [1], "R2": [0.8]}))
+    _r.cv_score(_frame(value=[1.0], ws=[2.0]), "value", covariates=["ws"], n_cores=2)
+    assert seen[0][0] == "nm_cv_score" and seen[0][2]["n_cores"] == 2
+
+    seen = calls(_frame(observed=[1.0], normalised=[0.5]))
+    _r.normalise(
+        _frame(value=[1.0]),
+        "model",
+        variables_resample=["ws"],
+        method="fast",
+        n_strata=80,
+        return_discretisation_band=True,
+    )
+    kw = seen[0][2]
+    assert kw["method"] == "fast" and kw["n_strata"] == 80 and kw["return_discretisation_band"] is True
+
+    seen = calls(_frame(observed=[1.0], emi_total=[0.5]))
+    _r.decompose(_frame(value=[1.0]), "model", normalise_method="fast", n_strata=64)
+    assert seen[0][2]["normalise_method"] == "fast" and seen[0][2]["n_strata"] == 64
+
+    seen = calls(_frame(window_01=[0.5]))
+    _r.rolling(_frame(value=[1.0]), "model", method="fast", n_strata=64)
+    assert seen[0][2]["method"] == "fast" and seen[0][2]["n_strata"] == 64
+
+
+def test_f6_benchmark_and_shuffle_control_forward_to_r(calls):
+    seen = calls(
+        {
+            "family": "F6_interaction_dial",
+            "df": _frame(value=[1.0]),
+            "truth": _frame(observed=[1.0], emission_true=[0.9]),
+            "covariates": ["ws"],
+            "met_covariates": ["ws"],
+            "target": "value",
+            "metadata": {"n_days": 14},
+        }
+    )
+    bm = make_synthetic_benchmark(
+        "F6_interaction_dial", n_days=14, seed=5, interaction_lambda=0.7, floor_clip_quantile=0.1
+    )
+    kw = seen[0][2]
+    assert kw["family"] == "F6_interaction_dial"
+    assert kw["interaction_lambda"] == pytest.approx(0.7)
+    assert kw["floor_clip_quantile"] == pytest.approx(0.1)
+
+    scored = calls({"nrmse_pct": 8.0, "shuffle_nrmse_pct": 25.0})
+    out = evaluate_benchmark(
+        bm,
+        pd.DataFrame({"normalised": [1.0]}, index=pd.DatetimeIndex(["2020-01-01"])),
+        shuffle_control=True,
+    )
+    assert scored[0][2]["shuffle_control"] is True
+    assert out["shuffle_nrmse_pct"] == pytest.approx(25.0)
+
+
+def test_diagnostics_and_causal_physics_bridges_forward_and_wrap_summary(calls):
+    seen = calls(
+        {
+            "wrf_linear": 0.9,
+            "wrf_nonlinear": 0.85,
+            "r2_met_observed_linear": 0.7,
+            "r2_met_normalised_linear": 0.05,
+            "variable_correlations": pd.DataFrame({"variable": ["ws"], "spearman_observed": [-0.5]}),
+            "counterfactual_diagnostics": {"rc_score_linear": 0.02},
+            "warnings": [],
+        }
+    )
+    diag = _r.diagnose_normalisation(_frame(observed=[1.0], normalised=[0.8]), _frame(ws=[2.0]), met_cols=["ws"])
+    assert seen[0][0] == "nm_diagnose_normalisation"
+    assert diag.wrf_linear == pytest.approx(0.9)
+    assert isinstance(diag.variable_correlations, pd.DataFrame)
+
+    seen = calls({"df": _frame(blh=[500.0], blh_cal=[520.0]), "output_col": "blh_cal", "__summary__": "Calibrated"})
+    cal = _r.calibrate_met_errors(_frame(blh=[500.0], ref=[520.0]), met_col="blh", reference_col="ref")
+    assert seen[0][0] == "nm_calibrate_met_errors"
+    assert cal.output_col == "blh_cal" and cal.summary() == "Calibrated"
+
+    seen = calls({"df": _frame(blh=[500.0], blh_latent=[480.0]), "output_col": "blh_latent", "__summary__": "Fused"})
+    fused = _r.fuse_latent_blh(_frame(blh=[500.0], ws=[2.0], t2m=[10.0]))
+    assert seen[0][0] == "nm_fuse_latent_blh" and fused.summary() == "Fused"
+
+    seen = calls({"over_adjustment_risk": "low", "__summary__": "Thermal Mediation Audit"})
+    med = _r.audit_thermal_mediation(_frame(value=[1.0], t2m=[10.0]), target="value", temp_col="t2m")
+    assert seen[0][0] == "nm_audit_thermal_mediation" and "Thermal Mediation Audit" in med.summary()
+
+    seen = calls({"severity": "low", "__summary__": "Diurnal Well-Mixed Layer EIV Audit"})
+    eiv = _r.audit_diurnal_eiv(_frame(observed=[1.0], normalised=[0.8]), _frame(blh=[500.0]))
+    assert seen[0][0] == "nm_audit_diurnal_eiv" and "Diurnal Well-Mixed Layer EIV Audit" in eiv.summary()
+
+
+def test_world_model_and_jepa_bridges_shape_results(calls):
+    from normet_r_gui.nm.world_model import (
+        LatentJEPA,
+        MultisiteWorldModel,
+        WorldModelConfig,
+        fit_world_model,
+        jepa_scm,
+    )
+
+    handle = _rpc.RObject("/wm.rds", {"class": ["nm_world_model"]})
+    seen = calls(handle)
+    wm = fit_world_model(_frame(NO2=[10.0], ws=[2.0]), ["NO2"], ["ws"], config=WorldModelConfig(background="auto"))
+    assert seen[0][0] == "nm_fit_world_model"
+    assert seen[0][2]["config"]["background"] == "auto"
+
+    seen = calls(
+        {
+            "df": _frame(NO2_observed=[10.0], NO2_normalised=[8.0], NO2_factual=[9.5]),
+            "species": ["NO2"],
+        }
+    )
+    nf = wm.normalise(_frame(NO2=[10.0], ws=[2.0]), n_samples=10).to_normet_frame("NO2")
+    assert seen[0][0] == "nm_wm_normalise"
+    assert list(nf.columns) == ["observed", "normalised", "factual"]
+    assert isinstance(nf.index, pd.DatetimeIndex)
+
+    seen = calls(_rpc.RObject("/jepa.rds", {"class": ["nm_latent_jepa"]}))
+    jepa = LatentJEPA(seed=1).fit(_frame(NO2=[10.0], ws=[2.0]), ["NO2"], ["ws"])
+    assert seen[0][0] == "nm_fit_latent_jepa"
+    seen = calls([1.2])
+    sc = jepa.anomaly_scores(_frame(NO2=[10.0], ws=[2.0]).set_index("date"))
+    assert seen[0][0] == "nm_jepa_anomaly_scores" and sc.name == "score"
+
+    seen = calls(
+        {
+            "synthetic": _frame(observed=[10.0], synthetic=[9.0], effect=[1.0]),
+            "weights": {"D1": 0.6, "D2": 0.4},
+            "att": 1.0,
+            "att_hac_se": 0.2,
+            "att_pct": 10.0,
+            "pre_rmspe": 0.5,
+        }
+    )
+    jr = jepa_scm(
+        _frame(ID=["T", "D1"], value=[10.0, 9.0], ws=[2.0, 2.0]),
+        treated_unit="T",
+        cutoff_date="2020-01-01",
+        donors=["D1"],
+        met_cols=["ws"],
+    )
+    assert seen[0][0] == "nm_jepa_scm" and jr.att == pytest.approx(1.0)
+
+    seen = calls(_rpc.RObject("/ms.rds", {"class": ["nm_multisite_world_model"]}))
+    ms = MultisiteWorldModel(n_regional_factors=1).fit(
+        _frame(site=["A", "B"], value=[10.0, 9.0], ws=[2.0, 2.0]), unit_col="site", met_cols=["ws"]
+    )
+    assert seen[0][0] == "nm_fit_multisite_world_model"
+    seen = calls(
+        {
+            "observed": _frame(A=[10.0], B=[9.0]),
+            "deweathered": _frame(A=[8.0], B=[7.0]),
+            "regional_component": _frame(A=[5.0], B=[5.0]),
+            "local_component": _frame(A=[3.0], B=[2.0]),
+            "regional_factors": _frame(regional_1=[1.0]),
+            "site_loadings": pd.DataFrame({"site": ["A", "B"], "regional_1": [0.7, 0.7]}),
+            "variance_explained": pd.DataFrame({"factor": ["regional_1"], "variance_ratio": [0.8]}),
+        }
+    )
+    dec = ms.decompose()
+    assert list(dec.site_loadings.index) == ["A", "B"]
+    assert isinstance(dec.observed.index, pd.DatetimeIndex)

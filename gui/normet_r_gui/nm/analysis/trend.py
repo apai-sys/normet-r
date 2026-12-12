@@ -20,6 +20,7 @@ __all__ = [
     "TrendSlope",
     "TrendResult",
     "TrendBreaks",
+    "infer_seasonal_period",
 ]
 
 
@@ -278,3 +279,26 @@ def _fmt_index(value: Any) -> str:
     if isinstance(value, pd.Timestamp):
         return value.strftime("%Y-%m-%d %H:%M")
     return str(value)
+
+
+def infer_seasonal_period(index: pd.Index, n_observed: int | None = None) -> int | None:
+    """The cycle a record's step implies: 24 h a day (or 48 half-hours), 7 days a week, 12 months a year.
+
+    ``None`` when the index is not dated, the step is a year or more, or there are
+    fewer than 15 observed values -- a record the seasonal test cannot use.
+    """
+    if (
+        not isinstance(index, pd.DatetimeIndex)
+        or len(index) < 2
+        or (n_observed if n_observed is not None else len(index)) < 15
+    ):
+        return None
+    med = pd.Series(index).diff().median()
+    if pd.isna(med) or med <= pd.Timedelta(0):
+        return None
+    sec = float(med.total_seconds())
+    if sec <= 86400 * 0.25:
+        return max(2, int(round(86400 / sec)))
+    if sec <= 86400 * 1.5:
+        return 7
+    return 12 if sec <= 45 * 86400 else None

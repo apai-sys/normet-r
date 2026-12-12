@@ -146,6 +146,13 @@ def _float_or_nan(value: Any) -> float:
     return float("nan") if value is None else float(value)
 
 
+class _SummaryResult(SimpleNamespace):
+    """A structured R result whose ``.summary()`` returns R's formatted print output."""
+
+    def summary(self) -> str:
+        return str(getattr(self, "_summary_text", ""))
+
+
 # -- the version -------------------------------------------------------------------------
 
 
@@ -240,11 +247,20 @@ def add_met_physics_features(
     include_memory: bool = False,
     residence_tau_hours: float | None = None,
     group_col: str | None = None,
+    include_stability: bool = False,
+    upper_temp_col: str | None = None,
+    upper_height_m: float = 100.0,
+    upper_pressure_hpa: float | None = None,
+    surface_pressure_hpa: float = 1013.25,
+    net_lw_col: str | None = None,
+    friction_velocity_col: str | None = None,
+    heating_base_c: float = 18.0,
+    cooling_base_c: float = 24.0,
     **_ignored: Any,
 ) -> pd.DataFrame:
     """``nm_add_met_physics_features``: the table as it is, with the derivable
     physics columns (wind components, ventilation, VPD) and, when asked, the
-    causal memory integrals -- per site when *group_col* is given."""
+    causal memory integrals and stability proxies -- per site when *group_col* is given."""
     out = _rpc.call(
         "nm_add_met_physics_features",
         df,
@@ -260,6 +276,15 @@ def add_met_physics_features(
         include_memory=bool(include_memory),
         residence_tau_hours=residence_tau_hours,
         group_col=group_col,
+        include_stability=bool(include_stability),
+        upper_temp_col=upper_temp_col,
+        upper_height_m=float(upper_height_m),
+        upper_pressure_hpa=upper_pressure_hpa,
+        surface_pressure_hpa=float(surface_pressure_hpa),
+        net_lw_col=net_lw_col,
+        friction_velocity_col=friction_velocity_col,
+        heating_base_c=float(heating_base_c),
+        cooling_base_c=float(cooling_base_c),
     )
     return _frame(out)
 
@@ -274,6 +299,7 @@ def build_model(
     train_fraction: float = 0.75,
     model_config: dict[str, Any] | None = None,
     seed: int = 7654321,
+    n_cores: int | None = None,
     verbose: bool = False,
     **_ignored: Any,
 ) -> tuple[pd.DataFrame, RModel]:
@@ -289,6 +315,7 @@ def build_model(
         train_fraction=train_fraction,
         model_config=model_config,
         seed=seed,
+        n_cores=n_cores,
         verbose=verbose,
     )
     return out["df_prep"], _model(out["model"])
@@ -323,6 +350,7 @@ def cv_score(
     statistic: list[str] | None = None,
     model_config: dict[str, Any] | None = None,
     seed: int = 7654321,
+    n_cores: int | None = None,
     verbose: bool = False,
     **_ignored: Any,
 ) -> pd.DataFrame:
@@ -343,6 +371,7 @@ def cv_score(
         statistic=statistic,
         model_config=model_config,
         seed=seed,
+        n_cores=n_cores,
         verbose=verbose,
     )
 
@@ -363,12 +392,15 @@ def normalise(
     control_variates: bool = False,
     block_mode: str = "independent",
     block_hours: int | None = None,
+    method: str = "auto",
+    n_strata: int = 160,
+    return_discretisation_band: bool = False,
     verbose: bool = False,
     **_ignored: Any,
 ) -> pd.DataFrame:
     """``nm_normalise``: observed and normalised (and ``q05``… for return_quantiles),
-    indexed by date. ``control_variates`` and the block resampling options are
-    forwarded to the R engine (``block_hours=None`` is R's iid draw)."""
+    indexed by date. ``control_variates``, block resampling, and fast-track options
+    (``method``, ``n_strata``, ``return_discretisation_band``) are forwarded to R."""
     out = _rpc.call(
         "nm_normalise",
         df,
@@ -381,6 +413,9 @@ def normalise(
         control_variates=bool(control_variates),
         block_mode=block_mode,
         block_hours=block_hours,
+        method=str(method),
+        n_strata=int(n_strata),
+        return_discretisation_band=bool(return_discretisation_band),
         verbose=verbose,
     )
     return _dated(out)
@@ -402,6 +437,9 @@ def dml_normalise(
     control_variates: bool = False,
     block_mode: str = "independent",
     block_hours: int | None = None,
+    method: str = "auto",
+    n_strata: int = 160,
+    return_discretisation_band: bool = False,
     verbose: bool = False,
     **_ignored: Any,
 ) -> Any:
@@ -424,6 +462,9 @@ def dml_normalise(
         control_variates=bool(control_variates),
         block_mode=block_mode,
         block_hours=block_hours,
+        method=str(method),
+        n_strata=int(n_strata),
+        return_discretisation_band=bool(return_discretisation_band),
         verbose=verbose,
     )
     return SimpleNamespace(
@@ -572,6 +613,9 @@ def decompose(
     attribution: str | None = None,
     n_permutations: int | None = None,
     target: str = "value",
+    normalise_method: str = "auto",
+    n_strata: int = 160,
+    return_discretisation_band: bool = False,
     verbose: bool = False,
     **_ignored: Any,
 ) -> pd.DataFrame:
@@ -588,6 +632,9 @@ def decompose(
         groups={k: list(v) for k, v in groups.items()} if groups else None,
         attribution=attribution,
         n_permutations=n_permutations,
+        normalise_method=str(normalise_method),
+        n_strata=int(n_strata),
+        return_discretisation_band=bool(return_discretisation_band),
         verbose=verbose,
     )
     return _dated(out)
@@ -604,6 +651,9 @@ def rolling(
     n_samples: int = 300,
     seed: int = 7654321,
     n_cores: int | None = None,
+    method: str = "auto",
+    n_strata: int = 160,
+    return_discretisation_band: bool = False,
     verbose: bool = False,
     **_ignored: Any,
 ) -> pd.DataFrame:
@@ -622,6 +672,9 @@ def rolling(
         n_samples=int(n_samples),
         seed=seed,
         n_cores=n_cores,
+        method=str(method),
+        n_strata=int(n_strata),
+        return_discretisation_band=bool(return_discretisation_band),
         verbose=verbose,
     )
     return rolling_shape(out, df)
@@ -1650,3 +1703,492 @@ def generate_html_report(run: RObject, out_path: str, *, title: str | None = Non
     """``nm_generate_html``: the run's single-file HTML report."""
     _rpc.call("nm_generate_html", run, out_path=str(out_path), title=title, lang=lang)
     return Path(out_path)
+
+
+# -- diagnostics, separability, and hindsight helpers ------------------------------------
+
+
+def diagnose_normalisation(
+    df_norm: pd.DataFrame,
+    df_met: pd.DataFrame,
+    *,
+    met_cols: list[str] | None = None,
+    normalised_col: str = "normalised",
+    observed_col: str = "observed",
+    resample_df: pd.DataFrame | None = None,
+    model: Any = None,
+    nonlinear_wrf: bool = True,
+    seed: int = 7_654_321,
+    temp_col: str | None = None,
+    audit_separability: bool = True,
+    audit_mediation: bool = False,
+    audit_eiv: bool = False,
+    **_ignored: Any,
+) -> Any:
+    """``nm_diagnose_normalisation``: weather removal, support, separability, and optional audits."""
+    out = _rpc.call(
+        "nm_diagnose_normalisation",
+        _dated_frame(df_norm, "date"),
+        _dated_frame(df_met, "date"),
+        met_cols=list(met_cols) if met_cols else None,
+        normalised_col=str(normalised_col),
+        observed_col=str(observed_col),
+        resample_df=_dated_frame(resample_df, "date") if resample_df is not None else None,
+        model=model if isinstance(model, RObject) else None,
+        nonlinear_wrf=bool(nonlinear_wrf),
+        seed=int(seed),
+        temp_col=temp_col,
+        audit_separability=bool(audit_separability),
+        audit_mediation=bool(audit_mediation),
+        audit_eiv=bool(audit_eiv),
+    )
+    return SimpleNamespace(
+        wrf_linear=_float_or_nan(out.get("wrf_linear")),
+        wrf_nonlinear=None if out.get("wrf_nonlinear") is None else float(out["wrf_nonlinear"]),
+        r2_met_observed_linear=_float_or_nan(out.get("r2_met_observed_linear")),
+        r2_met_normalised_linear=_float_or_nan(out.get("r2_met_normalised_linear")),
+        r2_met_observed_nonlinear=(
+            None if out.get("r2_met_observed_nonlinear") is None else float(out["r2_met_observed_nonlinear"])
+        ),
+        r2_met_normalised_nonlinear=(
+            None
+            if out.get("r2_met_normalised_nonlinear") is None
+            else float(out["r2_met_normalised_nonlinear"])
+        ),
+        variable_correlations=out.get("variable_correlations"),
+        overcorrection_flags=_as_list(out.get("overcorrection_flags")),
+        support_fraction=None if out.get("support_fraction") is None else float(out["support_fraction"]),
+        support_per_col=out.get("support_per_col") or {},
+        extrapolation_rate=(
+            None if out.get("extrapolation_rate") is None else float(out["extrapolation_rate"])
+        ),
+        mc_se_summary=out.get("mc_se_summary"),
+        residual_diagnostics=out.get("residual_diagnostics"),
+        counterfactual_diagnostics=out.get("counterfactual_diagnostics"),
+        thermal_mediation=out.get("thermal_mediation"),
+        diurnal_eiv=out.get("diurnal_eiv"),
+        warnings=_as_list(out.get("warnings")),
+    )
+
+
+def counterfactual_separability_audit(
+    y_obs: Any,
+    y_fact: Any,
+    X_met: pd.DataFrame | np.ndarray,
+    *,
+    folds: Any = None,
+    nonlinear: bool = True,
+    met_names: list[str] | None = None,
+    n_boot: int = 200,
+    block_length: int = 24,
+    seed: int = 7_654_321,
+    **_ignored: Any,
+) -> dict[str, Any]:
+    """``nm_counterfactual_separability_audit``: residual separability bounds."""
+    met_df = X_met if isinstance(X_met, pd.DataFrame) else pd.DataFrame(X_met, columns=met_names)
+    out = _rpc.call(
+        "nm_counterfactual_separability_audit",
+        [float(v) for v in np.asarray(y_obs, dtype=float)],
+        [float(v) for v in np.asarray(y_fact, dtype=float)],
+        met_df,
+        folds=list(folds) if folds is not None else None,
+        nonlinear=bool(nonlinear),
+        met_names=list(met_names) if met_names else None,
+        n_boot=int(n_boot),
+        block_length=int(block_length),
+        seed=int(seed),
+    )
+    return dict(out or {})
+
+
+def long_term_series(decom_df: pd.DataFrame) -> pd.Series:
+    """``nm_long_term_series``: separated long-term emission component (``date_unix + emi_base``)."""
+    out = _rpc.call("nm_long_term_series", _dated_frame(decom_df, "date"))
+    vals = _floats(out)
+    idx = (
+        decom_df.index
+        if isinstance(decom_df.index, pd.DatetimeIndex)
+        else pd.DatetimeIndex(pd.to_datetime(decom_df["date"]))
+        if "date" in decom_df.columns
+        else pd.RangeIndex(len(vals))
+    )
+    return pd.Series(vals, index=idx, name="long_term")
+
+
+def hindsight_episode_counterfactual(
+    df_norm: pd.DataFrame,
+    episode_start: Any,
+    episode_end: Any,
+    *,
+    observed_col: str = "observed",
+    normalised_col: str = "normalised",
+    factual_col: str = "factual",
+    coordinate: str = "auto",
+    alternative_residual: str = "zero",
+    date_col: str = "date",
+    **_ignored: Any,
+) -> Any:
+    """``nm_hindsight_episode_counterfactual``: episode counterfactual audit."""
+    out = _rpc.call(
+        "nm_hindsight_episode_counterfactual",
+        _dated_frame(df_norm, date_col),
+        str(episode_start),
+        str(episode_end),
+        observed_col=str(observed_col),
+        normalised_col=str(normalised_col),
+        factual_col=str(factual_col),
+        coordinate=str(coordinate),
+        alternative_residual=str(alternative_residual),
+        date_col=str(date_col),
+    )
+    summary = out.pop("__summary__", "") if isinstance(out, dict) else ""
+    if isinstance(out, dict) and isinstance(out.get("df"), pd.DataFrame):
+        out["df"] = _dated(out["df"])
+    return _SummaryResult(_summary_text=summary, **(out or {}))
+
+
+def ox_conservation_error(
+    df: pd.DataFrame,
+    *,
+    units: str = "ug_m3",
+    ox_mol: Any = None,
+    nox_mol: Any = None,
+    **_ignored: Any,
+) -> float:
+    """``nm_ox_conservation_error``: maximum Ox/NOx stoichiometric conservation error."""
+    out = _rpc.call(
+        "nm_ox_conservation_error",
+        _dated_frame(df, "date") if isinstance(df.index, pd.DatetimeIndex) else df,
+        units=str(units),
+        ox_mol=ox_mol,
+        nox_mol=nox_mol,
+    )
+    return _float_or_nan(out)
+
+
+# -- causal-physics: EIV calibration, latent BLH fusion, SIMEX, mediation, tracer --------
+
+
+def _wrap_physics_result(out: dict[str, Any], *, date_index_df: bool = True) -> _SummaryResult:
+    data = dict(out or {})
+    summary = str(data.pop("__summary__", ""))
+    if "df" in data and isinstance(data["df"], pd.DataFrame):
+        data["df"] = _dated(data["df"]) if date_index_df else data["df"]
+    if "warnings" in data:
+        data["warnings"] = _as_list(data["warnings"])
+    return _SummaryResult(_summary_text=summary, **data)
+
+
+def calibrate_met_errors(
+    df: pd.DataFrame,
+    *,
+    met_col: str = "blh",
+    reference_col: str | None = None,
+    reference_df: pd.DataFrame | None = None,
+    conditioning_cols: list[str] | None = None,
+    log_positive: bool = True,
+    floor: float = 10.0,
+    include_diurnal_seasonal: bool = True,
+    model_type: str = "ridge",
+    output_col: str | None = None,
+    replace: bool = False,
+    merge_tolerance_hours: float = 1.0,
+    n_cv_splits: int = 5,
+    seed: int = 7_654_321,
+    **_ignored: Any,
+) -> Any:
+    """``nm_calibrate_met_errors``: external-validation regression calibration for noisy met."""
+    out = _rpc.call(
+        "nm_calibrate_met_errors",
+        df,
+        met_col=str(met_col),
+        reference_col=reference_col,
+        reference_df=reference_df,
+        conditioning_cols=list(conditioning_cols) if conditioning_cols else None,
+        log_positive=bool(log_positive),
+        floor=float(floor),
+        include_diurnal_seasonal=bool(include_diurnal_seasonal),
+        model_type=str(model_type),
+        output_col=output_col,
+        replace=bool(replace),
+        merge_tolerance_hours=float(merge_tolerance_hours),
+        n_cv_splits=int(n_cv_splits),
+        seed=int(seed),
+    )
+    return _wrap_physics_result(out, date_index_df=False)
+
+
+def fuse_latent_blh(
+    df: pd.DataFrame,
+    *,
+    blh_col: str = "blh",
+    proxy_cols: list[str] | None = None,
+    ws_col: str = "ws",
+    temp_col: str = "t2m",
+    floor: float = 10.0,
+    model_type: str = "ridge",
+    n_cv_splits: int = 5,
+    kalman_tau_hours: float = 4.0,
+    day_noise_fraction: float = 0.15,
+    night_noise_ratio: float | None = None,
+    output_col: str | None = None,
+    replace: bool = False,
+    seed: int = 7_654_321,
+    **_ignored: Any,
+) -> Any:
+    """``nm_fuse_latent_blh``: zero-sonde RTS Kalman fusion of BLH with stability proxies."""
+    out = _rpc.call(
+        "nm_fuse_latent_blh",
+        df,
+        blh_col=str(blh_col),
+        proxy_cols=list(proxy_cols) if proxy_cols else None,
+        ws_col=str(ws_col),
+        temp_col=str(temp_col),
+        floor=float(floor),
+        model_type=str(model_type),
+        n_cv_splits=int(n_cv_splits),
+        kalman_tau_hours=float(kalman_tau_hours),
+        day_noise_fraction=float(day_noise_fraction),
+        night_noise_ratio=night_noise_ratio,
+        output_col=output_col,
+        replace=bool(replace),
+        seed=int(seed),
+    )
+    return _wrap_physics_result(out, date_index_df=False)
+
+
+def simex_deweather(
+    df: pd.DataFrame,
+    *,
+    target: str = "value",
+    covariates: list[str] | None = None,
+    noise_sd: Mapping[str, float] | float | None = None,
+    reanalysis_cols: list[str] | None = None,
+    noise_mode: str = "multiplicative",
+    diurnal_night_multiplier: float = 1.0,
+    error_autocorr: float = 0.0,
+    error_tau_hours: float | None = None,
+    lambdas: Iterable[float] = (0.0, 0.5, 1.0, 1.5, 2.0),
+    n_sim: int = 8,
+    extrapolant: str = "quadratic",
+    trend_estimator: str = "theil_sen",
+    method: str = "world_model",
+    backend: str = "lightgbm",
+    model_config: Mapping[str, Any] | None = None,
+    n_samples: int = 100,
+    log_transform: bool = False,
+    paired: bool = False,
+    seed: int = 7_654_321,
+    n_cores: int | None = None,
+    **_ignored: Any,
+) -> Any:
+    """``nm_simex_deweather``: model-agnostic SIMEX debiasing for covariate EIV."""
+    _note_backend(backend)
+    out = _rpc.call(
+        "nm_simex_deweather",
+        df,
+        target=str(target),
+        covariates=list(covariates or []),
+        noise_sd=dict(noise_sd) if isinstance(noise_sd, Mapping) else noise_sd,
+        reanalysis_cols=list(reanalysis_cols) if reanalysis_cols else None,
+        noise_mode=str(noise_mode),
+        diurnal_night_multiplier=float(diurnal_night_multiplier),
+        error_autocorr=float(error_autocorr),
+        error_tau_hours=error_tau_hours,
+        lambdas=[float(x) for x in lambdas],
+        n_sim=int(n_sim),
+        extrapolant=str(extrapolant),
+        trend_estimator=str(trend_estimator),
+        method=str(method),
+        backend=str(backend),
+        model_config=dict(model_config) if model_config else None,
+        n_samples=int(n_samples),
+        log_transform=bool(log_transform),
+        paired=bool(paired),
+        seed=int(seed),
+        n_cores=n_cores,
+    )
+    return _wrap_physics_result(out, date_index_df=True)
+
+
+def audit_diurnal_eiv(
+    df_norm: pd.DataFrame,
+    df_met: pd.DataFrame | None = None,
+    *,
+    normalised_col: str = "normalised",
+    observed_col: str = "observed",
+    stability_proxy_cols: list[str] | None = None,
+    blh_col: str = "blh",
+    ws_col: str = "ws",
+    temp_col: str = "t2m",
+    **_ignored: Any,
+) -> Any:
+    """``nm_audit_diurnal_eiv``: afternoon well-mixed anchor vs. nocturnal SBL EIV audit."""
+    out = _rpc.call(
+        "nm_audit_diurnal_eiv",
+        _dated_frame(df_norm, "date"),
+        _dated_frame(df_met, "date") if df_met is not None else None,
+        normalised_col=str(normalised_col),
+        observed_col=str(observed_col),
+        stability_proxy_cols=list(stability_proxy_cols) if stability_proxy_cols else None,
+        blh_col=str(blh_col),
+        ws_col=str(ws_col),
+        temp_col=str(temp_col),
+    )
+    return _wrap_physics_result(out, date_index_df=False)
+
+
+def normalise_path_conditional(
+    df: pd.DataFrame,
+    *,
+    target: str = "value",
+    dispersion_vars: list[str],
+    thermal_vars: list[str],
+    activity_vars: list[str] | None = None,
+    time_vars: list[str] | None = None,
+    model: Any = None,
+    method: str = "standard",
+    backend: str = "lightgbm",
+    model_config: Mapping[str, Any] | None = None,
+    conditional_k: int | None = None,
+    stratify_by: str | None = None,
+    resample_df: pd.DataFrame | None = None,
+    n_samples: int = 200,
+    log_transform: bool = False,
+    back_transform: str = "arithmetic",
+    paired: bool = False,
+    compute_full_reference: bool = True,
+    decouple_direct_thermal: bool = False,
+    temp_col: str | None = None,
+    heating_base_c: float | None = None,
+    include_warm_kink: bool = False,
+    cooling_base_c: float = 24.0,
+    smooth_degree: int = 1,
+    temp_unit: str = "auto",
+    cutoff_days: float = 30.0,
+    n_splits: int = 5,
+    embargo: int = 24,
+    seed: int = 7_654_321,
+    n_cores: int | None = None,
+    verbose: bool = False,
+    **_ignored: Any,
+) -> Any:
+    """``nm_normalise_path_conditional``: resample dispersion conditionally on thermal vars."""
+    _note_backend(backend)
+    out = _rpc.call(
+        "nm_normalise_path_conditional",
+        df,
+        target=str(target),
+        dispersion_vars=list(dispersion_vars),
+        thermal_vars=list(thermal_vars),
+        activity_vars=list(activity_vars) if activity_vars else None,
+        time_vars=list(time_vars) if time_vars else None,
+        model=model,
+        method=str(method),
+        backend=str(backend),
+        model_config=dict(model_config) if model_config else None,
+        conditional_k=int(conditional_k) if conditional_k is not None else None,
+        stratify_by=stratify_by,
+        resample_df=resample_df,
+        n_samples=int(n_samples),
+        log_transform=bool(log_transform),
+        back_transform=str(back_transform),
+        paired=bool(paired),
+        compute_full_reference=bool(compute_full_reference),
+        decouple_direct_thermal=bool(decouple_direct_thermal),
+        temp_col=temp_col,
+        heating_base_c=float(heating_base_c) if heating_base_c is not None else None,
+        include_warm_kink=bool(include_warm_kink),
+        cooling_base_c=float(cooling_base_c),
+        smooth_degree=int(smooth_degree),
+        temp_unit=str(temp_unit),
+        cutoff_days=float(cutoff_days),
+        n_splits=int(n_splits),
+        embargo=int(embargo),
+        seed=int(seed),
+        n_cores=n_cores,
+        verbose=verbose,
+    )
+    return _wrap_physics_result(out, date_index_df=True)
+
+
+def normalise_tracer_ratio(
+    df: pd.DataFrame,
+    *,
+    target: str = "value",
+    tracer_col: str,
+    target_bg: float | str = "quantile",
+    tracer_bg: float | str = "quantile",
+    bg_quantile: float = 0.05,
+    bg_window_days: float = 30.0,
+    min_tracer_excess: float | None = None,
+    tracer_floor_quantile: float = 0.10,
+    reference_tracer_excess: float | str = "median",
+    tracer_normalised_col: str | None = None,
+    chem_vars: list[str] | None = None,
+    dispersion_vars: list[str] | None = None,
+    allow_negative_excess: bool = False,
+    **_ignored: Any,
+) -> Any:
+    """``nm_normalise_tracer_ratio``: conservative primary tracer dilution cancellation."""
+    out = _rpc.call(
+        "nm_normalise_tracer_ratio",
+        df,
+        target=str(target),
+        tracer_col=str(tracer_col),
+        target_bg=target_bg,
+        tracer_bg=tracer_bg,
+        bg_quantile=float(bg_quantile),
+        bg_window_days=float(bg_window_days),
+        min_tracer_excess=min_tracer_excess,
+        tracer_floor_quantile=float(tracer_floor_quantile),
+        reference_tracer_excess=reference_tracer_excess,
+        tracer_normalised_col=tracer_normalised_col,
+        chem_vars=list(chem_vars) if chem_vars else None,
+        dispersion_vars=list(dispersion_vars) if dispersion_vars else None,
+        allow_negative_excess=bool(allow_negative_excess),
+    )
+    return _wrap_physics_result(out, date_index_df=True)
+
+
+def audit_thermal_mediation(
+    df: pd.DataFrame,
+    *,
+    target: str = "value",
+    temp_col: str = "t2m",
+    dispersion_vars: list[str] | None = None,
+    heating_base_c: float | None = None,
+    search_range_c: tuple[float, float] = (8.0, 22.0),
+    include_warm_kink: bool = False,
+    cooling_base_c: float = 24.0,
+    smooth_degree: int = 1,
+    n_harmonics: int = 2,
+    include_trend: bool = True,
+    log_transform: bool = False,
+    temp_unit: str = "auto",
+    switch_dates: list[str] | None = None,
+    rdd_window_days: float = 14.0,
+    hac_bandwidth: str | int = "andrews",
+    **_ignored: Any,
+) -> Any:
+    """``nm_audit_thermal_mediation``: RKD/HDD test for temperature-mediated emissions."""
+    out = _rpc.call(
+        "nm_audit_thermal_mediation",
+        df,
+        target=str(target),
+        temp_col=str(temp_col),
+        dispersion_vars=list(dispersion_vars) if dispersion_vars else None,
+        heating_base_c=float(heating_base_c) if heating_base_c is not None else None,
+        search_range_c=[float(x) for x in search_range_c],
+        include_warm_kink=bool(include_warm_kink),
+        cooling_base_c=float(cooling_base_c),
+        smooth_degree=int(smooth_degree),
+        n_harmonics=int(n_harmonics),
+        include_trend=bool(include_trend),
+        log_transform=bool(log_transform),
+        temp_unit=str(temp_unit),
+        switch_dates=list(switch_dates) if switch_dates else None,
+        rdd_window_days=float(rdd_window_days),
+        hac_bandwidth=hac_bandwidth,
+    )
+    return _wrap_physics_result(out, date_index_df=False)

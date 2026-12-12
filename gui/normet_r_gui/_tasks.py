@@ -1,61 +1,63 @@
-"""The task runner's lifecycle, and which controls a task leaves enabled.
-
-``_sync_enabled`` is the one method that knows about every step's button; it
-lives here, next to the runner, rather than being spread over the panels.
-"""
+"""Background task lifecycle, button enablement sync, and completion notifications."""
 
 from __future__ import annotations
 
 import sys
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox
+from PySide6 import QtCore as Qc
+from PySide6 import QtWidgets as Qw
 
 from ._session import _TASK_WORDS
-from ._widgets import NoWheelSpinBox
+from ._widgets import NoWheelSpinBox, cfg
 
 
-class TaskMixin(QMainWindow):
+class TaskMixin(Qw.QMainWindow):
     def _sync_enabled(self) -> None:
-        busy = self.runner.busy
-        has_data = self.df_raw is not None
-        has_model = self.model is not None
-        has_y_inf = "normalise" in self.results
-        self.train_button.setEnabled(not busy and has_data)
-        self.cv_button.setEnabled(not busy and has_model)
-        if not has_model:
-            self.cv_button.setToolTip("Train a model first.")
-        for b in (self.norm_button, self.decom_button, self.roll_button, self.pdp_button):
-            b.setEnabled(not busy and has_model)
-        if not has_model:
-            tip = "Train a model first."
-            for b in (self.norm_button, self.decom_button, self.roll_button, self.pdp_button):
-                b.setToolTip(tip)
-        self.ms_button.setEnabled(not busy and has_model and has_y_inf)
-        self.ms_button.setToolTip(
-            self._ms_button_tip
-            if has_y_inf
-            else "Run the normalisation first — it provides Y_∞, the full-record baseline."
+        busy, has_data, has_model, has_y_inf = (
+            self.runner.busy,
+            self.df_raw is not None,
+            self.model is not None,
+            "normalise" in self.results,
         )
-        # The trend tests a series: the decomposition's part (the default) or the
-        # observed target, so a model is all it needs to be ticked; the choice that
-        # needs a decomposition says why on the click.
-        self.trend_button.setEnabled(not busy and has_model)
-        if not has_model:
-            self.trend_button.setToolTip("Train a model first.")
-        # The event search scores whatever series the box points at; like the
-        # trend it needs a model only because that is what puts the observed
-        # target through the de-weathering the parts come from.
-        self.events_button.setEnabled(not busy and has_model)
-        if not has_model:
-            self.events_button.setToolTip("Train a model first.")
-        # The uncertainty attribution trains its own members, so it needs a model
-        # to exist at all and the feature set to vary a model form; chronos-2's
-        # zero-shot forecasts carry neither to speak of.
-        self.unc_button.setEnabled(not busy and has_model)
-        if not has_model:
-            self.unc_button.setToolTip("Train a model first.")
-        # A notice asking for a step that has now been taken has been answered.
+        self.train_button.setEnabled(not busy and has_data)
+        if (hint := getattr(self, "train_hint", None)) is not None:
+            hint.setText(
+                "A task is running."
+                if busy
+                else ("" if has_data else "Open data to train the model.")
+            )
+        cfg(
+            self.cv_button,
+            enabled=not busy and has_model,
+            tool_tip="Train a model first." if not has_model else None,
+        )
+        for b in (self.norm_button, self.decom_button, self.roll_button, self.pdp_button):
+            cfg(
+                b,
+                enabled=not busy and has_model,
+                tool_tip="Train a model first." if not has_model else None,
+            )
+        cfg(
+            self.ms_button,
+            enabled=not busy and has_model and has_y_inf,
+            tool_tip=self._ms_button_tip
+            if has_y_inf
+            else "Run the normalisation first — it provides Y_∞, the full-record baseline.",
+        )
+        for btn, _combo in (
+            (self.trend_button, self.trend_series),
+            (self.events_button, self.events_series),
+        ):
+            cfg(
+                btn,
+                enabled=not busy and has_model,
+                tool_tip="Train a model first." if not has_model else None,
+            )
+        cfg(
+            self.unc_button,
+            enabled=not busy and has_model,
+            tool_tip="Train a model first." if not has_model else None,
+        )
         for key, done in (
             ("need-data", has_data),
             ("need-features", has_data and bool(self._selected_features())),
@@ -68,12 +70,13 @@ class TaskMixin(QMainWindow):
             self._update_step_lights()
         has_result = bool(self.results)
         self._export_action.setEnabled(has_data)
+        if hasattr(self, "_print_fig_action"):
+            self._print_fig_action.setEnabled(has_data or has_result)
         self._report_action.setEnabled(has_result)
         self.export_btn.setEnabled(has_data or has_result)
         self.cancel_btn.setEnabled(busy)
 
     def _task_started(self, name: str) -> None:
-        # The status bar and the progress bar are the task clock's (._clock).
         for b in self._run_buttons:
             b.setEnabled(False)
         self.cancel_btn.setEnabled(True)
@@ -81,31 +84,25 @@ class TaskMixin(QMainWindow):
     def _task_finished(self) -> None:
         self._sync_enabled()
         self._notify_done()
-        # A decomposition's end asked for the trend: the runner is free now, so it
-        # can start (its button's own click does the same).
         if getattr(self, "_trend_wanted", False):
             self._trend_wanted = False
             if self.trend_after.isChecked():
                 self._run_trend()
-        self.autosave_session()  # File -> Reopen Last Session, should the window go
+        self.autosave_session()
 
     def _notify_done(self) -> None:
-        """Call the analyst back when a task ends while they are in another window.
-
-        A Dock bounce and the system beep always; a macOS notification when osascript
-        takes it. Offscreen (the tests) and while the window is active, nothing."""
         try:
-            if QApplication.platformName() in ("offscreen", "minimal"):
+            if (
+                Qw.QApplication.platformName() in ("offscreen", "minimal")
+                or Qw.QApplication.applicationState() == Qc.Qt.ApplicationState.ApplicationActive
+            ):
                 return
-            if QApplication.applicationState() == Qt.ApplicationState.ApplicationActive:
-                return
-            name = getattr(self.runner, "task_name", "") or ""
-            word = _TASK_WORDS.get(name.split(" ")[0], name.split(" ")[0].title())
+            name = (getattr(self.runner, "task_name", "") or "").split(" ")[0]
             from .uilang import tr
 
-            message = tr("{s0} done.").format(s0=tr(word))
-            QApplication.beep()
-            QApplication.alert(self, 0)
+            message = tr("{s0} done.").format(s0=tr(_TASK_WORDS.get(name, name.title())))
+            Qw.QApplication.beep()
+            Qw.QApplication.alert(self, 0)
             if sys.platform == "darwin":
                 import subprocess
 
@@ -115,7 +112,7 @@ class TaskMixin(QMainWindow):
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
-        except Exception:  # noqa: BLE001 - a notification, not a step
+        except Exception:  # noqa: BLE001
             pass
 
     def _abandon_task(self) -> None:
@@ -153,15 +150,14 @@ class TaskMixin(QMainWindow):
         return True
 
     def _show_error(self, tb: str) -> None:
-        # The last line is the error; the full traceback stays reachable, not hidden.
-        last = tb.splitlines()[-1] if tb else "Unknown error"
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Critical)
-        box.setWindowTitle("Task failed")
-        box.setText(last)
-        if len(tb.splitlines()) > 1:
-            box.setDetailedText(tb)
-        box.exec()
+        lines = tb.splitlines()
+        cfg(
+            Qw.QMessageBox(self),
+            icon=Qw.QMessageBox.Critical,
+            window_title="Task failed",
+            text=lines[-1] if lines else "Unknown error",
+            detailed_text=tb if len(lines) > 1 else None,
+        ).exec()
         self.log_view.appendPlainText(tb)
 
     def _n_cores(self, spin: NoWheelSpinBox) -> int | None:

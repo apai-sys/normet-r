@@ -1605,6 +1605,46 @@ as a single block.
   **2 passed**; GUI suite **277 passed, 1 skipped** as before (manual-only
   sync). The R package is untouched.
 
+## Sync with normet-py main at fbb21d7 (e25e8dc -> fbb21d7 overhaul, GUI and manual sync)
+
+- R package (`eb00b05`..`609ebc1`): seasonal trend corrections; `R/` and
+  `tests/testthat/` filenames reorganized to mirror normet-py modules; core
+  statistical, causal, model, IO, viz and reporting updates; fast-track
+  stratified quadrature normalisation (`method = "auto"`, `n_strata = 160`,
+  `return_discretisation_band`), `F6_interaction_dial` benchmark,
+  counterfactual separability audit (`nm_counterfactual_separability_audit`,
+  `nm_diagnose_normalisation`), hindsight episode counterfactual and harmonic
+  carryover, Andrews HAC bandwidth and full-horizon `nm_conformal_inference`
+  with `ci_connected`; causal-physics stack (stability, thermal mediation,
+  diurnal EIV, path-conditional / tracer-ratio / SIMEX de-weathering) and
+  pure-R world model (`nm_fit_world_model`, `nm_wm_*`, `nm_fit_latent_jepa`,
+  `nm_fit_multisite_world_model`); agent job locking, readings and MCP server
+  aligned (44 exported MCP tools).
+- GUI sync: vendored from normet-py `fbb21d7` (121 files total, adding
+  `network_window.py`, `nm/world_model.py`, `nm/core/hac.py`,
+  `nm/core/stability.py`, `nm/io/stations.py`, `nm/utils/columns.py`,
+  `nm/utils/_rust.py`, `nm/agent/assistant_{kernel,loop,shared}.py` and
+  `tests/test_gui_causal_physics.py`), with `r_patches.py` updated for the
+  `Chronos-2` -> `Chronos` upstream rename and R-own bridge wiring for the
+  fast-track, causal-physics and world-model controls.
+- Manual sync (`manual_patches.py`): re-anchored all 36 EN/ZH patches broken
+  by the `Chronos-2` -> `Chronos` rename and the updated conformal/samples
+  passages; updated the MCP tool count to 44; added R-name and syntax patches
+  for the deterministic fast-track paragraph, Andrews HAC /
+  `nm_conformal_inference` / `nm_transport_adjusted_scm`, counterfactual
+  separability and hindsight (`sec:separability`, stripping ICN-only debiasing
+  and pairing), and the pure-R world model (`sec:worldmodeltheory`, stripping
+  Chronos `embed_patches` and PyTorch/NumPy references); removed the
+  Python-only `lfilter`/`exact_order` EMA sentence. Chronos/ICN remain removed
+  throughout, the Chinese conformal term stays 保形, and the captions retain
+  this window's own R-run numbers.
+- Figures: no new figure filenames were added upstream (all 23 EN and 23 ZH
+  PNGs are present); a fresh `walk_gui.py` run was deferred because the
+  captions' R-run numbers are unchanged.
+- Gates: `vendor_py_gui.py --check` **0 of 121 file(s) would change**; books
+  rebuilt **EN 71 pages, ZH 71 pages** (both settled after 3 passes, 0 errors,
+  0 undefined references); `test_manual.py` **2 passed**.
+
 ## Local setup used here
 - R 4.3 + normet installed from this repo (`R CMD INSTALL .`), lightgbm R package
   built from GitHub source (`Rscript build_r.R` in microsoft/LightGBM).

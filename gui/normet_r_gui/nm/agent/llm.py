@@ -1,38 +1,10 @@
-"""A language model calling normet's tools: the adapters, and the loop between them.
-
-One loop, any model; the adapters speak the two
-formats the providers share:
-
-- ``anthropic`` -- Anthropic's Messages API (Claude);
-- ``openai`` -- the OpenAI chat-completions API with function calling: OpenAI's
-  own, and every server that speaks it -- DeepSeek, Gemini's compatible
-  endpoint, a model on this machine (LM Studio, llama.cpp, vLLM);
-- :class:`FakeModel` -- a scripted policy, for tests.
-
-A model is named ``"provider:model"``, e.g. ``"anthropic:claude-sonnet-5-5"`` or
-``"lmstudio:local-model"``; :data:`PROVIDERS` gives each provider's format, address
-and the environment variable its key is read from. Two more kinds of provider
-are resolved by :func:`provider_spec`:
-
-- a cluster whose models hpc-agent forwards to this machine --
-  ``"bede:hf.co/unsloth/GLM-5.3-Flash-GGUF:UD-Q4_K_XL"``, or any unique part of
-  the model's name: the address is the forward's port, read from hpc-agent's
-  registry each time (:func:`hpc_forward`), so a restarted job still answers;
-- a server the analyst names with :func:`register_provider`, any
-  OpenAI-compatible address.
-
-Nothing here writes a key down or prints one.
-
-:func:`converse` carries a conversation on: it sends the messages, carries out
-the tool calls the model asks for (an error is returned to the model in
-normet's words) and stops when the model answers without one. What the model
-is sent of the older rounds is shaped by a :class:`ContextPolicy`, so a long chat
-stays inside its budget. Only the standard library is used: no SDK to install.
-"""
+"""LLM adapters (Anthropic Messages, OpenAI-compatible, HPC forwards, FakeModel) and tool loop."""
 
 from __future__ import annotations
 
+import http.client
 import inspect
+import ipaddress
 import json
 import os
 import re
@@ -41,6 +13,7 @@ import threading
 import time
 import typing
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -48,7 +21,6 @@ from pathlib import Path
 from types import UnionType
 from typing import Any, Protocol
 
-#: provider -> (format, base address, environment variable of the key or None)
 PROVIDERS: dict[str, tuple[str, str, str | None]] = {
     "anthropic": ("anthropic", "https://api.anthropic.com", "ANTHROPIC_API_KEY"),
     "openai": ("openai", "https://api.openai.com/v1", "OPENAI_API_KEY"),
@@ -59,59 +31,26 @@ PROVIDERS: dict[str, tuple[str, str, str | None]] = {
         "GEMINI_API_KEY",
     ),
     "lmstudio": ("openai", "http://localhost:1234/v1", None),
+    "ollama": ("openai", "http://localhost:11434/v1", None),
 }
-
-# -- models forwarded by hpc-agent, and servers the analyst names ---------------------------
-#: hpc-agent keeps one entry per model it forwards from a cluster job to this machine
-#: (``cluster``, ``model``, ``local`` port, ...). The port is reassigned when a job is
-#: restarted, so a model is looked up here each time it is used, never stored.
 HPC_FORWARDS = "~/.config/hpc-agent/forwards.json"
-#: Where hpc-agent copies each cluster's llama.cpp key (OpenCode's config).
 OPENCODE_DIR = "~/.config/opencode"
-#: The clusters hpc-agent knows; any other cluster found in the registry counts too.
 HPC_CLUSTERS = ("csf3", "bede")
-#: Servers named by the analyst: provider -> (format, base address, key variable or None).
-#: Kept apart from :data:`PROVIDERS`, which stays the fixed set the library ships.
 _CUSTOM: dict[str, tuple[str, str, str | None]] = {}
 _PROVIDER_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
-
-#: provider -> the reasoning efforts its models are offered at, sent in the request when
-#: one is chosen: ``reasoning_effort`` on the OpenAI-compatible servers,
-#: ``output_config.effort`` on the Messages API. DeepSeek's list is its chat template's
-#: own -- measured 2026-11-11 on the Bede forward of DeepSeek-V4.1-Flash, "medium" is
-#: refused ("must be low, high, xhigh, max, or an integer within [1, 100]"); OpenAI's,
-#: Gemini's and LM Studio's are their compatible APIs' low/medium/high; Anthropic's is
-#: low through max on its current models (an older one may refuse xhigh and max).
+_CACHE = {"type": "ephemeral"}
+_RETRY_CODES = (429, 500, 502, 503, 504, 529)
 REASONING_EFFORTS: dict[str, tuple[str, ...]] = {
     "anthropic": ("low", "medium", "high", "xhigh", "max"),
     "openai": ("low", "medium", "high"),
     "gemini": ("low", "medium", "high"),
     "deepseek": ("low", "high", "xhigh", "max"),
     "lmstudio": ("low", "medium", "high"),
+    "ollama": ("low", "medium", "high"),
 }
 
 
 def reasoning_efforts(provider: str, model: str) -> tuple[str, ...]:
-    """The reasoning efforts a model is offered at; empty where it takes none.
-
-    A server the program does not ship -- the analyst's own, or a cluster's forward --
-    takes its model family's set, read from the model's name (a DeepSeek served from a
-    cluster is DeepSeek's), and the OpenAI-compatible low/medium/high otherwise.
-
-    Parameters
-    ----------
-    provider : str
-        The provider part of ``provider:model``, or a cluster's name.
-    model : str
-        The model name, read for a model family on a server not in
-        :data:`REASONING_EFFORTS`.
-
-    Returns
-    -------
-    tuple of str
-        The values the provider accepts, in the order to offer them; ``()`` where a
-        value must not be sent.
-    """
     if provider in REASONING_EFFORTS:
         return REASONING_EFFORTS[provider]
     if provider in _CUSTOM or provider in hpc_clusters():
@@ -132,25 +71,23 @@ def _listening(port: int) -> bool:
 
 
 def hpc_forwards(path: str | None = None, *, alive_only: bool = False) -> list[dict[str, Any]]:
-    """The models hpc-agent forwards to this machine, from its registry.
-
-    Each entry has at least ``cluster``, ``model`` and ``local`` (the port on 127.0.0.1).
-    The registry is a plain file hpc-agent rewrites as jobs start and end, so a missing
-    or unreadable one means "none", not an error. A tunnel that died with its ssh
-    session can leave an entry behind: ``alive_only`` keeps those that still accept a
-    connection. The path is ``path``, else ``$NORMET_HPC_FORWARDS``, else
-    :data:`HPC_FORWARDS`.
-    """
-    p = Path(path or os.environ.get("NORMET_HPC_FORWARDS") or HPC_FORWARDS).expanduser()
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
+        data = json.loads(
+            Path(path or os.environ.get("NORMET_HPC_FORWARDS") or HPC_FORWARDS)
+            .expanduser()
+            .read_text(encoding="utf-8")
+        )
     except (OSError, ValueError):
         return []
     out: list[dict[str, Any]] = []
     for e in data if isinstance(data, list) else []:
         try:
-            entry = {**e, "cluster": str(e["cluster"]), "model": str(e["model"])}
-            entry["local"] = int(e["local"])
+            entry = {
+                **e,
+                "cluster": str(e["cluster"]),
+                "model": str(e["model"]),
+                "local": int(e["local"]),
+            }
         except (KeyError, TypeError, ValueError):
             continue
         if not alive_only or _listening(entry["local"]):
@@ -159,30 +96,18 @@ def hpc_forwards(path: str | None = None, *, alive_only: bool = False) -> list[d
 
 
 def hpc_clusters(path: str | None = None) -> tuple[str, ...]:
-    """The clusters a model can be named after: hpc-agent's two, and any in the registry."""
-    found = [f["cluster"] for f in hpc_forwards(path)]
-    return tuple(dict.fromkeys([*HPC_CLUSTERS, *found]))
+    return tuple(dict.fromkeys([*HPC_CLUSTERS, *(f["cluster"] for f in hpc_forwards(path))]))
 
 
 def hpc_models(path: str | None = None) -> list[str]:
-    """``cluster:model`` for every forwarded model that answers now (see :func:`hpc_forwards`)."""
     return [f"{f['cluster']}:{f['model']}" for f in hpc_forwards(path, alive_only=True)]
 
 
 def hpc_forward(cluster: str, model: str, path: str | None = None) -> dict[str, Any]:
-    """The forward of ``model`` on ``cluster``: the full name, else a part of it that is unique.
-
-    hpc-agent names a model as the server knows it
-    (``hf.co/unsloth/GLM-5.3-Flash-GGUF:UD-Q4_K_XL``); ``bede:glm-5.3`` is enough here
-    while only one model on Bede contains that. Raises ``RuntimeError`` when the cluster has
-    no such forward (the message says what to start), ``ValueError`` when the part is
-    ambiguous.
-    """
     mine = [f for f in hpc_forwards(path) if f["cluster"] == cluster]
     if not mine:
         raise RuntimeError(
-            f"{cluster}:{model}: hpc-agent forwards no model from {cluster} -- start one "
-            f"(hpc-agent --cluster {cluster} start) and use Forward models in its app"
+            f"{cluster}:{model}: hpc-agent forwards no model from {cluster} -- start one (hpc-agent --cluster {cluster} start) and use Forward models in its app"
         )
     hits = [f for f in mine if f["model"] == model] or [
         f for f in mine if model.lower() in f["model"].lower()
@@ -196,43 +121,34 @@ def hpc_forward(cluster: str, model: str, path: str | None = None) -> dict[str, 
         raise ValueError(
             f"{cluster}:{model} could be " + ", ".join(f["model"] for f in hits) + ": name one"
         )
-    live = [f for f in hits if _listening(f["local"])]
-    return (live or hits)[0]
+    return ([f for f in hits if _listening(f["local"])] or hits)[0]
 
 
 def hpc_key(forward: dict[str, Any]) -> str | None:
-    """The API key of a forward, as hpc-agent copied it into OpenCode's config.
-
-    llama.cpp on the cluster refuses a request without its key, and hpc-agent keeps that key in
-    the OpenCode provider whose address is this forward's port. Ports are reused, so a
-    provider left over from an earlier job can share one (its key is another cluster's):
-    those in ``disabled_providers`` are skipped, and of the rest the one that lists this
-    model, then the one named for this cluster, comes first. It is read, never written or
-    printed. ``None`` when OpenCode has no such provider; then the key is typed in the
-    Assistant, or set as ``<CLUSTER>_API_KEY``.
-    """
     base = Path(OPENCODE_DIR).expanduser()
     for name in ("opencode.jsonc", "opencode.json"):
         try:
-            text = (base / name).read_text(encoding="utf-8")
-            cfg = json.loads(re.sub(r"^\s*//.*$", "", text, flags=re.M))
+            cfg = json.loads(
+                re.sub(r"^\s*//.*$", "", (base / name).read_text(encoding="utf-8"), flags=re.M)
+            )
         except (OSError, ValueError):
             continue
-        off = set(cfg.get("disabled_providers") or [])
-        found: list[tuple[int, str]] = []
+        off, found = set(cfg.get("disabled_providers") or []), []
         for table in ("providers", "provider"):
             for pid, prov in (cfg.get(table) or {}).items():
                 if pid in off or not isinstance(prov, dict):
                     continue
                 s = prov.get("settings") or prov.get("options") or {}
                 m = re.match(r"^https?://(?:127\.0\.0\.1|localhost):(\d+)", str(s.get("baseURL")))
-                if not (m and int(m.group(1)) == forward["local"] and s.get("apiKey")):
-                    continue
-                cluster = forward["cluster"]
-                rank = (forward["model"] not in (prov.get("models") or {})) * 2 + (
-                    not (pid == cluster or pid.startswith(cluster + "-"))
-                )
-                found.append((rank, str(s["apiKey"])))
+                if m and int(m.group(1)) == forward["local"] and s.get("apiKey"):
+                    c = forward["cluster"]
+                    found.append(
+                        (
+                            (forward["model"] not in (prov.get("models") or {})) * 2
+                            + (not (pid == c or pid.startswith(c + "-"))),
+                            str(s["apiKey"]),
+                        )
+                    )
         if found:
             return min(found, key=lambda f: f[0])[1]
     return None
@@ -241,13 +157,6 @@ def hpc_key(forward: dict[str, Any]) -> str | None:
 def register_provider(
     name: str, base_url: str, *, key_env: str | None = None, fmt: str = "openai"
 ) -> None:
-    """Name a server so that ``name:model`` reaches it.
-
-    For an OpenAI-compatible server the library does not ship: a model on another port, a
-    llama.cpp or vLLM behind a tunnel. ``key_env`` is the variable its key is read from
-    (``None``: no key). A built-in provider or a cluster cannot be redefined. Held for
-    this process; the caller keeps what must outlast it.
-    """
     if not _PROVIDER_NAME.match(name):
         raise ValueError(f"{name!r}: a provider name is letters, digits, '_', '-' and '.'")
     if name in PROVIDERS or name in hpc_clusters():
@@ -260,20 +169,14 @@ def register_provider(
 
 
 def forget_provider(name: str) -> None:
-    """Drop a server named with :func:`register_provider` (a built-in one stays)."""
     _CUSTOM.pop(name, None)
 
 
 def custom_providers() -> dict[str, tuple[str, str, str | None]]:
-    """The servers named in this process, a copy."""
     return dict(_CUSTOM)
 
 
 def provider_spec(provider: str) -> tuple[str, str, str | None] | None:
-    """``(format, base address, key variable)`` of a provider, or ``None`` if it is unknown.
-
-    A cluster's address is empty: it is the forward's, found when the model is used.
-    """
     if provider in PROVIDERS:
         return PROVIDERS[provider]
     if provider in _CUSTOM:
@@ -284,15 +187,11 @@ def provider_spec(provider: str) -> tuple[str, str, str | None] | None:
 
 
 def known_providers() -> list[str]:
-    """Every name a model can start with: built in, named by the analyst, or a cluster."""
     return list(dict.fromkeys([*PROVIDERS, *_CUSTOM, *hpc_clusters()]))
 
 
-# -- tools ----------------------------------------------------------------------------
 @dataclass
 class Tool:
-    """A function the model may call: its name, description and JSON schema."""
-
     name: str
     description: str
     schema: dict[str, Any]
@@ -300,8 +199,10 @@ class Tool:
 
 
 def _json_type(hint: Any) -> dict[str, Any]:
-    origin = typing.get_origin(hint)
-    args = [a for a in typing.get_args(hint) if a is not type(None)]
+    origin, args = (
+        typing.get_origin(hint),
+        [a for a in typing.get_args(hint) if a is not type(None)],
+    )
     if origin in (typing.Union, UnionType) and len(args) == 1:
         return _json_type(args[0])
     if origin is list:
@@ -317,21 +218,20 @@ def _json_type(hint: Any) -> dict[str, Any]:
 def as_tool(
     fn: Callable[..., Any], name: str | None = None, description: str | None = None
 ) -> Tool:
-    """A :class:`Tool` from a function's signature and docstring."""
-    hints = typing.get_type_hints(fn)
-    props: dict[str, Any] = {}
-    required: list[str] = []
+    hints, props, required = typing.get_type_hints(fn), {}, []
     for p in inspect.signature(fn).parameters.values():
-        if p.name in ("self", "args", "kwargs"):
-            continue
-        props[p.name] = _json_type(hints.get(p.name, str))
-        if p.default is inspect.Parameter.empty:
-            required.append(p.name)
-    schema = {"type": "object", "properties": props, "required": required}
-    return Tool(name or fn.__name__, inspect.cleandoc(description or fn.__doc__ or ""), schema, fn)
+        if p.name not in ("self", "args", "kwargs"):
+            props[p.name] = _json_type(hints.get(p.name, str))
+            if p.default is inspect.Parameter.empty:
+                required.append(p.name)
+    return Tool(
+        name or fn.__name__,
+        inspect.cleandoc(description or fn.__doc__ or ""),
+        {"type": "object", "properties": props, "required": required},
+        fn,
+    )
 
 
-# -- messages -------------------------------------------------------------------------
 @dataclass
 class Call:
     id: str
@@ -355,32 +255,18 @@ class ChatModel(Protocol):
 
 
 def _zshrc_key(env: str, path: str = os.path.join("~", ".zshrc")) -> str | None:
-    """The value of the last ``export ENV=...`` line of ``~/.zshrc``, as a shell would leave it.
-
-    An app started from the Dock sees no shell's environment, so a key kept only in
-    ``~/.zshrc`` is read from there. It is read, never written or printed.
-    """
     try:
-        with open(os.path.expanduser(path), encoding="utf-8", errors="replace") as fh:
-            lines = fh.read().splitlines()
+        lines = Path(path).expanduser().read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return None
-    value = None
+    pat, value = re.compile(rf"\s*export\s+{re.escape(env)}=(\S+)\s*(#.*)?$"), None
     for line in lines:
-        m = re.match(rf"\s*export\s+{re.escape(env)}=(\S+)\s*(#.*)?$", line)
-        if m:
+        if m := pat.match(line):
             value = m.group(1).strip().strip("'\"")
     return value or None
 
 
 def ca_bundle() -> None:
-    """Certificates for the provider's HTTPS where the OpenSSL bundled has none.
-
-    A bundled app's OpenSSL looks for them at the path it was built with (a conda or
-    Homebrew prefix on the build machine), which another Mac does not have; certifi's
-    are installed with it. Nothing changes where the system's bundle exists or
-    ``SSL_CERT_FILE`` is set, or where certifi is absent.
-    """
     import ssl
 
     if os.environ.get("SSL_CERT_FILE") or os.path.exists(
@@ -394,6 +280,49 @@ def ca_bundle() -> None:
     os.environ["SSL_CERT_FILE"] = certifi.where()
 
 
+def is_loopback_url(url: str) -> bool:
+    host = (urllib.parse.urlsplit(str(url)).hostname or "").rstrip(".").lower()
+    if not host:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return addr.is_loopback or (
+        isinstance(addr, ipaddress.IPv6Address)
+        and addr.ipv4_mapped is not None
+        and addr.ipv4_mapped.is_loopback
+    )
+
+
+def open_url(req: Any, *, timeout: float) -> Any:
+    url = req.full_url if isinstance(req, urllib.request.Request) else str(req)
+    return (
+        urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout)
+        if is_loopback_url(url)
+        else urllib.request.urlopen(req, timeout=timeout)
+    )
+
+
+def _retry_or_raise(
+    url: str, exc: Exception, attempt: int, retries: int, *, can_retry: bool = True
+) -> None:
+    if isinstance(exc, urllib.error.HTTPError):
+        text = exc.read()[:600].decode("utf-8", "replace")
+        if can_retry and exc.code in _RETRY_CODES and attempt < retries:
+            time.sleep(min(60.0, 2.0 * 2**attempt))
+            return
+        raise RuntimeError(f"{url}: HTTP {exc.code}: {text}") from None
+    if can_retry and attempt < retries:
+        time.sleep(min(60.0, 2.0 * 2**attempt))
+        return
+    raise RuntimeError(
+        f"{url}: {exc.reason if isinstance(exc, urllib.error.URLError) else exc}"
+    ) from None
+
+
 def _post(
     url: str,
     body: dict[str, Any],
@@ -403,97 +332,181 @@ def _post(
 ) -> dict[str, Any]:
     if url.startswith("https://"):
         ca_bundle()
-    data = json.dumps(body).encode("utf-8")
+    data, hdrs = json.dumps(body).encode("utf-8"), {"Content-Type": "application/json", **headers}
     for attempt in range(retries + 1):
-        req = urllib.request.Request(
-            url, data=data, method="POST", headers={"Content-Type": "application/json", **headers}
-        )
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with open_url(
+                urllib.request.Request(url, data=data, method="POST", headers=hdrs), timeout=timeout
+            ) as r:
                 out: dict[str, Any] = json.load(r)
                 return out
-        except urllib.error.HTTPError as e:
-            text = e.read()[:600].decode("utf-8", "replace")
-            # Too many requests, or the server's own trouble: wait and ask again.
-            if e.code in (429, 500, 502, 503, 504, 529) and attempt < retries:
-                time.sleep(min(60.0, 2.0 * 2**attempt))
-                continue
-            raise RuntimeError(f"{url}: HTTP {e.code}: {text}") from None
-        except urllib.error.URLError as e:
-            if attempt < retries:
-                time.sleep(min(60.0, 2.0 * 2**attempt))
-                continue
-            raise RuntimeError(f"{url}: {e.reason}") from None
-    raise RuntimeError(f"{url}: no answer")  # pragma: no cover - the loop returns or raises
+        except (
+            urllib.error.HTTPError,
+            urllib.error.URLError,
+            TimeoutError,
+            http.client.HTTPException,
+            ConnectionError,
+        ) as exc:
+            _retry_or_raise(url, exc, attempt, retries)
+    raise RuntimeError(f"{url}: no answer")  # pragma: no cover
 
 
-#: Anthropic's ``cache_control``, on the last block of each prefix worth keeping: the
-#: tools, the system prompt, and the history a round carries. Without it every round of
-#: a tool loop sends all of that again at the full price -- a full-automatic task
-#: measured 160,874 input tokens to 6,530 output (median,
-#: docs/benchmarks/assistant_auto_deepseek_after_2026-10-20.csv) -- where a cache read
-#: is 0.1x the price and a write 1.25x. The OpenAI-compatible servers (OpenAI,
-#: DeepSeek, Gemini) cache by themselves; the Anthropic API has to be told.
-_CACHE = {"type": "ephemeral"}
+def _post_stream(
+    url: str,
+    body: dict[str, Any],
+    headers: dict[str, str],
+    on_sse: Callable[[str, dict[str, Any]], None],
+    timeout: float = 600.0,
+    retries: int = 3,
+    should_stop: Callable[[], bool] | None = None,
+) -> dict[str, Any] | None:
+    if url.startswith("https://"):
+        ca_bundle()
+    data, hdrs = (
+        json.dumps(body).encode("utf-8"),
+        {
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream, application/json",
+            **headers,
+        },
+    )
+    for attempt in range(retries + 1):
+        if should_stop is not None and should_stop():
+            return None
+        received_any = False
+        try:
+            with open_url(
+                urllib.request.Request(url, data=data, method="POST", headers=hdrs), timeout=timeout
+            ) as r:
+                ctype = str(r.headers.get("Content-Type") or "").lower()
+                if "application/json" in ctype and "event-stream" not in ctype:
+                    return json.load(r)
+                event_name = ""
+                for raw_line in r:
+                    if should_stop is not None and should_stop():
+                        return None
+                    line = raw_line.decode("utf-8", "replace").rstrip("\r\n")
+                    if not line:
+                        event_name = ""
+                    elif line.startswith("event:"):
+                        event_name = line[6:].strip()
+                    elif line.startswith("data:"):
+                        if (payload := line[5:].strip()) == "[DONE]":
+                            return None
+                        if payload:
+                            try:
+                                obj = json.loads(payload)
+                            except json.JSONDecodeError:
+                                continue
+                            if isinstance(obj, dict):
+                                received_any = True
+                                on_sse(event_name, obj)
+                return None
+        except (
+            urllib.error.HTTPError,
+            urllib.error.URLError,
+            TimeoutError,
+            http.client.HTTPException,
+            ConnectionError,
+        ) as exc:
+            _retry_or_raise(url, exc, attempt, retries, can_retry=not received_any)
+    return None
 
 
 def _cache_tools(tools: list[Tool]) -> list[dict[str, Any]]:
-    """The tools as the API takes them, the last marked: the tools are the first part
-    of the prefix, and a later round reads them back instead of buying them again."""
     out = [{"name": t.name, "description": t.description, "input_schema": t.schema} for t in tools]
     if out:
-        out[-1] = dict(out[-1], cache_control=_CACHE)
+        out[-1] = {**out[-1], "cache_control": _CACHE}
     return out
 
 
 def _cache_system(system: str) -> list[dict[str, Any]]:
-    """The system prompt as the API takes a cached one: one text block, marked."""
     return [{"type": "text", "text": system, "cache_control": _CACHE}]
 
 
 def _cache_last(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """``messages`` with their last block marked, the end of the history this round
-    sends: a later round reads everything up to it from the cache and pays only for
-    what it adds."""
-    out: list[dict[str, Any]] = [dict(m) for m in messages]
-    if not out:
+    out = [dict(m) for m in messages]
+    if not out or (raw := out[-1].get("content")) is None:
         return out
-    raw = out[-1].get("content")
-    if isinstance(raw, str):
-        blocks: list[dict[str, Any]] = [{"type": "text", "text": raw}]
-    elif isinstance(raw, list):
-        blocks = [dict(b) for b in raw]
-    else:
-        blocks = []
+    blocks: list[dict[str, Any]] = (
+        [{"type": "text", "text": raw}]
+        if isinstance(raw, str)
+        else ([dict(b) for b in raw] if isinstance(raw, list) else [])
+    )
     if blocks:
-        blocks[-1] = dict(blocks[-1], cache_control=_CACHE)
-    if raw is not None:
-        out[-1]["content"] = blocks
+        blocks[-1] = {**blocks[-1], "cache_control": _CACHE}
+    out[-1]["content"] = blocks
     return out
 
 
 def _input_tokens(usage: dict[str, Any]) -> int:
-    """The round's input as the panel counts it: the uncached tokens, the cache's write
-    and its read. ``input_tokens`` alone leaves the cached part out, and the count
-    shown would fall as the cache starts to work (the CLI agents' path counts the same
-    three, :mod:`normet.gui.assistant_cli`)."""
-    return (
-        int(usage.get("input_tokens") or 0)
-        + int(usage.get("cache_creation_input_tokens") or 0)
-        + int(usage.get("cache_read_input_tokens") or 0)
+    return sum(
+        int(usage.get(k) or 0)
+        for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
     )
 
 
-class Model:
-    """A model by name: ``"provider:model"`` (:data:`PROVIDERS`).
+def _image_spec(item: Any) -> tuple[str, str]:
+    if isinstance(item, dict):
+        mt = str(item.get("media_type") or item.get("mime") or "image/png").strip() or "image/png"
+        raw = str(item.get("data") or item.get("data_url") or "").strip()
+        if raw.startswith("data:") and ";base64," in raw:
+            head, _, b64 = raw.partition(";base64,")
+            return head[5:] or mt, b64
+        return mt, raw
+    if isinstance(item, (tuple, list)) and len(item) >= 2:
+        a, b = str(item[0]), str(item[1])
+        return (a, b) if a.startswith("image/") else (b, a)
+    s = str(item or "").strip()
+    if s.startswith("data:") and ";base64," in s:
+        head, _, b64 = s.partition(";base64,")
+        return head[5:] or "image/png", b64
+    return "image/png", s
 
-    The output budget defaults to 16384: a model that thinks first spends it on its
-    thinking too, and a completion cut at a small budget comes back with no answer.
-    A key not given is read from the provider's environment variable, then from an
-    ``export`` line of ``~/.zshrc``. *effort* is the reasoning effort chosen for the
-    model (:func:`reasoning_efforts`); ``None`` sends nothing and leaves the server's
-    own default.
-    """
+
+def _img_blocks(images: list[Any], fmt: str) -> list[dict[str, Any]]:
+    return [
+        (
+            {"type": "image", "source": {"type": "base64", "media_type": mt, "data": b64}}
+            if fmt == "anthropic"
+            else {"type": "image_url", "image_url": {"url": f"data:{mt};base64,{b64}"}}
+        )
+        for img in images
+        for mt, b64 in [_image_spec(img)]
+        if b64
+    ]
+
+
+def _user_msg(m: dict[str, Any], fmt: str) -> dict[str, Any]:
+    if not (imgs := m.get("images") or []):
+        return {"role": "user", "content": m["content"]}
+    blocks = ([{"type": "text", "text": m["content"]}] if m.get("content") else []) + _img_blocks(
+        imgs, fmt
+    )
+    return {"role": "user", "content": blocks or m["content"]}
+
+
+def _parse_json_args(raw: str, default: Any = None) -> dict[str, Any]:
+    if not raw:
+        return default if isinstance(default, dict) else {}
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return {"_unparsed": raw}
+
+
+def _emit_reply(
+    reply: Reply, on_text: Callable[[str], None] | None, on_reasoning: Callable[[str], None] | None
+) -> Reply:
+    if reply.reasoning and on_reasoning is not None:
+        on_reasoning(reply.reasoning)
+    if reply.text and on_text is not None:
+        on_text(reply.text)
+    return reply
+
+
+class Model:
+    """A model by name: ``provider:model`` (:data:`PROVIDERS`)."""
 
     def __init__(
         self,
@@ -519,43 +532,74 @@ class Model:
             else ((os.environ.get(key_env) or _zshrc_key(key_env)) if key_env else None)
         )
         if provider not in PROVIDERS and provider not in _CUSTOM and not base_url:
-            # A model hpc-agent forwards: its port is the registry's now, its full name the
-            # server's. The key may sit in OpenCode's config, where hpc-agent put it.
             fwd = hpc_forward(provider, model)
-            model, url = fwd["model"], f"http://127.0.0.1:{fwd['local']}/v1"
-            name = f"{provider}:{model}"
-            if not self.key:
-                self.key = hpc_key(fwd)
+            model, url, name, self.key = (
+                fwd["model"],
+                f"http://127.0.0.1:{fwd['local']}/v1",
+                f"{provider}:{fwd['model']}",
+                self.key or hpc_key(fwd),
+            )
         elif key_env and not self.key:
             raise RuntimeError(f"{name}: no key -- set {key_env}, or store one in the Assistant")
-        self.name, self.model = name, model
-        self.base_url = (base_url or url).rstrip("/")
-        self.max_tokens, self.temperature = max_tokens, temperature
-        #: The reasoning effort chosen for this model (None: the server's own, nothing
-        #: sent); a provider's own values are in :data:`REASONING_EFFORTS`.
-        self.effort = effort or None
+        self.name, self.model, self.base_url = name, model, (base_url or url).rstrip("/")
+        self.max_tokens, self.temperature, self.effort = max_tokens, temperature, effort or None
 
-    # The loop keeps messages in a neutral form; each adapter writes its own.
-    def chat(self, system: str, messages: list[dict[str, Any]], tools: list[Tool]) -> Reply:
+    def chat(
+        self,
+        system: str,
+        messages: list[dict[str, Any]],
+        tools: list[Tool],
+        *,
+        on_text: Callable[[str], None] | None = None,
+        on_reasoning: Callable[[str], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> Reply:
+        streaming = on_text is not None or on_reasoning is not None
         if self.format == "anthropic":
-            return self._anthropic(system, messages, tools)
-        return self._openai(system, messages, tools)
+            return (
+                self._anthropic_stream(
+                    system,
+                    messages,
+                    tools,
+                    on_text=on_text,
+                    on_reasoning=on_reasoning,
+                    should_stop=should_stop,
+                )
+                if streaming
+                else self._anthropic(system, messages, tools)
+            )
+        return (
+            self._openai_stream(
+                system,
+                messages,
+                tools,
+                on_text=on_text,
+                on_reasoning=on_reasoning,
+                should_stop=should_stop,
+            )
+            if streaming
+            else self._openai(system, messages, tools)
+        )
 
-    def _anthropic(self, system: str, messages: list[dict[str, Any]], tools: list[Tool]) -> Reply:
+    def _anthropic_body(
+        self, system: str, messages: list[dict[str, Any]], tools: list[Tool]
+    ) -> dict[str, Any]:
         out: list[dict[str, Any]] = []
         for m in messages:
             if m["role"] == "user":
-                out.append({"role": "user", "content": m["content"]})
+                out.append(_user_msg(m, "anthropic"))
             elif m["role"] == "assistant":
-                content: list[dict[str, Any]] = (
-                    [{"type": "text", "text": m["text"]}] if m["text"] else []
+                out.append(
+                    {
+                        "role": "assistant",
+                        "content": ([{"type": "text", "text": m["text"]}] if m["text"] else [])
+                        + [
+                            {"type": "tool_use", "id": c.id, "name": c.name, "input": c.arguments}
+                            for c in m["calls"]
+                        ],
+                    }
                 )
-                content += [
-                    {"type": "tool_use", "id": c.id, "name": c.name, "input": c.arguments}
-                    for c in m["calls"]
-                ]
-                out.append({"role": "assistant", "content": content})
-            else:  # tool results, one user turn
+            else:
                 out.append(
                     {
                         "role": "user",
@@ -563,30 +607,41 @@ class Model:
                             {
                                 "type": "tool_result",
                                 "tool_use_id": r["id"],
-                                "content": r["text"],
+                                "content": (
+                                    [
+                                        {"type": "text", "text": r["text"]},
+                                        *_img_blocks(r["images"], "anthropic"),
+                                    ]
+                                    if r.get("images")
+                                    else r["text"]
+                                ),
                                 "is_error": r.get("error", False),
                             }
                             for r in m["results"]
                         ],
                     }
                 )
-        body: dict[str, Any] = {
+        return {
             "model": self.model,
             "max_tokens": self.max_tokens,
             "system": _cache_system(system),
             "messages": _cache_last(out),
-            "tools": _cache_tools(tools),
+            **({"tools": _cache_tools(tools)} if tools else {}),
+            **({"temperature": self.temperature} if self.temperature is not None else {}),
+            **({"output_config": {"effort": self.effort}} if self.effort else {}),
         }
-        if self.temperature is not None:
-            body["temperature"] = self.temperature
-        if self.effort:
-            body["output_config"] = {"effort": self.effort}
-        r = _post(
-            self.base_url + "/v1/messages",
-            body,
-            {"x-api-key": self.key or "", "anthropic-version": "2023-06-01"},
-        )
+
+    @staticmethod
+    def _parse_anthropic_response(r: dict[str, Any]) -> Reply:
         text = "".join(b.get("text", "") for b in r["content"] if b["type"] == "text")
+        thinking = (
+            "\n".join(
+                b.get("thinking", "")
+                for b in r["content"]
+                if b["type"] == "thinking" and b.get("thinking")
+            )
+            or None
+        )
         calls = [
             Call(b["id"], b["name"], b.get("input") or {})
             for b in r["content"]
@@ -594,14 +649,112 @@ class Model:
         ]
         u = r.get("usage") or {}
         return Reply(
-            text, calls, {"input": _input_tokens(u), "output": u.get("output_tokens", 0)}, r
+            text,
+            calls,
+            {"input": _input_tokens(u), "output": u.get("output_tokens", 0)},
+            r,
+            thinking,
         )
 
-    def _openai(self, system: str, messages: list[dict[str, Any]], tools: list[Tool]) -> Reply:
+    def _anthropic(self, system: str, messages: list[dict[str, Any]], tools: list[Tool]) -> Reply:
+        return self._parse_anthropic_response(
+            _post(
+                self.base_url + "/v1/messages",
+                self._anthropic_body(system, messages, tools),
+                {"x-api-key": self.key or "", "anthropic-version": "2023-06-01"},
+            )
+        )
+
+    def _anthropic_stream(
+        self,
+        system: str,
+        messages: list[dict[str, Any]],
+        tools: list[Tool],
+        *,
+        on_text: Callable[[str], None] | None,
+        on_reasoning: Callable[[str], None] | None,
+        should_stop: Callable[[], bool] | None,
+    ) -> Reply:
+        blocks: dict[int, dict[str, Any]]
+        text_parts, think_parts, blocks, usage, stop_reason = (
+            [],
+            [],
+            {},
+            {"input": 0, "output": 0},
+            "",
+        )
+
+        def on_sse(ev: str, obj: dict[str, Any]) -> None:
+            nonlocal stop_reason
+            kind = obj.get("type") or ev
+            if kind == "message_start":
+                u = (obj.get("message") or {}).get("usage") or {}
+                usage["input"] = _input_tokens(u)
+                if u.get("output_tokens"):
+                    usage["output"] = int(u["output_tokens"])
+            elif kind == "content_block_start":
+                cb = obj.get("content_block") or {}
+                blocks[int(obj.get("index", len(blocks)))] = {
+                    "type": cb.get("type"),
+                    "id": cb.get("id", ""),
+                    "name": cb.get("name", ""),
+                    "input": cb.get("input") if isinstance(cb.get("input"), dict) else None,
+                    "json_parts": [],
+                }
+            elif kind == "content_block_delta":
+                idx, delta = int(obj.get("index", 0)), obj.get("delta") or {}
+                dtype = delta.get("type")
+                if dtype == "text_delta" and (chunk := str(delta.get("text") or "")):
+                    text_parts.append(chunk)
+                    if on_text is not None:
+                        on_text(chunk)
+                elif dtype == "thinking_delta" and (chunk := str(delta.get("thinking") or "")):
+                    think_parts.append(chunk)
+                    if on_reasoning is not None:
+                        on_reasoning(chunk)
+                elif (
+                    dtype == "input_json_delta"
+                    and (part := str(delta.get("partial_json") or ""))
+                    and idx in blocks
+                ):
+                    blocks[idx]["json_parts"].append(part)
+            elif kind == "message_delta":
+                delta, u = obj.get("delta") or {}, obj.get("usage") or {}
+                if delta.get("stop_reason"):
+                    stop_reason = str(delta["stop_reason"])
+                if u.get("output_tokens"):
+                    usage["output"] = int(u["output_tokens"])
+
+        fallback = _post_stream(
+            self.base_url + "/v1/messages",
+            dict(self._anthropic_body(system, messages, tools), stream=True),
+            {"x-api-key": self.key or "", "anthropic-version": "2023-06-01"},
+            on_sse,
+            should_stop=should_stop,
+        )
+        if fallback is not None:
+            return _emit_reply(self._parse_anthropic_response(fallback), on_text, on_reasoning)
+        calls = [
+            Call(b["id"], b["name"], _parse_json_args("".join(b["json_parts"]).strip(), b["input"]))
+            for idx in sorted(blocks)
+            for b in [blocks[idx]]
+            if b.get("type") == "tool_use"
+        ]
+        return Reply(
+            "".join(text_parts),
+            calls,
+            usage,
+            {"stop_reason": stop_reason},
+            "".join(think_parts) or None,
+        )
+
+    def _openai_body(
+        self, system: str, messages: list[dict[str, Any]], tools: list[Tool]
+    ) -> dict[str, Any]:
         out: list[dict[str, Any]] = [{"role": "system", "content": system}]
         for m in messages:
             if m["role"] == "user":
-                out.append({"role": "user", "content": m["content"]})
+                out.append(_user_msg(m, "openai"))
             elif m["role"] == "assistant":
                 msg: dict[str, Any] = {"role": "assistant", "content": m["text"] or None}
                 if m["calls"]:
@@ -613,56 +766,172 @@ class Model:
                         }
                         for c in m["calls"]
                     ]
-                if m.get("reasoning"):  # DeepSeek's thinking, sent back
+                if m.get("reasoning"):
                     msg["reasoning_content"] = m["reasoning"]
                 out.append(msg)
             else:
+                images: list[Any] = []
                 for r in m["results"]:
                     out.append({"role": "tool", "tool_call_id": r["id"], "content": r["text"]})
-        body: dict[str, Any] = {
+                    images += r.get("images") or []
+                if images:
+                    out.append(
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": "The figure(s) the tool returned:"},
+                                *_img_blocks(images, "openai"),
+                            ],
+                        }
+                    )
+        return {
             "model": self.model,
             "messages": out,
             "max_tokens": self.max_tokens,
-            "tools": [
+            **(
                 {
-                    "type": "function",
-                    "function": {
-                        "name": t.name,
-                        "description": t.description,
-                        "parameters": t.schema,
-                    },
+                    "tools": [
+                        {
+                            "type": "function",
+                            "function": {
+                                "name": t.name,
+                                "description": t.description,
+                                "parameters": t.schema,
+                            },
+                        }
+                        for t in tools
+                    ]
                 }
-                for t in tools
-            ],
+                if tools
+                else {}
+            ),
+            **({"temperature": self.temperature} if self.temperature is not None else {}),
+            **({"reasoning_effort": self.effort} if self.effort else {}),
         }
-        if self.temperature is not None:
-            body["temperature"] = self.temperature
-        if self.effort:
-            body["reasoning_effort"] = self.effort
-        headers = {"Authorization": "Bearer " + self.key} if self.key else {}
-        r = _post(self.base_url + "/chat/completions", body, headers)
-        msg = r["choices"][0]["message"]
-        calls = []
-        for c in msg.get("tool_calls") or []:
-            try:
-                args = json.loads(c["function"].get("arguments") or "{}")
-            except json.JSONDecodeError:
-                args = {"_unparsed": c["function"].get("arguments")}
-            calls.append(Call(c["id"], c["function"]["name"], args))
-        u = r.get("usage") or {}
+
+    @staticmethod
+    def _parse_openai_response(r: dict[str, Any]) -> Reply:
+        msg, u = r["choices"][0]["message"], r.get("usage") or {}
+        calls = [
+            Call(
+                c["id"],
+                c["function"]["name"],
+                _parse_json_args(c["function"].get("arguments") or ""),
+            )
+            for c in msg.get("tool_calls") or []
+        ]
         return Reply(
             msg.get("content") or "",
             calls,
             {"input": u.get("prompt_tokens", 0), "output": u.get("completion_tokens", 0)},
             r,
-            reasoning=msg.get("reasoning_content"),
+            msg.get("reasoning_content") or msg.get("reasoning"),
         )
+
+    def _openai(self, system: str, messages: list[dict[str, Any]], tools: list[Tool]) -> Reply:
+        return self._parse_openai_response(
+            _post(
+                self.base_url + "/chat/completions",
+                self._openai_body(system, messages, tools),
+                {"Authorization": "Bearer " + self.key} if self.key else {},
+            )
+        )
+
+    def _openai_stream(
+        self,
+        system: str,
+        messages: list[dict[str, Any]],
+        tools: list[Tool],
+        *,
+        on_text: Callable[[str], None] | None,
+        on_reasoning: Callable[[str], None] | None,
+        should_stop: Callable[[], bool] | None,
+    ) -> Reply:
+        base_body, headers, url = (
+            self._openai_body(system, messages, tools),
+            ({"Authorization": "Bearer " + self.key} if self.key else {}),
+            self.base_url + "/chat/completions",
+        )
+
+        def run_once(include_usage: bool) -> Reply:
+            body = dict(
+                base_body,
+                stream=True,
+                **({"stream_options": {"include_usage": True}} if include_usage else {}),
+            )
+            call_acc: dict[int, dict[str, Any]]
+            text_parts, think_parts, call_acc, usage, finish_reason = (
+                [],
+                [],
+                {},
+                {"input": 0, "output": 0},
+                "",
+            )
+
+            def on_sse(_ev: str, obj: dict[str, Any]) -> None:
+                nonlocal finish_reason
+                if isinstance(u := obj.get("usage"), dict):
+                    usage["input"], usage["output"] = (
+                        int(u.get("prompt_tokens", usage["input"]) or 0),
+                        int(u.get("completion_tokens", usage["output"]) or 0),
+                    )
+                if not isinstance(choices := obj.get("choices"), list) or not choices:
+                    return
+                ch = choices[0] if isinstance(choices[0], dict) else {}
+                if ch.get("finish_reason"):
+                    finish_reason = str(ch["finish_reason"])
+                if not isinstance(delta := ch.get("delta") or {}, dict):
+                    return
+                if rc := (delta.get("reasoning_content") or delta.get("reasoning")):
+                    think_parts.append(chunk := str(rc))
+                    if on_reasoning is not None:
+                        on_reasoning(chunk)
+                if content := delta.get("content"):
+                    text_parts.append(chunk := str(content))
+                    if on_text is not None:
+                        on_text(chunk)
+                for tc in delta.get("tool_calls") or []:
+                    if isinstance(tc, dict):
+                        slot = call_acc.setdefault(
+                            int(tc.get("index", len(call_acc))), {"id": "", "name": "", "args": []}
+                        )
+                        if tc.get("id"):
+                            slot["id"] = str(tc["id"])
+                        fn = tc.get("function") or {}
+                        if fn.get("name"):
+                            slot["name"] += str(fn["name"])
+                        if fn.get("arguments"):
+                            slot["args"].append(str(fn["arguments"]))
+
+            fallback = _post_stream(url, body, headers, on_sse, should_stop=should_stop)
+            if fallback is not None:
+                return _emit_reply(self._parse_openai_response(fallback), on_text, on_reasoning)
+            calls = [
+                Call(
+                    slot["id"] or f"call_{idx}",
+                    slot["name"],
+                    _parse_json_args("".join(slot["args"])),
+                )
+                for idx in sorted(call_acc)
+                for slot in [call_acc[idx]]
+            ]
+            return Reply(
+                "".join(text_parts),
+                calls,
+                usage,
+                {"choices": [{"finish_reason": finish_reason}]},
+                "".join(think_parts) or None,
+            )
+
+        try:
+            return run_once(include_usage=True)
+        except RuntimeError as exc:
+            if "HTTP 400" in str(exc) and "stream_options" in str(exc):
+                return run_once(include_usage=False)
+            raise
 
 
 class FakeModel:
-    """A scripted policy, ``policy(messages, tools) -> Reply``: free and the same
-    every time, for tests."""
-
     def __init__(
         self, policy: Callable[[list[dict[str, Any]], list[Tool]], Reply], name: str = "fake"
     ) -> None:
@@ -674,27 +943,15 @@ class FakeModel:
 
 @dataclass
 class ContextPolicy:
-    """What the model's payload carries of the older rounds.
-
-    A long chat otherwise carries every full reading to every round -- the largest
-    thing it spends. Rounds older than *keep* have their tool results folded to a
-    head line of 160 characters (a fresh reading is one call of the same tool away)
-    and their reasoning left out; the latest whole, unfailed result of each *pinned*
-    reading stays whole however old, the evidence the set-up, the fit and the
-    interpretation stand on. The messages themselves keep every full reading; only
-    the payload the model gets is shaped.
-    """
+    """Fold older tool readings and omit superseded epochs while keeping pinned evidence."""
 
     FOLDED = " ... [the head of an earlier reading; call the same tool once more for the whole]"
-
     keep: int = 2
     pinned: tuple[str, ...] = ()
+    reset_on_tools: tuple[str, ...] = ()
 
     def prepare(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """*messages* as the next call gets it: the older rounds shaped as the policy
-        says, the rest as they stand."""
-        kept: int | None = None
-        rounds = 0
+        kept, rounds = None, 0
         for i in range(len(messages) - 1, -1, -1):
             if messages[i]["role"] == "assistant":
                 rounds += 1
@@ -703,47 +960,58 @@ class ContextPolicy:
                     break
         if kept is None:
             return messages
-        pinned_ids = self._pinned_ids(messages) if self.pinned else set()
-        out: list[dict[str, Any]] = []
+        pinned_ids, out = self._pinned_ids(messages) if self.pinned else set(), []
         for pos, m in enumerate(messages):
             if pos >= kept:
                 out.append(m)
             elif m["role"] == "assistant":
                 out.append({k: v for k, v in m.items() if k != "reasoning"})
             elif m["role"] == "tool":
-                results = []
+                res = []
                 for r in m.get("results", []):
-                    r = dict(r)
-                    t = r.get("text") or ""
+                    r, t = dict(r), r.get("text") or ""
                     if len(t) > len(self.FOLDED) + 60 and r.get("id") not in pinned_ids:
                         r["text"] = t[:160].rstrip() + self.FOLDED
-                    results.append(r)
-                out.append({"role": "tool", "results": results})
+                    if r.get("images"):
+                        r["images"] = []
+                    res.append(r)
+                out.append({"role": "tool", "results": res})
+            elif m["role"] == "user" and m.get("images"):
+                trimmed = dict(m)
+                n_img = len(trimmed.pop("images"))
+                trimmed["content"] = (
+                    str(trimmed.get("content") or "")
+                    + f"\n[{n_img} earlier attached image(s) omitted]"
+                )
+                out.append(trimmed)
             else:
                 out.append(dict(m))
         return out
 
     def _pinned_ids(self, messages: list[dict[str, Any]]) -> set[str]:
-        """The ids of the results kept whole however old: the latest of each pinned
-        reading, the one that did not fail."""
-        name_of: dict[str, str] = {}
-        for m in messages:
-            if m["role"] == "assistant":
-                for c in m.get("calls") or []:
-                    cid = c.get("id") if isinstance(c, dict) else getattr(c, "id", None)
-                    name = c.get("name") if isinstance(c, dict) else getattr(c, "name", "")
-                    name_of[str(cid)] = str(name)
-        latest: dict[str, str] = {}
+        name_of = {
+            str(c.get("id") if isinstance(c, dict) else getattr(c, "id", None)): str(
+                c.get("name") if isinstance(c, dict) else getattr(c, "name", "")
+            )
+            for m in messages
+            if m["role"] == "assistant"
+            for c in m.get("calls") or []
+        }
+        latest: dict[str, Any]
+        reset_set, latest = set(self.reset_on_tools), {}
         for m in messages:
             if m["role"] == "tool":
                 for r in m.get("results", []):
-                    name = name_of.get(str(r.get("id")))
-                    if name in self.pinned and not r.get("error"):
-                        latest[name] = str(r["id"])
+                    if r.get("error"):
+                        continue
+                    rid, name = str(r.get("id")), name_of.get(str(r.get("id")))
+                    if name in reset_set:
+                        latest = {k: v for k, v in latest.items() if k == "inspect_data"}
+                    if name in self.pinned:
+                        latest[name] = rid
         return set(latest.values())
 
 
-#: What the payload keeps whole: the readings an analysis stands on.
 DEFAULT_CONTEXT = ContextPolicy(
     pinned=("inspect_data", "model_fit", "normalised", "decomposition", "results")
 )
@@ -751,9 +1019,6 @@ DEFAULT_CONTEXT = ContextPolicy(
 
 @dataclass
 class Turn:
-    """What one message of the user's came to: the events, the tokens spent and
-    why the model stopped."""
-
     events: list[dict[str, Any]] = field(default_factory=list)
     usage: dict[str, int] = field(default_factory=lambda: {"input": 0, "output": 0})
     stopped: str = ""
@@ -770,20 +1035,7 @@ def converse(
     stop: threading.Event | None = None,
     context: ContextPolicy | None = DEFAULT_CONTEXT,
 ) -> Turn:
-    """Carry the conversation in *messages* on until the model answers without a
-    tool call, *stop* is set, or *max_turns* model calls have been made.
-
-    *messages* is extended in place: the model's turns and the tools' results
-    are appended to it, so the next message of the user's continues it. Each
-    event -- ``{"type": "model", "text", "calls"}`` or ``{"type": "tool", "name",
-    "arguments", "output", "error"}`` -- is passed to *on_event* as it happens.
-
-    *context* shapes what the model is sent of the older rounds (see
-    :class:`ContextPolicy`; the default folds them, ``None`` sends all); *messages*
-    itself keeps every full reading.
-    """
-    turn = Turn()
-    by_name = {t.name: t for t in tools}
+    turn, by_name = Turn(), {t.name: t for t in tools}
 
     def event(e: dict[str, Any]) -> None:
         turn.events.append(e)
@@ -794,8 +1046,7 @@ def converse(
         if stop is not None and stop.is_set():
             turn.stopped = "stopped"
             return turn
-        payload = context.prepare(messages) if context else messages
-        reply = model.chat(system, payload, tools)
+        reply = model.chat(system, context.prepare(messages) if context else messages, tools)
         for k in ("input", "output"):
             turn.usage[k] += int(reply.usage.get(k, 0) or 0)
         event(
@@ -818,8 +1069,7 @@ def converse(
             return turn
         results = []
         for c in reply.calls:
-            t = by_name.get(c.name)
-            error = False
+            t, error = by_name.get(c.name), False
             if stop is not None and stop.is_set():
                 text, error = "stopped by the user before this call ran", True
             elif t is None:
@@ -827,7 +1077,7 @@ def converse(
             else:
                 try:
                     text = str(t.fn(**c.arguments))
-                except Exception as exc:  # noqa: BLE001 -- told to the model
+                except Exception as exc:  # noqa: BLE001
                     text, error = f"{type(exc).__name__}: {exc}", True
             event(
                 {
@@ -841,6 +1091,5 @@ def converse(
             results.append({"id": c.id, "text": text, "error": error})
         messages.append({"role": "tool", "results": results})
     turn.stopped = "turns"
-    # Every provider wants the turns to alternate: the model has the last word.
     messages.append({"role": "assistant", "text": "(stopped: too many steps)", "calls": []})
     return turn

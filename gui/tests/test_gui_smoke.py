@@ -37,6 +37,36 @@ def _no_map_tiles(monkeypatch):
     monkeypatch.setattr(_basemap, "tile_mosaic", lambda *args, **kwargs: None)
 
 
+def test_a_loaded_table_ticks_meteorology_under_its_longer_names(qapp):
+    import pandas as pd
+    from PySide6.QtCore import Qt
+
+    from normet_r_gui.main_window import MainWindow
+
+    frame = pd.DataFrame({"date": pd.date_range("2023-01-01", periods=48, freq="h")})
+    for name in ("count", "NO2", "ws", "atmos_pres", "air_temp", "temp_era5", "species"):
+        frame[name] = range(48)
+
+    win = MainWindow()
+    try:
+        win._ingest(frame, "names")
+        ticked = [
+            win.feature_list.item(i).text()
+            for i in range(win.feature_list.count())
+            if win.feature_list.item(i).checkState() == Qt.CheckState.Checked
+        ]
+        assert win.target_combo.currentText() == "NO2"
+        assert ticked == ["ws", "atmos_pres", "air_temp", "temp_era5"]
+        win._check_met_only()
+        assert [
+            win.feature_list.item(i).text()
+            for i in range(win.feature_list.count())
+            if win.feature_list.item(i).checkState() == Qt.CheckState.Checked
+        ] == ticked
+    finally:
+        win.close()
+
+
 def test_main_window_example_flow(qapp):
     from normet_r_gui.main_window import MainWindow
 
@@ -1067,3 +1097,434 @@ def test_the_report_language_is_chosen_where_the_report_is_exported(qapp, monkey
             prefs.remove("report_language")
         else:
             prefs.setValue("report_language", kept)
+
+
+def test_synthetic_example_wd_is_compass_bearing():
+    import numpy as np
+
+    from normet_r_gui._examples import make_deweather_example
+    from normet_r_gui.polar_window import wind_columns
+
+    df = make_deweather_example(n_days=14)
+    derived, _, _ = wind_columns(df[["PM2.5", "u10", "v10"]].copy())
+    assert np.allclose(df["wd"].to_numpy(), derived["wd"].to_numpy(), atol=1e-12)
+
+
+def test_multiscale_and_rolling_use_own_samples_and_forward_n_cores(qapp, monkeypatch):
+    import pandas as pd
+
+    from normet_r_gui.main_window import MainWindow
+
+    win = MainWindow()
+    try:
+        win.df_prep = pd.DataFrame(
+            {"date": pd.date_range("2020-01-01", periods=10, freq="h"), "value": 1.0}
+        )
+        win.model = object()
+        win.trained_features = ["ws", "wd"]
+        win.results["normalise"] = pd.DataFrame({"normalised": [1.0] * 10})
+
+        win.ms_samples.setValue(123)
+        assert win.get_config()["ms_samples"] == 123
+        win.apply_config({"ms_samples": 234})
+        assert win.ms_samples.value() == 234
+
+        win.norm_cores.setValue(5)
+        win.roll_samples.setValue(777)
+        win.ms_samples.setValue(123)
+
+        submitted = []
+
+        def fake_submit(label, fn, on_done, on_err, *args, **kwargs):
+            submitted.append((label, kwargs))
+            return True
+
+        monkeypatch.setattr(win.runner, "submit", fake_submit)
+        win._run_multiscale()
+        win._run_rolling()
+
+        assert submitted[0][0] == "multi-scale decomposition"
+        assert submitted[0][1]["n_samples"] == 123
+        assert submitted[0][1]["n_cores"] == 5
+        assert submitted[1][0] == "rolling"
+        assert submitted[1][1]["n_samples"] == 777
+        assert submitted[1][1]["n_cores"] == 5
+    finally:
+        win.close()
+
+
+def test_world_model_engine_returns_a_normalised_frame(qapp, monkeypatch):
+    """The Normalise page offers the latent engine, and it hands back observed/normalised."""
+    import numpy as np
+    import pandas as pd
+
+    from normet_r_gui.main_window import MainWindow
+
+    win = MainWindow()
+    try:
+        assert win.norm_engine.findText("world_model") >= 0
+        rng = np.random.default_rng(5)
+        n = 24 * 12
+        idx = pd.date_range("2023-01-01", periods=n, freq="h")
+        t = np.arange(n, dtype=float)
+        ws = np.clip(3.0 + np.sin(2 * np.pi * t / 24) + rng.normal(0, 0.3, n), 0.3, 10.0)
+        blh = np.clip(
+            600 + 200 * np.sin(2 * np.pi * (t - 6) / 24) + rng.normal(0, 20, n), 100, 1500
+        )
+        frame = pd.DataFrame(
+            {
+                "date": idx,
+                "NO2": np.maximum(1, 40 + 25 * np.exp(-ws / 3.0) + rng.normal(0, 0.5, n)),
+                "ws": ws,
+                "blh": blh,
+            }
+        )
+        win.df_raw = frame
+        win.df_prep = frame
+        win.model = object()
+        win.trained_features = ["ws", "blh"]
+        win.norm_engine.setCurrentText("world_model")
+        win.target_combo.clear()
+        win.target_combo.addItem("NO2")
+        win.target_combo.setCurrentText("NO2")
+        win.norm_samples.setValue(5)
+
+        monkeypatch.setattr(win, "_check_model", lambda: True)
+        monkeypatch.setattr(win, "_selected_norm_vars", lambda: ["ws", "blh"])
+
+        captured: dict = {}
+
+        def fake_submit(label, fn, on_done, on_err, *args, **kwargs):
+            captured["label"] = label
+            captured["frame"] = fn(*args, **kwargs)
+            return True
+
+        monkeypatch.setattr(win.runner, "submit", fake_submit)
+        win._run_normalise()
+
+        assert captured["label"] == "normalise (world model)"
+        out = captured["frame"]
+        assert {"observed", "normalised"} <= set(out.columns)
+        assert len(out) == n
+    finally:
+        win.close()
+
+
+def _dated_frame(n: int = 24 * 20):
+    """A record with the columns the latent and diagnostic paths read."""
+    import numpy as np
+    import pandas as pd
+
+    rng = np.random.default_rng(17)
+    idx = pd.date_range("2023-01-01", periods=n, freq="h")
+    t = np.arange(n, dtype=float)
+    ws = np.clip(3.0 + np.sin(2 * np.pi * t / 24) + rng.normal(0, 0.4, n), 0.3, 11.0)
+    blh = np.clip(600 + 200 * np.sin(2 * np.pi * (t - 6) / 24) + rng.normal(0, 30, n), 100, 1700)
+    value = np.maximum(1.0, 45 + 30 * np.exp(-ws / 3.0) + rng.normal(0, 0.6, n))
+    return pd.DataFrame({"date": idx, "value": value, "ws": ws, "blh": blh})
+
+
+def test_events_offers_the_latent_method_and_dispatches_it(qapp, monkeypatch):
+    """`jepa` is a method of the Events tab, and it is given the meteorology."""
+    from normet_r_gui._run_analyse import jepa_events_call
+    from normet_r_gui.main_window import MainWindow
+
+    win = MainWindow()
+    try:
+        assert win.events_method.findText("jepa") >= 0
+        frame = _dated_frame()
+        win.df_prep = frame
+        win.model = object()
+        win.trained_features = ["ws", "blh"]
+        win.events_series.setCurrentText("observed target")
+        win.events_method.setCurrentText("jepa")
+
+        captured = {}
+
+        def fake_submit(label, fn, on_done, on_err, *args, **kwargs):
+            captured.update(label=label, fn=fn, args=args, kwargs=kwargs)
+            return True
+
+        monkeypatch.setattr(win.runner, "submit", fake_submit)
+        win._run_events()
+        assert captured["label"] == "events (jepa)"
+        assert captured["fn"] is jepa_events_call
+        assert list(captured["args"][2]) == ["ws", "blh"]
+
+        # Without the covariates the run is refused, not started on nothing.
+        win.trained_features = []
+        captured.clear()
+        win._run_events()
+        assert captured == {}
+    finally:
+        win.close()
+
+
+def test_file_menu_checks_the_separability_certificate(qapp, monkeypatch):
+    """File → Check separability runs the audit on the normalised series."""
+    import numpy as np
+    import pandas as pd
+
+    from normet_r_gui import _run_analyse
+    from normet_r_gui.main_window import MainWindow
+
+    win = MainWindow()
+    try:
+        frame = _dated_frame()
+        win.df_prep = frame
+        win.df_raw = frame
+        win.model = object()
+        win.trained_features = ["ws", "blh"]
+        indexed = frame.set_index("date")
+        win.results["normalise"] = pd.DataFrame(
+            {
+                "observed": indexed["value"],
+                "normalised": indexed["value"] - 1.5,
+                "factual": indexed["value"] - 1.2,
+            }
+        )
+
+        captured = {}
+
+        def fake_submit(label, fn, on_done, on_err, *args, **kwargs):
+            captured.update(label=label, fn=fn, args=args, kwargs=kwargs)
+            return True
+
+        monkeypatch.setattr(win.runner, "submit", fake_submit)
+        win._run_separability()
+        assert captured["label"] == "separability check"
+        assert captured["fn"] is _run_analyse.separability_call
+
+        diag = captured["fn"](*captured["args"], **captured["kwargs"])
+        assert np.isfinite(diag.wrf_linear)
+        text = _run_analyse.separability_report(diag, "en")
+        assert "Weather removed" in text
+        assert "Counterfactual separability" in text
+        zh = _run_analyse.separability_report(diag, "zh")
+        assert "气象去除比" in zh and "反事实可分离性" in zh
+
+        # The File menu entry exists, in the analyst's own words.
+        labels: list[str] = []
+        for top in win.menuBar().actions():
+            sub = top.menu()
+            if sub is None:
+                continue
+            for act in sub.actions():
+                try:  # a rebuilt submenu (Open Recent) lets its action go
+                    labels.append(act.text())
+                except RuntimeError:
+                    continue
+        assert any("separability" in label.lower() for label in labels)
+    finally:
+        win.close()
+
+
+def test_scm_studio_offers_the_latent_backend(qapp):
+    """`jepa` is a backend of SCM Studio, and it is the covariates it needs."""
+    from normet_r_gui.main_window import MainWindow
+    from normet_r_gui.scm_window import BACKEND_TIPS
+
+    win = MainWindow()
+    try:
+        assert "jepa" in BACKEND_TIPS
+        win.open_scm_example()
+        studio = win._scm_window
+        try:
+            names = [studio.backend_combo.itemText(i) for i in range(studio.backend_combo.count())]
+            assert "jepa" in names
+            studio.backend_combo.setCurrentText("jepa")
+            studio._backend_changed("jepa")
+            assert studio.scm_covariates.isEnabled()
+            assert not studio.deweather_method_combo.isEnabled()
+            studio.backend_combo.setCurrentText("deweathered")
+            studio._backend_changed("deweathered")
+            assert studio.scm_covariates.isEnabled()
+        finally:
+            studio.close()
+    finally:
+        win.close()
+
+
+def test_benchmark_scores_with_the_shuffle_control(qapp, monkeypatch):
+    """Scoring offers the shuffle control and passes it, rather than silently using it."""
+    import numpy as np
+    import pandas as pd
+    from PySide6.QtWidgets import QMessageBox
+
+    from normet_r_gui.nm.eval import benchmarks as bench_module
+    from normet_r_gui.nm.eval.benchmarks import make_synthetic_benchmark
+    from normet_r_gui import _panel_inputs
+    from normet_r_gui.main_window import MainWindow
+
+    win = MainWindow()
+    try:
+        bench = make_synthetic_benchmark("F6_interaction_dial", n_days=60, seed=3)
+        win._benchmark = bench
+        win.results["normalise"] = pd.DataFrame(
+            {
+                "date": pd.date_range("2023-01-01", periods=len(bench.df), freq="h"),
+                "observed": np.asarray(bench.df[bench.target], dtype=float),
+                "normalised": np.asarray(bench.df[bench.target], dtype=float),
+            }
+        )
+        seen = {}
+
+        def fake_scores(benchmark, result, **kwargs):
+            seen.update(kwargs)
+            return {"nrmse": 0.1, "bias": 0.0}
+
+        # The method imports the scorer itself, so the module it comes from is patched.
+        monkeypatch.setattr(bench_module, "evaluate_benchmark", fake_scores)
+        monkeypatch.setattr(
+            _panel_inputs.QMessageBox,
+            "question",
+            lambda *a, **k: QMessageBox.StandardButton.Yes,
+        )
+        monkeypatch.setattr(_panel_inputs.QMessageBox, "information", lambda *a, **k: None)
+        win.score_benchmark()
+        assert seen.get("shuffle_control") is True
+        assert seen.get("col") == "normalised"
+    finally:
+        win.close()
+
+
+def test_network_studio_fits_a_pooled_table(qapp, monkeypatch):
+    """Analysis → Network Studio: map the columns, fit, read the regional split."""
+    import numpy as np
+    import pandas as pd
+
+    from normet_r_gui.main_window import MainWindow
+    from normet_r_gui.network_window import network_call, site_shares
+
+    win = MainWindow()
+    try:
+        win.open_network_studio()
+        studio = win._network_window
+        try:
+            rng = np.random.default_rng(4)
+            n = 24 * 30
+            idx = pd.date_range("2023-01-01", periods=n, freq="h")
+            t = np.arange(n, dtype=float)
+            ws = np.clip(3 + np.sin(2 * np.pi * t / 24) + rng.normal(0, 0.3, n), 0.3, 10)
+            blh = np.clip(
+                600 + 200 * np.sin(2 * np.pi * (t - 6) / 24) + rng.normal(0, 25, n), 100, 1600
+            )
+            dilution = 25 * np.exp(-ws / 3)
+            rows = []
+            for i, site in enumerate(["A", "B", "C"]):
+                y = np.maximum(1.0, 20 + 3 * i + 0.6 * dilution + rng.normal(0, 0.5, n))
+                rows.append(
+                    pd.DataFrame({"date": idx, "site": site, "value": y, "ws": ws, "blh": blh})
+                )
+            panel = pd.concat(rows, ignore_index=True)
+
+            studio._ingest(panel, "<test>")
+            assert studio.unit_col.currentText() == "site"
+            assert studio.value_col.currentText() == "value"
+            checked = [
+                studio.met_list.item(i).text()
+                for i in range(studio.met_list.count())
+                if studio.met_list.item(i).checkState().value == 2
+            ]
+            assert set(checked) == {"ws", "blh"}
+            assert studio.run_btn.isEnabled()
+
+            captured = {}
+
+            def fake_submit(label, fn, on_done, on_err, *args, **kwargs):
+                captured.update(label=label, fn=fn, args=args, kwargs=kwargs)
+                return True
+
+            monkeypatch.setattr(studio.runner, "submit", fake_submit)
+            studio.samples_spin.setValue(5)
+            studio._run_fit()
+            assert captured["label"] == "network world model"
+            dec = captured["fn"](*captured["args"], **captured["kwargs"])
+            shares = site_shares(dec)
+            assert set(shares["site"]) == {"A", "B", "C"}
+            assert ((shares["regional_share"] >= 0) & (shares["regional_share"] <= 1)).all()
+            studio._fit_done(dec)
+            assert studio.export_btn.isEnabled()
+
+            # The menu entry exists.
+            labels = []
+            for top in win.menuBar().actions():
+                sub = top.menu()
+                if sub is None:
+                    continue
+                for act in sub.actions():
+                    try:
+                        labels.append(act.text())
+                    except RuntimeError:
+                        continue
+            assert any("network studio" in label.lower() for label in labels)
+        finally:
+            studio.close()
+    finally:
+        win.close()
+
+
+def test_empty_state_cards_and_assistant_never_clip(qapp):
+    """Empty-state cards, welcome prompt cards, and SCM Studio stay unclipped when no data is loaded."""
+    from PySide6 import QtWidgets as Qw
+
+    from normet_r_gui import uilang
+    from normet_r_gui.main_window import MainWindow
+    from normet_r_gui.scm_window import SCMWindow
+
+    uilang.install(qapp)
+    win = MainWindow()
+    try:
+        win.resize(1380, 920)
+        win.show()
+        qapp.processEvents()
+
+        def _assert_no_label_clip(root: Qw.QWidget, where: str) -> None:
+            for lbl in root.findChildren(Qw.QLabel):
+                if not lbl.isVisible() or not lbl.text().strip():
+                    continue
+                w, h = lbl.width(), lbl.height()
+                if w <= 0 or h <= 0:
+                    continue
+                need = lbl.heightForWidth(w) if lbl.wordWrap() else lbl.sizeHint().height()
+                assert need <= h + 2, (
+                    f"{where}: {lbl.objectName()!r} clipped ({h} < {need}) for {lbl.text()!r}"
+                )
+
+        for lang in ("en", "zh"):
+            uilang.set_language(lang)
+            qapp.processEvents()
+            for i in range(win.tabs.count()):
+                win.tabs.setCurrentIndex(i)
+                qapp.processEvents()
+                _assert_no_label_clip(win.tabs.currentWidget(), f"{lang}:tab:{i}")
+        uilang.set_language("en")
+        qapp.processEvents()
+
+        scm = SCMWindow(win)
+        try:
+            scm.resize(1100, 760)
+            scm.show()
+            qapp.processEvents()
+            for i in range(scm.tabs.count()):
+                scm.tabs.setCurrentIndex(i)
+                qapp.processEvents()
+                _assert_no_label_clip(scm.tabs.currentWidget(), f"scm:tab:{i}")
+        finally:
+            scm.close()
+
+        win.assistant_btn.click()
+        qapp.processEvents()
+        docks = [d for d in win.findChildren(Qw.QDockWidget) if d.isVisible()]
+        assert docks, "Assistant dock did not open"
+        dock = docks[0]
+        _assert_no_label_clip(dock, "assistant_dock")
+        visible_cards = [
+            f
+            for f in dock._welcome.findChildren(Qw.QFrame)
+            if f.objectName() == "welcome_card" and f.isVisible()
+        ]
+        assert len(visible_cards) == len(dock._welcome.cards)
+    finally:
+        uilang.set_language("en")
+        win.close()

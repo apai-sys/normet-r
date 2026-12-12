@@ -169,7 +169,7 @@ R 脚本，原样重跑（第~\ref{sec:commandlog}~节）。窗口就是 normet-
   \item 命令日志：每个操作都写成能重复它的调用；带溯源信息的 HTML 报告；按期刊栏宽
         排版的图。
   \item 助手：一个在窗口里工作的语言模型，提议目标变量和预测变量，陪你解读结果；
-        另有一个 MCP 服务器，把 29 个 \nm{} 工具开放给任何 Model Context Protocol
+        另有一个 MCP 服务器，把 44 个 \nm{} 工具开放给任何 Model Context Protocol
         客户端。
 \end{itemize}
 
@@ -317,6 +317,16 @@ LightGBM 的搜索带有种子，且两种搜索都以次数而非时间为界�
 300 次绰绰有余；单个小时的噪声大些。\code{nm\_normalise\_auto} 替你定 $N$：每次加 100 次，
 直到连续三次检查都有 95\,\% 的时刻蒙特卡洛相对标准误低于 3\,\%，或到 5000 次为止（到顶时
 会警告）。
+
+\paragraph{确定性快轨（默认）。}在默认 \code{method = "auto"} 且未开启蒙特卡洛专属选项
+（如 \code{return\_mc\_se}、\code{control\_variates}、\code{block\_hours}、
+\code{stratify\_by}）时，\code{nm\_normalise} 与 \code{nm\_do\_all} 会走确定性分层求积快轨：
+按敏感度序将天气池按固定尾部加密密度切分为 \code{n\_strata} 层（默认 \textbf{160}，呈 35/91/34
+分布），在每层质量中点预测并附带零额外开销的一阶均值修正，既消除蒙特卡洛抽样方差，又让均值
+在不同分层数间达到机器精度一致。开启 \code{return\_discretisation\_band = TRUE} 可输出
+\code{discretisation\_band} 敏感度诊断列（非正式误差界，从 40 加密到 160 时约减半）。
+需要传统随机抽样可传 \code{method = "mc"}；多物种联合拟合与去气象化可使用
+\code{nm\_fit\_world\_model()} 与 \code{nm\_wm\_normalise()}。
 
 \paragraph{参考池。}\code{resample\_df} 从另一张表里抽天气——例如用 2019 年的天气，问 2020 年
 在 2019 年那样的气象下会是什么样子。\code{conditional\_on}（\code{nm\_normalise\_ext} 的参数）把池限制在满足条件的行上——一个
@@ -542,9 +552,12 @@ $\sum_i I_{ii} + \sum_{i<j} I_{ij} = \text{met\_explained}$。不需要额外的
         的结果会在这里现形。
   \item[自助法区间] 在供体的随机子集上（默认 80\,\%）重复拟合 $B$ 次，可选对干预前时段
         做分块重采样。
-  \item[保形区间] \code{nm\_conformal\_effect\_interval} 给出干预后平均效应的有限样本区间
-        （Chernozhukov、W\"uthrich 和 Zhu，2021）；\code{nm\_rmspe\_ratio\_test} 给出 Abadie
-        的干预后/干预前 RMSPE 比值检验。
+  \item[保形区间] \code{nm\_conformal\_effect\_interval} 用 Newey--West HAC 标准误构造
+        Student-$t$ 区间（强自相关逐时序列的 HAC 估计可选 \code{bandwidth = "andrews"}）；
+        \code{nm\_conformal\_inference} 按 Chernozhukov、W\"uthrich 和 Zhu（2021）在全时段
+        对称重拟合并反转出包含点估计的连通接受区间（附 \code{ci\_connected} 标记）；
+        \code{nm\_rmspe\_ratio\_test} 给出 Abadie 的 RMSPE 比值检验，
+        \code{nm\_transport\_adjusted\_scm} 会剔除缺失暴露时间戳而不补零填充。
 \end{description}
 
 \subsection{交错采用}\label{sec:scmstaggered}
@@ -612,6 +625,70 @@ $\sum_i I_{ii} + \sum_{i<j} I_{ij} = \text{met\_explained}$。不需要额外的
 站点重置，行按站点再按日期排序。不给的话整张表被当作一条记录，一个站点的气团会串进
 下一个站点的特征。衰减按实际经过的小时计算，逐时、逐日和不规则的记录因此共享同一个
 物理核。
+
+\section{反事实可分离性与事后对照}\label{sec:separability}
+去气象化能做到多好，取决于它背后的反事实，而这一点读拟合本身是看不出来的。
+\code{nm\_counterfactual\_separability\_audit} 问的是一个更窄、可检验的问题：事实侧的残差里
+是否还留着反事实可以复用的结构？
+\begin{itemize}\nosep
+  \item \emph{残差修正得分}（RC 得分）——用动作回归残差、样本外能拿到的 $R^2$，即附录~I
+        式~66 的那个量；
+  \item 原始坐标与 $\log(1+x)$ 坐标下的\emph{交互下界}，同一界的一维 Wasserstein-2 形式，
+        以及连续\emph{移位幂}扫描（给出交互最弱的坐标）；
+  \item 下限与上限的\emph{饱和率}，以及审计推荐的坐标；
+  \item RC 得分的移动块自助 95\,\% 上界、按时间顺序的\emph{最后一块}得分，以及残差中不
+        持续部分的占比；
+  \item 得分与交互下界按特征的归因。
+\end{itemize}
+只要事实序列在，\code{nm\_diagnose\_normalisation} 就会跑这套审计，并在得分、交互下界或饱和
+率说明反事实偏弱时给出警告。
+
+事后对照问的是另一半问题：这段事件若换到另一段时期的气象下会是什么样？
+\code{nm\_hindsight\_episode\_counterfactual} 对指定事件给出答案；
+\code{nm\_harmonic\_evaluate}（配合 \code{nm\_harmonic\_counterfactual}）支持
+\code{residual\_carryover}（由持续性门槛控制的 AR(1) 项）与前期可分离性检查，当前期已出现
+同样结构时，后期残差就不会被算到干预头上。
+
+基准侧同理：\code{F6\_interaction\_dial} 把已知的气象—排放交互从可分离调到强交互，
+\code{nm\_benchmark\_interaction\_diagnostics} 在这条标尺上给方法打分；
+\code{nm\_evaluate\_benchmark} 报告 \code{cf\_r2}（反事实的拟合）、\code{factual\_copy\_r2}
+（事实序列有多少只是被照抄）以及可选的 \code{shuffle\_control}。审计给出的是\emph{可复用}
+结构的界，不是真实反事实：RC 得分高只说明残差修正可能有帮助，不说明这个修正无偏。
+
+\section{世界模型}\label{sec:worldmodeltheory}
+\nm{} 中的世界模型函数把去气象化当作潜状态问题，而不是对观测浓度的回归。对外是三块，共同的
+前提只有一条：拟合只看干预前的记录，干预后的气象差异因此不会被当成气象响应的一部分吸收掉。
+
+\paragraph{动作条件 JEPA。}\code{nm\_fit\_latent\_jepa} 把目标序列切成 patch，用多尺度谱/滞后
+编码器编码，再学习用气象 patch 预测下一个 patch 的潜状态。气象解释不掉的部分留在新息里，
+\code{nm\_detect\_jepa\_events} 把新息的阈值变成事件段。静稳窗口会被模型复现、得分低；普通
+气象下的排放突增得分高——两者是在潜空间里分开的，不是在浓度空间里。
+\code{nm\_jepa\_select\_donors} 用同一套潜表示在断点之前给合成控制的供体排序，
+\code{nm\_jepa\_scm} 只在断点前做供体加权和逐站 GAM 气象响应。
+
+\paragraph{可分离潜空间世界模型。}\code{nm\_fit\_world\_model} 把潜状态拆成缓变的排放坐标和
+气象动作，经单调分位样条 GAM（\code{met\_head = "gam"}，也可 \code{"linear"}、
+\code{"poly"}、\code{"tree"}）映射。多于一个物种时，拟合还会判断混合步骤与气象扭曲是否
+可交换——\code{warp\_then\_mix} 对 \code{mix\_then\_warp}——并记录这个选择，它说的正是各
+污染物的响应是否可分离。\code{nm\_wm\_normalise} 在这个潜空间里重采样气象；
+\code{nm\_wm\_rollout} 在给定窗口内平移或缩放指定的气象列，按模型测到的持续性向前推，设了
+\code{n\_boot} 时给出移动块自助法的区间。R 端实现为纯 R，不依赖外部深度学习运行时。
+
+\paragraph{站点网络。}\code{nm\_fit\_multisite\_world\_model} 给每个站点各拟合一个可分离
+模型，再把去气象化后的面板分解成网络共享的秩 $k$ 区域分量和站点局地残差
+（\code{nm\_wm\_multisite\_decompose}、\code{nm\_wm\_local\_anomaly\_scores}、
+\code{nm\_wm\_regional\_what\_if}）。秩是选择而不是估计：一个因子就是一条羽流，跨多个气团
+的网络需要更多。
+
+输出自带一份证书，而且它可能不合格：\code{nm\_wm\_normalise} 返回 \code{separability\_gain}，
+其中 \code{rho\_lb\_reduction} 把潜空间的交互下界与原始序列相比。拟合与审计（支持
+\code{nm\_wm\_audit(..., nonlinear = TRUE)} 检验滴定等非线性依赖）均使用带 6 小时禁带的
+24 小时分块交叉验证，防止邻接折泄漏；\code{fit\_metadata} 额外记录基线与气象的共线性
+\code{base\_met\_collinearity\_r2}，\code{nm\_wm\_rollout} 记录解码截断比例
+\code{decode\_clamp\_fraction}；病态混合矩阵（$\kappa > 10^6$）会自动警告并回退单位阵，
+\code{nm\_jepa\_select\_donors} 则按重叠日历 patch 对齐供体相似度与权重。归约值为负，说明
+在这条记录上潜空间拆分并不比原始化学组分更好地分开排放与气象，从它读出的趋势继承这一点。
+\code{nm\_jepa\_scm} 同理：\code{pre\_rmspe} 大，说明供体池跟不住处理站点，ATT 不该引用。
 
 % ============================ 4. GETTING STARTED ==============================
 \chapter{入门}\label{ch:start}
@@ -879,18 +956,25 @@ LightGBM 的搜索次数、一次滚动跑出了多少窗口。
 可以当目标或预测变量。目标预设为第一个名字像污染物的列（\PMtwo{}、PM10、\NOtwo{}、O3、SO2、
 CO、NOx），预测变量预设为被认作气象的列：
 \begin{center}\small
-\code{u10 v10 d2m t2m blh sp ssrd tcc tp rh2m ws wd temp rh pressure}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.68\linewidth}@{}}
+\toprule
+风 & \code{ws wd u10 v10 ws10 wd10 wspd wdir wspm \mbox{wind\_speed} windspeed \mbox{wind\_speed\_10m} \mbox{wind\_dir} winddir \mbox{wind\_direction} \mbox{wind\_direction\_10m}} \\
+温度与湿度 & \code{t2m temp temperature \mbox{temperature\_2m} \mbox{air\_temp} \mbox{air\_temperature} d2m dewp dewpoint \mbox{dew\_point} \mbox{dew\_point\_2m} rh rh2m humidity \mbox{relative\_humidity} \mbox{relative\_humidity\_2m}} \\
+边界层与气压 & \code{blh pblh \mbox{boundary\_layer\_height} mixdepth sp msl slp pres pressure \mbox{surface\_pressure} \mbox{atmos\_pres}} \\
+天空与降水 & \code{ssr ssrd srad solar \mbox{shortwave\_radiation} tcc cloud \mbox{cloud\_cover} \mbox{ceil\_hgt} visibility tp rain rainfall precip precipitation} \\
+\bottomrule
+\end{tabular}
 \end{center}
-（匹配不区分大小写）。\emph{全部}把预测变量全勾上——已全勾时再点一次就全取消——\emph{仅
+按完整列名匹配，不区分大小写；这些名字后面带 \code{\_era5} 也认。\emph{全部}把预测变量全勾上——已全勾时再点一次就全取消——\emph{仅
 气象}只勾气象变量。目标即便勾上，也从不作为预测变量。四个日历变量自动进每个模型，不在列表
 里出现。
 
-\note{换了名字的气象列认不出来，得手动勾——MY1 里就是 \code{atmos\_pres}。\tab{归一化}页
-上的\emph{仅气象}也一样（第\ref{ch:normalise}章）。}
+\note{换了名字的气象列认不出来，得手动勾。\tab{归一化}页上的\emph{仅气象}也一样
+（第\ref{ch:normalise}章）。}
 
 \screenshot{ui_data.png}{从\tab{文件 $\rightarrow$ 载入示例}打开 MY1：2020-01-01 至
 2020-08-31 共 5,793 个逐时行、11 列，无缺失值。示例设好了论文的目标 \NOtwo{} 及其九个气象
-预测变量（其中 \code{atmos\_pres} 的名字窗口不认识）。\tab{概览}页把每一列画成热图（各自
+预测变量。\tab{概览}页把每一列画成热图（各自
 按自身范围缩放），下方是所选的序列（此处为 \NOtwo{} 日均）。}{fig:data}
 
 \tab{数据}标签页有四个子页。\tab{概览}一眼看全整条记录：在图上拖选一段时间，或点选光标下
@@ -927,9 +1011,9 @@ Ctrl、Cmd）拖动或点击可以加选，按住 Shift 点已选的点则取消
 （第~\ref{sec:modstats}~节）；散点对比图显示留出行的观测与预测，画成正方形，附 1:1 线，
 角上标出行数、预测对观测的回归斜率（小于 1：极值被拉向中间）和平均偏差——行数上千时改用
 六边形密度图；条形图是模型的特征重要性（各预测变量在 LightGBM 增益中所占的份额）。表格下方一行给出点预测的
-\emph{CRPS 参考值}——留出行上的 $\sqrt{\pi/2}\cdot\mathrm{MAE}$，即点预测在连续分级概率
-评分（CRPS）尺度上的得分。带分布的预报算得出自己的 CRPS，只有低于这个参考值，才说明这个
-分布值得带。
+\emph{CRPS 参考值}——留出行上的平均绝对误差（MAE）。点预测是一个点质量分布，它的
+CRPS 就是绝对误差，所以这就是点预测在连续分级概率评分（CRPS）尺度上的自身得分。带分布的
+预报算得出自己的 CRPS：低于这个参考值说明这份分布值得带，高于它则比只报中位数还差。
 
 \screenshot{ui_model.png}{用 LightGBM（10 次搜索，随机划分）训练 MY1：在 1,449 个
 留出小时上 $R^2 = 0.879$、RMSE $= 8.60$~\ugm{}，而在 4,344 个训练小时上为 $0.986$。
@@ -960,7 +1044,9 @@ Ctrl、Cmd）拖动或点击可以加选，按住 Shift 点已选的点则取消
   \item[重采样变量] 模型训练用到的每个变量，连四个日历变量一起列出。勾上的被重采样（影响
         被平均掉），没勾的保持观测值。训练完列表默认设为\emph{仅气象}——通常的去气象化；
         \emph{全部}则全勾，趋势以及季节和星期循环也一起去掉。
-  \item[样本数] 蒙特卡洛抽样次数，默认 300（抽多少才够，见
+  \item[方法与分层数] 默认 \code{auto} 自动选择确定性分层求积快轨（\code{n\_strata}
+        默认 160，或兼容世界模型的 \code{exact} 积分）；选 \code{mc} 可回退蒙特卡洛抽样。
+  \item[样本数] 走 \code{mc} 方法时的蒙特卡洛抽样次数，默认 300（抽多少才够，见
         第~\ref{sec:normalise}~节）。
   \item[CPU 核心数] \emph{auto} 用除一个以外的全部核心。
   \item[控制变量] 标准引擎上的降方差抽样（第~\ref{sec:normalise}~节）。

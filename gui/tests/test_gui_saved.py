@@ -265,7 +265,9 @@ def test_a_session_script_comes_back_into_the_window(qapp, home, tmp_path):
         assert w.backend_combo.currentText() == "lightgbm" and w.norm_samples.value() == 5
         assert w.notices.get("restored") is not None
         text = methods_paragraph(w.methods_info(), "en")
-        assert "random search of 2 trials" in text and "mean of 5 predictions" in text
+        assert "random search of 2 trials" in text
+        # The script named no method, so the weather was not drawn at random.
+        assert "The rows were not drawn at random" in text and "mean of 5" not in text
     finally:
         w.close()
 
@@ -362,3 +364,46 @@ def test_the_segmented_trend_comes_back_with_the_session(qapp, home, tmp_path):
         assert "trend breaks" in labels or "one regime" in labels, labels[:400]
     finally:
         v.close()
+
+
+def test_script_reads_trend_and_events_calls_and_keeps_trend_result():
+    from normet_r_gui import _script
+
+    text = "\n".join(
+        [
+            "library(normet)",
+            'res <- nm_build_model(df, target = "PM2.5", covariates = c("ws", "wd"))',
+            "rolled_14 <- nm_rolling(df_prep, model, window_days = 14, n_samples = 44)",
+            "rolled_90 <- nm_rolling(df_prep, model, window_days = 90, n_samples = 44)",
+            "rolled_365 <- nm_rolling(df_prep, model, window_days = 365, n_samples = 44)",
+            'trend_result <- nm_trend(decomposition, value_col = "emi_total", name = "x", '
+            'n_bootstrap = 200, block_length = 12, bootstrap_scheme = "residual", '
+            'replicate_estimator = "theil-sen")',
+            'events <- nm_detect_events(decomposition, value_col = "emi_total", method = "iqr", k = 3.5)',
+        ]
+    )
+    calls = _script.read_calls(text)
+    assert {"build_model", "compute_multiscale", "trend_call", "events_call"} <= set(calls)
+    cfg = _script.config_from_calls(calls)
+    assert cfg["ms_samples"] == 44
+    assert cfg["trend_series"] == "emission part (emi_total)"
+    assert cfg["tre_segments"] == 1
+    assert cfg["tre_bootstrap"] == "residual"
+    assert cfg["tre_estimator"] == "theil-sen"
+    assert cfg["tre_block"] == 12
+    assert cfg["tre_n_bootstrap"] == 200
+
+    seg_text = (
+        'trend_result <- nm_trend_breaks(decomposition, value_col = "long-term", '
+        "max_segments = 3, n_bootstrap = 300)"
+    )
+    seg_calls = _script.read_calls(seg_text)
+    assert "trend_breaks_call" in seg_calls
+    seg_cfg = _script.config_from_calls(seg_calls)
+    assert seg_cfg["tre_segments"] == 3
+    assert seg_cfg["tre_n_bootstrap"] == 300
+    assert seg_cfg["trend_series"] == "long-term trend (separated)"
+
+    assert _script.RESULTS["trend_result"] == "trend"
+    made = _script.run_script('df <- data.frame(x = 1)\ntrend_result <- "kept-trend"\n')
+    assert made["trend_result"] == "kept-trend"

@@ -1,39 +1,31 @@
-"""Steps 2-5: the run handlers and what each result tab shows.
-
-Each pair is one step -- submit to the runner, then render the result and log
-the command.  Mixed into :class:`~.main_window.MainWindow`.
-"""
+"""Steps 2-5: analysis worker wrappers, run handlers, and result tab renderers."""
 
 from __future__ import annotations
 
 import functools
 import logging
+from collections.abc import Sequence
 from typing import Any
 
 import pandas as pd
 from PySide6.QtWidgets import QMainWindow, QMessageBox
 
+from .nm.agent.readings import separability_report  # noqa: F401
 from .nm.viz import style as S
 
 from ._constants import TIME_VARS
 from ._lists import _checked_items
+from ._widgets import show_text_dialog
 
 log = logging.getLogger(__name__)
 
 
 def _long_term_columns(res: pd.DataFrame | None) -> pd.DataFrame | None:
-    """Where the separated long-term component can be read from: the emission
-    decomposition's table, which is the only method that separates its
-    ``date_unix`` contribution next to its base (the met method splits by
-    meteorology, and a chronos-2 run makes no emission part at all)."""
-    if res is None:
-        return None
-    if "date_unix" in res.columns and "emi_base" in res.columns:
-        return res
-    return None
-
-
-# -- events & anomalies --------------------------------------------------------------------
+    return (
+        res
+        if res is not None and "date_unix" in res.columns and "emi_base" in res.columns
+        else None
+    )
 
 
 def events_call(
@@ -45,20 +37,6 @@ def events_call(
     min_length: int = 1,
     seed: int = 7_654_321,
 ) -> tuple[pd.Series, pd.DataFrame]:
-    """The run as one worker task: per-timestamp scores for the strip, and the
-    flagged windows for the table.
-
-    ``column`` is a table column or ``"long-term"``, the separated long-term
-    component; the task takes the table as it stands (the command log names it
-    by the expression it is kept under), so a saved session repeats the search
-    exactly as it ran -- the series is built the way the trend builds it. Both
-    library calls score the same series with the same seed, and every method
-    here is deterministic under it, so the shaded windows on the strip and the
-    rows in the table are the same stretches, hour for hour. Scoring runs
-    twice (``detect_events`` scores for itself); on a long record under
-    ``stl_residual`` that is a second STL, which is why this pair lives on a
-    worker thread rather than in the handler.
-    """
     from .nm import anomaly_scores, detect_events
 
     from . import _trend
@@ -68,14 +46,371 @@ def events_call(
         if column == "long-term"
         else _trend.trend_series(frame, column)
     )
-    scores = anomaly_scores(series, method=method, seed=seed)
-    events = detect_events(series, method=method, k=k, min_length=min_length, seed=seed)
-    return scores, events
+    return anomaly_scores(series, method=method, seed=seed), detect_events(
+        series, method=method, k=k, min_length=min_length, seed=seed
+    )
+
+
+def normalise_ox_frame(
+    frame: pd.DataFrame,
+    *,
+    o3_col: str,
+    no2_col: str,
+    no_col: str | None,
+    covariates: Sequence[str],
+    variables_resample: Sequence[str] | None = None,
+    unit: str = "ug_m3",
+    method: str = "dml",
+    backend: str = "lightgbm",
+    cutoff_days: float = 30.0,
+    n_splits: int = 5,
+    n_samples: int = 300,
+    n_cores: int | None = None,
+    seed: int = 7_654_321,
+) -> pd.DataFrame:
+    from .nm import normalise_ox_invariant
+
+    res = normalise_ox_invariant(
+        frame,
+        o3_col=o3_col,
+        no2_col=no2_col,
+        no_col=no_col,
+        covariates=list(covariates),
+        variables_resample=list(variables_resample) if variables_resample else None,
+        unit=unit,
+        method=method,
+        backend=backend,
+        cutoff_days=cutoff_days,
+        n_splits=n_splits,
+        n_samples=n_samples,
+        n_cores=n_cores,
+        seed=seed,
+        verbose=True,
+    )
+    species = res.species.copy()
+    species["observed"], species["normalised"] = (
+        species[f"{o3_col}_observed"],
+        species[f"{o3_col}_normalised"],
+    )
+    return species
+
+
+def normalise_regime_frame(
+    frame: pd.DataFrame,
+    target: str,
+    precursors: Sequence[str],
+    *,
+    covariates: Sequence[str],
+    variables_resample: Sequence[str] | None = None,
+    method: str = "dml",
+    backend: str = "lightgbm",
+    cutoff_days: float = 30.0,
+    n_splits: int = 5,
+    n_samples: int = 300,
+    n_cores: int | None = None,
+    seed: int = 7_654_321,
+) -> pd.DataFrame:
+    from .nm import normalise_regime_conditioned
+
+    return normalise_regime_conditioned(
+        frame,
+        target,
+        list(precursors),
+        covariates=list(covariates),
+        variables_resample=list(variables_resample) if variables_resample else None,
+        method=method,
+        backend=backend,
+        cutoff_days=cutoff_days,
+        n_splits=n_splits,
+        n_samples=n_samples,
+        n_cores=n_cores,
+        seed=seed,
+        verbose=True,
+    ).normalised
+
+
+def dml_normalise_frame(
+    frame: pd.DataFrame,
+    *,
+    covariates: Sequence[str],
+    variables_resample: Sequence[str] | None = None,
+    backend: str = "lightgbm",
+    cutoff_days: float = 30.0,
+    n_splits: int = 5,
+    n_samples: int = 300,
+    n_cores: int | None = None,
+    seed: int = 7_654_321,
+    return_quantiles: Sequence[float] | None = None,
+    control_variates: bool = False,
+    block_mode: str = "independent",
+    block_hours: int | None = None,
+    method: str = "auto",
+    n_strata: int = 160,
+) -> pd.DataFrame:
+    from .nm import dml_normalise
+
+    return dml_normalise(
+        frame,
+        "value",
+        covariates=list(covariates),
+        variables_resample=list(variables_resample) if variables_resample else None,
+        backend=backend,
+        cutoff_days=cutoff_days,
+        n_splits=n_splits,
+        n_samples=n_samples,
+        n_cores=n_cores,
+        seed=seed,
+        return_quantiles=tuple(return_quantiles) if return_quantiles else None,
+        control_variates=control_variates,
+        block_mode=block_mode,
+        block_hours=block_hours,
+        method=method,
+        n_strata=int(n_strata),
+        verbose=True,
+    ).normalised
+
+
+def world_model_frame(
+    frame: pd.DataFrame,
+    target: str,
+    met_vars: Sequence[str],
+    *,
+    met_head: str = "gam",
+    model_backend: str = "separable",
+    background: float | str | None = None,
+    bg_quantile: float = 0.05,
+    n_samples: int = 100,
+    seed: int = 7_654_321,
+    method: str = "auto",
+    met_interactions: bool = False,
+) -> pd.DataFrame:
+    from .nm.world_model import WorldModelConfig, fit_world_model
+
+    cfg = WorldModelConfig(
+        met_head=met_head,
+        backend=model_backend,
+        met_interactions=met_interactions,
+        background=background,
+        bg_quantile=bg_quantile,
+        seed=seed,
+    )
+    return (
+        fit_world_model(frame, [target], list(met_vars), config=cfg)
+        .normalise(frame, n_samples=n_samples, seed=seed, method=method)
+        .to_normet_frame(target)
+    )
+
+
+def shapley_interactions_frame(
+    frame: pd.DataFrame, model: Any, **kwargs: Any
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    from .nm import shapley_interactions
+
+    res = shapley_interactions(frame, model, **kwargs)
+    return res.decomposition, res.summary
+
+
+def separability_call(
+    df_norm: pd.DataFrame,
+    df_met: pd.DataFrame,
+    met_cols: Sequence[str],
+    *,
+    model: Any = None,
+    seed: int = 7_654_321,
+) -> Any:
+    from .nm import diagnose_normalisation
+
+    return diagnose_normalisation(df_norm, df_met, met_cols=list(met_cols), model=model, seed=seed)
+
+
+def _with_attr(res: Any, attr_key: str) -> pd.DataFrame:
+    frame = res.df.copy()
+    frame.attrs[attr_key] = res.summary()
+    return frame
+
+
+def normalise_path_frame(
+    df: pd.DataFrame,
+    target: str,
+    dispersion_vars: Sequence[str],
+    thermal_vars: Sequence[str],
+    *,
+    method: str = "standard",
+    backend: str = "lightgbm",
+    conditional_k: int | None = None,
+    n_samples: int = 200,
+    log_transform: bool = True,
+    decouple_direct_thermal: bool = False,
+    heating_base_c: float | None = None,
+    include_warm_kink: bool = False,
+    n_cores: int | None = None,
+    seed: int = 7_654_321,
+) -> pd.DataFrame:
+    from .nm import normalise_path_conditional
+
+    res = normalise_path_conditional(
+        df,
+        target=target,
+        dispersion_vars=list(dispersion_vars),
+        thermal_vars=list(thermal_vars),
+        method=method,
+        backend=backend,
+        conditional_k=conditional_k,
+        n_samples=n_samples,
+        log_transform=log_transform,
+        compute_full_reference=True,
+        decouple_direct_thermal=decouple_direct_thermal,
+        heating_base_c=heating_base_c,
+        include_warm_kink=include_warm_kink,
+        n_cores=n_cores,
+        seed=seed,
+    )
+    return _with_attr(res, "path_summary")
+
+
+def normalise_tracer_frame(
+    df: pd.DataFrame,
+    target: str,
+    tracer_col: str,
+    *,
+    bg_mode: str = "quantile",
+    dispersion_vars: Sequence[str] | None = None,
+) -> pd.DataFrame:
+    from .nm import normalise_tracer_ratio
+
+    bg: float | str = 0.0 if bg_mode == "0.0" else bg_mode
+    return _with_attr(
+        normalise_tracer_ratio(
+            df,
+            target=target,
+            tracer_col=tracer_col,
+            target_bg=bg,
+            tracer_bg=bg,
+            dispersion_vars=list(dispersion_vars) if dispersion_vars else None,
+        ),
+        "tracer_summary",
+    )
+
+
+def simex_deweather_frame(
+    df: pd.DataFrame,
+    target: str,
+    covariates: Sequence[str],
+    noisy_var: str,
+    noise_sd: float,
+    *,
+    noise_mode: str = "multiplicative",
+    error_autocorr: float = 0.0,
+    error_tau_hours: float | None = None,
+    extrapolant: str = "quadratic",
+    n_sim: int = 8,
+    seed: int = 7_654_321,
+) -> pd.DataFrame:
+    from .nm import simex_deweather
+
+    return _with_attr(
+        simex_deweather(
+            df,
+            target=target,
+            covariates=list(covariates),
+            noise_sd={noisy_var: float(noise_sd)},
+            noise_mode=noise_mode,
+            error_autocorr=float(error_autocorr),
+            error_tau_hours=error_tau_hours,
+            n_sim=int(n_sim),
+            extrapolant=extrapolant,
+            method="world_model",
+            seed=seed,
+        ),
+        "simex_summary",
+    )
+
+
+def fuse_blh_call(
+    df: pd.DataFrame,
+    blh_col: str = "blh",
+    *,
+    proxy_cols: Sequence[str] | None = None,
+    ws_col: str = "ws",
+    temp_col: str = "t2m",
+    model_type: str = "ridge",
+    kalman_tau_hours: float = 4.0,
+    replace: bool = False,
+) -> Any:
+    from .nm import fuse_latent_blh
+
+    return fuse_latent_blh(
+        df,
+        blh_col=blh_col,
+        proxy_cols=list(proxy_cols) if proxy_cols else None,
+        ws_col=ws_col,
+        temp_col=temp_col,
+        model_type=model_type,
+        kalman_tau_hours=float(kalman_tau_hours),
+        replace=bool(replace),
+    )
+
+
+def mediation_audit_call(
+    df: pd.DataFrame,
+    target: str,
+    *,
+    temp_col: str = "t2m",
+    dispersion_vars: Sequence[str] | None = None,
+    log_transform: bool = True,
+) -> Any:
+    from .nm import audit_thermal_mediation
+
+    return audit_thermal_mediation(
+        df,
+        target=target,
+        temp_col=temp_col,
+        dispersion_vars=list(dispersion_vars) if dispersion_vars else None,
+        log_transform=log_transform,
+    )
+
+
+def diurnal_eiv_audit_call(
+    df_norm: pd.DataFrame,
+    df_met: pd.DataFrame,
+    *,
+    normalised_col: str = "normalised",
+    observed_col: str = "observed",
+) -> Any:
+    from .nm import audit_diurnal_eiv
+
+    return audit_diurnal_eiv(
+        df_norm, df_met, normalised_col=normalised_col, observed_col=observed_col
+    )
+
+
+def jepa_events_call(
+    frame: pd.DataFrame,
+    target: str,
+    met_cols: Sequence[str],
+    *,
+    k: float = 3.0,
+    min_length: int = 1,
+    seed: int = 7_654_321,
+) -> tuple[pd.Series, pd.DataFrame]:
+    from .nm.world_model import LatentJEPA, detect_jepa_events
+
+    work = frame.copy()
+    if "date" in work.columns:
+        work = work.set_index(pd.to_datetime(work.pop("date")))
+    work = work[[target, *[c for c in met_cols if c in work.columns]]].dropna()
+    if len(work) < 30:
+        raise ValueError("the record is too short for the latent model: 30 rows at least")
+    model = LatentJEPA(seed=seed)
+    model.fit(work, [target], list(met_cols))
+    scores = model.anomaly_scores(work)
+    scores.name = "score"
+    return scores, detect_jepa_events(
+        work, [target], list(met_cols), threshold=float(k), min_length=int(min_length), jepa=model
+    )
 
 
 def _event_stamp(value: Any, fmt: str) -> str:
-    """An event boundary to the stamp the table shows: a timestamp from
-    Python, whatever string form the bridge handed back."""
     try:
         return pd.Timestamp(value).strftime(fmt)
     except (ValueError, TypeError):
@@ -83,12 +418,7 @@ def _event_stamp(value: Any, fmt: str) -> str:
 
 
 def events_table(events: pd.DataFrame, *, with_clock: bool) -> tuple[list[str], list[list[str]]]:
-    """The event windows as the Events tab's table. *with_clock* puts the
-    hour on the stamps: an hourly record's windows are hours, and day-only
-    stamps would show two events on one day as if they were one."""
-    fmt = "%Y-%m-%d %H:%M" if with_clock else "%Y-%m-%d"
-    header = ["Start", "End", "Steps", "Max score", "Mean score"]
-    rows: list[list[str]] = []
+    fmt, rows = "%Y-%m-%d %H:%M" if with_clock else "%Y-%m-%d", []
     for ev in events.to_dict("records"):
         try:
             max_s, mean_s = f"{float(ev['max_score']):.2f}", f"{float(ev['mean_score']):.2f}"
@@ -103,13 +433,10 @@ def events_table(events: pd.DataFrame, *, with_clock: bool) -> tuple[list[str], 
                 mean_s,
             ]
         )
-    return header, rows
+    return ["Start", "End", "Steps", "Max score", "Mean score"], rows
 
 
 def _events_has_clock(scores: pd.Series) -> bool:
-    """True when the record steps are finer than a day: its event windows
-    are hours, and day-only stamps would draw two events on one day as
-    though they were one."""
     if not isinstance(scores.index, pd.DatetimeIndex) or len(scores.index) < 3:
         return False
     med = pd.Series(scores.index).diff().median()
@@ -125,65 +452,43 @@ def events_verdict(
     min_length: int,
     with_clock: bool,
 ) -> tuple[tuple[str, str], list[str]]:
-    """The Events tab's verdict and its note lines.
-
-    An event is not an error — a record with nothing anomalous at k=3 is a
-    fine answer, and one with events says no more than *look here* — so the
-    verdict counts what was flagged rather than scolding it. The note lines
-    carry the run's settings and the largest window, the two things a reader
-    of the table asks first.
-    """
-    t = 0.0 if method == "isolation" else float(k)
-    fmt = "%Y-%m-%d %H:%M" if with_clock else "%Y-%m-%d"
-    steps = int(events["n"].sum()) if len(events) else 0
-    pct = 100.0 * steps / max(len(scores), 1)
-    # One sentence, plain counts: the zh catalogue keys these strings by their
-    # shape with the numbers lifted out, so no plural branches and no
-    # thousands separators.
+    t, fmt = (
+        (0.0 if method == "isolation" else float(k)),
+        ("%Y-%m-%d %H:%M" if with_clock else "%Y-%m-%d"),
+    )
     lines = [f"Method {method}, threshold {t:g}, windows of at least {min_length} steps."]
-    if len(events) == 0:
+    if not len(events):
         return (
-            (
-                "ok",
-                f"No events: no stretch of the {len(scores)}-step record crosses "
-                f"the threshold {t:g} for {min_length} running steps.",
-            ),
-            lines,
-        )
-    top = events.iloc[0]
+            "ok",
+            f"No events: no stretch of the {len(scores)}-step record crosses the threshold {t:g} for {min_length} running steps.",
+        ), lines
+    pct, top = 100.0 * int(events["n"].sum()) / max(len(scores), 1), events.iloc[0]
     lines.append(
-        f"The largest window: {_event_stamp(top['start'], fmt)} to "
-        f"{_event_stamp(top['end'], fmt)}, {int(top['n'])} steps, "
-        f"max score {float(top['max_score']):.2f}."
+        f"The largest window: {_event_stamp(top['start'], fmt)} to {_event_stamp(top['end'], fmt)}, {int(top['n'])} steps, max score {float(top['max_score']):.2f}."
     )
     return (
-        (
-            "warn",
-            f"Event windows flagged: {len(events)} ({pct:.1f}% of the record) — "
-            "check the table against the shaded strip.",
-        ),
-        lines,
-    )
+        "warn",
+        f"Event windows flagged: {len(events)} ({pct:.1f}% of the record) — check the table against the shaded strip.",
+    ), lines
 
 
+@S.styled
 def events_figure(
     scores: pd.Series, events: pd.DataFrame, *, threshold: float | None, name: str
 ) -> Any:
-    """The score strip: every timestamp's anomaly score with each flagged
-    window shaded, so a table row is visible as the bump that made it. The
-    threshold is drawn where one applies — isolation scores against the
-    forest's own boundary and says so by leaving the line out — and the
-    shading is then simply where the curve crosses it."""
     import matplotlib.pyplot as plt
 
     fig, ax = plt.subplots(figsize=(8, 2.6))
-    ax.plot(scores.index, scores.to_numpy(dtype=float), color=S.COMPONENT, lw=0.8)
+    S.line(ax, scores.index, scores.to_numpy(dtype=float), color=S.COMPONENT, lw=0.8)
     if threshold is not None:
         ax.axhline(threshold, color=S.INK, lw=0.8, ls=(0, (4, 3)), label=f"threshold {threshold:g}")
     for ev in events.to_dict("records"):
-        ax.axvspan(ev["start"], ev["end"], color=S.MODELLED, alpha=0.15, lw=0)
+        ax.axvspan(ev["start"], ev["end"], color=S.MODELLED, alpha=0.16, lw=0)
     ax.set_ylabel("Anomaly score")
-    ax.set_title(f"Anomaly scores — {name}")
+    ax.set_title(f"Anomaly scores — {name}", loc="center")
+    if isinstance(scores.index, pd.DatetimeIndex):
+        S.format_time_axis(ax)
+    ax.margins(x=0)
     S.grid(ax, axis="y")
     if threshold is not None:
         S.legend(ax, loc="upper right")
@@ -191,165 +496,267 @@ def events_figure(
 
 
 class AnalyseRunMixin(QMainWindow):
+    def _met_features(self, *, fallback_selected: bool = False) -> list[str]:
+        return [
+            f
+            for f in (
+                (self.trained_features or self._selected_features())
+                if fallback_selected
+                else self.trained_features
+            )
+            if f not in TIME_VARS
+        ]
+
+    def _finish_tab(
+        self, tab: Any, status: str, hist_key: str, detail: str, log_msg: str | None = None
+    ) -> None:
+        self.tabs.setCurrentWidget(tab)
+        self.statusBar().showMessage(status)
+        self._log_history(hist_key, detail)
+        log.info(log_msg or f"{hist_key} finished ({detail})")
+
     def _run_normalise(self) -> None:
+        engine = self.norm_engine.currentText()
+        if engine in ("tracer_ratio", "simex_eiv", "path_conditional"):
+            self._run_normalise_standalone(engine)
+            return
         if not self._check_model():
             return
-        resample_vars = self._selected_norm_vars()
-        if not resample_vars:
+        if not (resample_vars := self._selected_norm_vars()):
             self.notify(
                 "Tick at least one variable to resample under Normalise (usually the meteorological ones).",
                 key="need-resample-vars",
             )
             return
-        engine = self.norm_engine.currentText()
-
+        if engine == "world_model":
+            if not (met_covs := self._met_features()):
+                self.notify(
+                    "The world-model engine needs the meteorological covariates: tick them on the Model page (and train once, so the window knows them).",
+                    key="wm-needs-covariates",
+                )
+                return
+            wm_bg = self.wm_bg_combo.currentText() if hasattr(self, "wm_bg_combo") else "none"
+            self.runner.submit(
+                "normalise (world model)",
+                world_model_frame,
+                self._normalise_done,
+                self._show_error,
+                self.df_raw,
+                self.target_combo.currentText(),
+                met_covs,
+                background=None if wm_bg == "none" else wm_bg,
+                n_samples=self.norm_samples.value(),
+                seed=self.seed_spin.value(),
+                method=self.norm_method.currentText(),
+            )
+            return
         from .nm import normalise
 
         quantiles = (0.05, 0.25, 0.75, 0.95) if self.norm_quantiles.isChecked() else None
-        control_vars = self.norm_control_vars.isChecked()
-        block_mode = self.norm_block_mode.currentText()
-        block_hours = int(self.norm_block_hours.value()) or None
+        control_vars, block_mode, block_hours = (
+            self.norm_control_vars.isChecked(),
+            self.norm_block_mode.currentText(),
+            int(self.norm_block_hours.value()) or None,
+        )
         if block_mode == "markov" and (block_hours is None or block_hours <= 1):
             self.notify(
                 "Markov block resampling needs a Block hours value above 1.",
                 key="markov-needs-block-hours",
             )
             return
-        covariates = self.trained_features + list(TIME_VARS)
-        met_covariates = [f for f in self.trained_features if f not in TIME_VARS]
-        backend = self.backend_combo.currentText()
+        covariates, met_covs = self.trained_features + list(TIME_VARS), self._met_features()
+        common = dict(
+            variables_resample=resample_vars,
+            n_samples=self.norm_samples.value(),
+            n_cores=self._n_cores(self.norm_cores),
+            seed=self.seed_spin.value(),
+        )
+        dml_opts = dict(
+            backend=self.backend_combo.currentText(),
+            cutoff_days=float(self.norm_dml_cutoff.value()),
+            n_splits=int(self.norm_dml_splits.value()),
+        )
+        std_opts = dict(
+            covariates=covariates,
+            return_quantiles=quantiles,
+            control_variates=control_vars,
+            block_mode=block_mode,
+            block_hours=block_hours,
+            method=self.norm_method.currentText(),
+            n_strata=int(self.norm_strata.value()),
+        )
         if engine == "ox_invariant":
-            from .nm import normalise_ox_invariant
-
-            o3_col = self.ox_o3_combo.currentText()
-            no2_col = self.ox_no2_combo.currentText()
-            # "(none)" is the explicit "no NO leg" choice; the old fallback
-            # passed whatever column the combo happened to select.
             no_text = self.ox_no_combo.currentText()
-            no_col = None if no_text in ("", "(none)") else no_text
-            unit = self.ox_unit_combo.currentText()
-
-            def run_ox() -> pd.DataFrame:
-                res = normalise_ox_invariant(
-                    self.df_raw,
-                    o3_col=o3_col,
-                    no2_col=no2_col,
-                    no_col=no_col,
-                    covariates=met_covariates,
-                    variables_resample=resample_vars,
-                    unit=unit,
-                    method="dml",
-                    backend=backend,
-                    cutoff_days=float(self.norm_dml_cutoff.value()),
-                    n_splits=int(self.norm_dml_splits.value()),
-                    n_samples=self.norm_samples.value(),
-                    n_cores=self._n_cores(self.norm_cores),
-                    seed=self.seed_spin.value(),
-                    verbose=True,
-                )
-                species = res.species.copy()
-                species["observed"] = species[f"{o3_col}_observed"]
-                species["normalised"] = species[f"{o3_col}_normalised"]
-                return species
-
-            self.runner.submit("normalise (Ox-NOx)", run_ox, self._normalise_done, self._show_error)
-            return
-        if engine == "regime_conditioned":
-            from .nm import normalise_regime_conditioned
-
-            precursors = _checked_items(self.regime_precursors)
-            if not precursors:
+            self.runner.submit(
+                "normalise (Ox-NOx)",
+                normalise_ox_frame,
+                self._normalise_done,
+                self._show_error,
+                self.df_raw,
+                o3_col=self.ox_o3_combo.currentText(),
+                no2_col=self.ox_no2_combo.currentText(),
+                no_col=None if no_text in ("", "(none)") else no_text,
+                covariates=met_covs,
+                unit=self.ox_unit_combo.currentText(),
+                method="dml",
+                **dml_opts,
+                **common,
+            )
+        elif engine == "regime_conditioned":
+            if not (precursors := _checked_items(self.regime_precursors)):
                 self.notify(
                     "Tick at least one precursor under Normalise → Engine regime_conditioned.",
                     key="regime-needs-precursors",
                 )
                 return
-            target = self.target_combo.currentText()
-
-            def run_regime() -> pd.DataFrame:
-                res = normalise_regime_conditioned(
-                    self.df_raw,
-                    target,
-                    precursors,
-                    covariates=met_covariates,
-                    variables_resample=resample_vars,
-                    method="dml",
-                    backend=backend,
-                    cutoff_days=float(self.norm_dml_cutoff.value()),
-                    n_splits=int(self.norm_dml_splits.value()),
-                    n_samples=self.norm_samples.value(),
-                    n_cores=self._n_cores(self.norm_cores),
-                    seed=self.seed_spin.value(),
-                    verbose=True,
-                )
-                return res.normalised
-
             self.runner.submit(
-                "normalise (regime)", run_regime, self._normalise_done, self._show_error
-            )
-            return
-        if engine == "dml":
-            from .nm import dml_normalise
-
-            def run_dml() -> pd.DataFrame:
-                res = dml_normalise(
-                    self.df_prep,
-                    "value",
-                    covariates=covariates,
-                    variables_resample=resample_vars,
-                    backend=backend,
-                    cutoff_days=float(self.norm_dml_cutoff.value()),
-                    n_splits=int(self.norm_dml_splits.value()),
-                    n_samples=self.norm_samples.value(),
-                    n_cores=self._n_cores(self.norm_cores),
-                    seed=self.seed_spin.value(),
-                    return_quantiles=quantiles,
-                    control_variates=control_vars,
-                    block_mode=block_mode,
-                    block_hours=block_hours,
-                    verbose=True,
-                )
-                return res.normalised
-
-            self.runner.submit(
-                "normalise (dml)",
-                run_dml,
+                "normalise (regime)",
+                normalise_regime_frame,
                 self._normalise_done,
                 self._show_error,
+                self.df_raw,
+                self.target_combo.currentText(),
+                precursors,
+                covariates=met_covs,
+                method="dml",
+                **dml_opts,
+                **common,
+            )
+        elif engine == "dml":
+            self.runner.submit(
+                "normalise (dml)",
+                dml_normalise_frame,
+                self._normalise_done,
+                self._show_error,
+                self.df_prep,
+                **std_opts,
+                **dml_opts,
+                **common,
+            )
+        else:
+            self.runner.submit(
+                "normalise",
+                normalise,
+                self._normalise_done,
+                self._show_error,
+                self.df_prep,
+                self.model,
+                **std_opts,
+                verbose=True,
+                **common,
+            )
+
+    def _run_normalise_standalone(self, engine: str) -> None:
+        if self.df_raw is None:
+            self.notify(
+                "Load a dataset first.",
+                key={
+                    "tracer_ratio": "need-data-tracer",
+                    "simex_eiv": "need-data-simex",
+                    "path_conditional": "need-data-path",
+                }[engine],
             )
             return
-        self.runner.submit(
-            "normalise",
-            normalise,
-            self._normalise_done,
-            self._show_error,
-            self.df_prep,
-            self.model,
-            covariates=covariates,
-            variables_resample=resample_vars,
-            n_samples=self.norm_samples.value(),
-            n_cores=self._n_cores(self.norm_cores),
-            seed=self.seed_spin.value(),
-            return_quantiles=quantiles,
-            control_variates=control_vars,
-            block_mode=block_mode,
-            block_hours=block_hours,
-            verbose=True,
-        )
+        target = self.target_combo.currentText()
+        if engine == "tracer_ratio":
+            tracer_col = self.tracer_col_combo.currentText()
+            if not tracer_col or tracer_col == target:
+                self.notify(
+                    "Choose a conservative tracer column distinct from the target.",
+                    key="tracer-needs-distinct",
+                )
+                return
+            met_covs = [f for f in self._met_features(fallback_selected=True) if f != tracer_col]
+            self.runner.submit(
+                "normalise (tracer ratio)",
+                normalise_tracer_frame,
+                self._normalise_done,
+                self._show_error,
+                self.df_raw,
+                target,
+                tracer_col,
+                bg_mode=self.tracer_bg_mode.currentText(),
+                dispersion_vars=met_covs or None,
+            )
+        elif engine == "simex_eiv":
+            noisy_var, met_covs = (
+                self.simex_var_combo.currentText(),
+                self._met_features(fallback_selected=True),
+            )
+            if noisy_var and noisy_var not in met_covs:
+                met_covs.append(noisy_var)
+            if not met_covs or not noisy_var:
+                self.notify(
+                    "Tick meteorological covariates and pick the noisy variable for SIMEX.",
+                    key="simex-needs-covariates",
+                )
+                return
+            self.runner.submit(
+                "normalise (SIMEX EIV)",
+                simex_deweather_frame,
+                self._normalise_done,
+                self._show_error,
+                self.df_raw,
+                target,
+                met_covs,
+                noisy_var,
+                float(self.simex_noise_spin.value()),
+                noise_mode=self.simex_mode_combo.currentText(),
+                error_autocorr=float(self.simex_autocorr_spin.value()),
+                extrapolant=self.simex_extrap_combo.currentText(),
+                n_sim=int(self.simex_nsim_spin.value()),
+                seed=self.seed_spin.value(),
+            )
+        else:
+            if not (thermal := [c for c in _checked_items(self.path_thermal_vars) if c != target]):
+                self.notify(
+                    "Tick at least one bidirectional thermal variable under Normalise → path_conditional.",
+                    key="path-needs-thermal",
+                )
+                return
+            if not (
+                disp := [
+                    c
+                    for c in (
+                        self._selected_norm_vars() or self._met_features(fallback_selected=True)
+                    )
+                    if c not in TIME_VARS and c not in thermal and c != target
+                ]
+            ):
+                self.notify(
+                    "Need at least one pure dispersion variable distinct from Thermal vars.",
+                    key="path-needs-disp",
+                )
+                return
+            base_raw = float(self.path_heating_base_spin.value())
+            self.runner.submit(
+                "normalise (path conditional)",
+                normalise_path_frame,
+                self._normalise_done,
+                self._show_error,
+                self.df_raw,
+                target,
+                disp,
+                thermal,
+                method="standard",
+                backend=self.backend_combo.currentText(),
+                conditional_k=int(self.path_k_spin.value()) or None,
+                n_samples=self.norm_samples.value(),
+                log_transform=self.path_log_chk.isChecked(),
+                decouple_direct_thermal=self.path_decouple_chk.isChecked(),
+                heating_base_c=None if base_raw <= -49.9 else base_raw,
+                n_cores=self._n_cores(self.norm_cores),
+                seed=self.seed_spin.value(),
+            )
 
     def _normalise_done(self, result: pd.DataFrame) -> None:
-        self.results["normalise"] = result
         from .nm import normalise_plot
+        from .nm.viz.plotting import profile_axes, usable_cycles
 
+        self.results["normalise"] = result
         qcols = sorted(c for c in result.columns if c.startswith("q") and c[1:].isdigit())
         target = self.target_combo.currentText()
         projected = result
-
-        from .nm.viz.plotting import profile_axes, usable_cycles
-
-        # The cycles beneath the series: observed and normalised averaged by the hour of
-        # the day, the day of the week and the month -- what the weather moved and what
-        # it did not. From the record as it is, whatever resolution the series is shown at.
         cycles = usable_cycles(projected.index) if len(projected) > 2 else []
 
         def render(d: pd.DataFrame):
@@ -357,9 +764,7 @@ class AnalyseRunMixin(QMainWindow):
 
             fig = plt.figure(figsize=(8, 4.8 if cycles else 3), layout="constrained")
             gs = fig.add_gridspec(
-                2 if cycles else 1,
-                max(1, len(cycles)),
-                height_ratios=[1.5, 1] if cycles else None,
+                2 if cycles else 1, max(1, len(cycles)), height_ratios=[1.5, 1] if cycles else None
             )
             ax = fig.add_subplot(gs[0, :])
             normalise_plot(
@@ -385,27 +790,23 @@ class AnalyseRunMixin(QMainWindow):
                     axc.set_ylabel(S.formula(target))
             return fig
 
-        n_rv = len(self._selected_norm_vars())
-        lines = []
-        if len(projected):
-            delta = projected["normalised"].mean() - projected["observed"].mean()
-            lines.append(
-                f"{len(result):,} timestamps, {self.norm_samples.value()} Monte-Carlo samples, "
-                f"{n_rv} resampled variables   |   mean(normalised − observed) = {delta:+.2f}"
+        lines = [
+            f"{len(result):,} timestamps, {self.norm_samples.value()} Monte-Carlo samples, {len(self._selected_norm_vars())} resampled variables"
+            + (
+                f"   |   mean(normalised − observed) = {projected['normalised'].mean() - projected['observed'].mean():+.2f}"
+                if len(projected)
+                else ""
             )
-        else:
-            lines.append(
-                f"{len(result):,} timestamps, {self.norm_samples.value()} Monte-Carlo samples, "
-                f"{n_rv} resampled variables"
-            )
+        ]
         self.tab_norm.show_timeseries(render, result, lines=lines)
         self._sync_enabled()
-        self.tabs.setCurrentWidget(self.tab_norm)
-        self.statusBar().showMessage(
-            "Normalisation done — the meteorologically normalised series is on the Normalise tab."
+        self._finish_tab(
+            self.tab_norm,
+            "Normalisation done — the meteorologically normalised series is on the Normalise tab.",
+            "normalise",
+            f"n_samples={self.norm_samples.value()}",
+            f"Normalisation finished ({len(result)} rows)",
         )
-        self._log_history("normalise", f"n_samples={self.norm_samples.value()}")
-        log.info("Normalisation finished (%d rows)", len(result))
 
     def _run_decompose(self) -> None:
         if not self._check_model():
@@ -413,9 +814,11 @@ class AnalyseRunMixin(QMainWindow):
         from .nm import decompose
 
         self._interaction_summary = None
-        method = self.decom_method.currentText()
-        options: dict[str, object] = {}
-        met = [f for f in self.trained_features if f not in TIME_VARS]
+        method, options, met = (
+            self.decom_method.currentText(),
+            {},
+            self._met_features(),
+        )
         if method == "meteorology":
             try:
                 groups = self.decom_groups.groups(met)
@@ -428,33 +831,20 @@ class AnalyseRunMixin(QMainWindow):
                 options["attribution"] = self.decom_attribution.currentText()
         interactions = self.decom_interactions.isChecked()
         if interactions and method == "meteorology":
-            from .nm import shapley_interactions
-
-            interaction_options = {
-                key: value for key, value in options.items() if key != "attribution"
-            }
-
-            def run_interactions() -> pd.DataFrame:
-                res = shapley_interactions(
-                    self.df_prep,
-                    self.model,
-                    target="value",
-                    covariates=self.trained_features + list(TIME_VARS),
-                    n_samples=self.decom_samples.value(),
-                    seed=self.seed_spin.value(),
-                    **interaction_options,
-                )
-                self._interaction_summary = res.summary
-                return res.decomposition
-
             self.runner.submit(
                 "decompose (shapley interactions)",
-                run_interactions,
-                self._decompose_done,
+                shapley_interactions_frame,
+                self._decompose_with_summary,
                 self._show_error,
+                self.df_prep,
+                self.model,
+                target="value",
+                covariates=self.trained_features + list(TIME_VARS),
+                n_samples=self.decom_samples.value(),
+                seed=self.seed_spin.value(),
+                **{k: v for k, v in options.items() if k != "attribution"},
             )
             return
-        covariates = self.trained_features + list(TIME_VARS)
         self.runner.submit(
             f"decompose ({method})",
             decompose,
@@ -463,49 +853,57 @@ class AnalyseRunMixin(QMainWindow):
             self.df_prep,
             self.model,
             method=method,
-            covariates=covariates,
+            covariates=self.trained_features + list(TIME_VARS),
             n_samples=self.decom_samples.value(),
             seed=self.seed_spin.value(),
             **options,
         )
 
-    def _decompose_done(self, result: pd.DataFrame) -> None:
-        self.results["decompose"] = result
-        method = "meteorology" if "met_total" in result.columns else "emission"
-        target = self.target_combo.currentText()
+    def _decompose_with_summary(self, result: tuple[pd.DataFrame, dict[str, Any] | None]) -> None:
+        frame, self._interaction_summary = result
+        self._decompose_done(frame)
 
+    def _decompose_done(self, result: pd.DataFrame) -> None:
         from . import _decomp_plots as DP
 
+        self.results["decompose"] = result
+        method, target = (
+            ("meteorology" if "met_total" in result.columns else "emission"),
+            self.target_combo.currentText(),
+        )
         try:
+            d = DP.indexed_result(result)
             if method == "emission":
-                # Its cycles from the record as it is, whatever resolution is shown.
                 render = functools.partial(DP.emission_figure, target=target, cycles_from=result)
-                d = DP.indexed_result(result)
                 comps = [(c, lbl) for c, lbl in DP.EMI_COMPONENTS if c in d.columns]
                 dominant = max(comps, key=lambda cl: d[cl[0]].std())[1] if comps else "n/a"
                 lines = [
-                    f"emi_total = emi_base + {' + '.join(c for c, _ in comps)} — "
-                    f"largest time-scale: {dominant}."
+                    f"emi_total = emi_base + {' + '.join(c for c, _ in comps)} — largest time-scale: {dominant}."
                 ]
             else:
                 render = functools.partial(DP.meteorology_figure, target=target, cycles_from=result)
-                d = DP.indexed_result(result)
                 contribs = DP.met_contribution_columns(d)
                 dominant = max(contribs, key=lambda c: d[c].std()) if contribs else "n/a"
-                what = "groups" if self.decom_groups.text().strip() else "meteorological variables"
+                grouped = bool(self.decom_groups.text().strip())
                 how = self.decom_attribution.currentText()
-                if how == "auto":
-                    how = "shapley" if self.decom_groups.text().strip() else "sequential"
+                how = ("shapley" if grouped else "sequential") if how == "auto" else how
                 lines = [
-                    f"met_total = observed − normalised, split across {len(contribs)} "
-                    f"{what} ({how} attribution) — strongest: {dominant}."
+                    f"met_total = observed − normalised, split across {len(contribs)} {'groups' if grouped else 'meteorological variables'} ({how} attribution) — strongest: {dominant}."
                 ]
-            summary = getattr(self, "_interaction_summary", None)
-            if summary is not None and len(summary) and "mean_abs" in summary.columns:
-                top = summary.sort_values("mean_abs", ascending=False).head(3)
-                parts = [f"{row.term} ({row.mean:+.2f})" for row in top.itertuples()]
-                lines.append("Pairwise interactions, largest |mean|: " + ", ".join(parts))
-            # Each method's last result from this model, a Method selector to switch.
+            if (
+                (summary := getattr(self, "_interaction_summary", None)) is not None
+                and len(summary)
+                and "mean_abs" in summary.columns
+            ):
+                lines.append(
+                    "Pairwise interactions, largest |mean|: "
+                    + ", ".join(
+                        f"{r.term} ({r.mean:+.2f})"
+                        for r in summary.sort_values("mean_abs", ascending=False)
+                        .head(3)
+                        .itertuples()
+                    )
+                )
             if self._decom_model is not self.model:
                 self._decom_views, self._decom_model = {}, self.model
             self._decom_views[method] = (render, result, {"lines": lines})
@@ -516,98 +914,93 @@ class AnalyseRunMixin(QMainWindow):
 
             plot_df = result.set_index("date") if "date" in result.columns else result
             fig, ax = plt.subplots(figsize=(8, 3))
-            for column in plot_df.columns:
-                if pd.api.types.is_numeric_dtype(plot_df[column]):
-                    S.line(ax, plot_df.index, plot_df[column], lw=0.7, label=column)
+            for col in plot_df.columns:
+                if pd.api.types.is_numeric_dtype(plot_df[col]):
+                    S.line(ax, plot_df.index, plot_df[col], lw=0.7, label=col)
             if isinstance(plot_df.index, pd.DatetimeIndex):
                 S.format_time_axis(ax)
             ax.margins(x=0)
             S.grid(ax)
             S.legend(ax, loc="upper right", ncols=3)
             self.tab_decom.show_result(fig)
-
-        self.tabs.setCurrentWidget(self.tab_decom)
-        self.statusBar().showMessage("Decomposition done.")
-        self._log_history("decompose", method)
-        log.info("Decomposition finished")
-        # The question a decomposition invites next: does its series trend? The box's
-        # tick says so; the runner's own finished slot starts it, because this one
-        # ends before the runner knows it is free.
-        self._trend_wanted = (
-            self.trend_after.isChecked() and method == "emission" and "emi_total" in result.columns
+        self._finish_tab(
+            self.tab_decom, "Decomposition done.", "decompose", method, "Decomposition finished"
         )
-        if getattr(self, "_restoring", False):
-            self._trend_wanted = False
+        self._trend_wanted = (
+            not getattr(self, "_restoring", False)
+            and self.trend_after.isChecked()
+            and method == "emission"
+            and "emi_total" in result.columns
+        )
 
-    def _trend_resolve(self) -> tuple[pd.DataFrame, str, str, int | None, str] | None:
-        """The box's choice as a testable series: its table, the column, a name and
-        the seasonal period (the auto's, spoken when it fell back to the
-        classical). The column is ``"long-term"`` where the box points at the
-        separated long-term component (a sum of the decomposition's columns,
-        not one of them). Nothing the window can hold gives None; its why is
-        said on screen."""
-        target = self.target_combo.currentText()
-        choice = self.trend_series.currentText()
-        frame, column = self.df_prep, target
-        if (
-            choice.startswith("observed")
-            and isinstance(frame, pd.DataFrame)
-            and "value" in frame.columns
-        ):
-            # DataFrame the model was trained on has the target renamed to "value".
-            column = "value"
-        if choice.startswith("long-term"):
-            res = self.results.get("decompose")
-            long = _long_term_columns(res)
-            if res is None or long is None:
+    def _resolve_series(self, choice: str, *, for_events: bool) -> tuple[pd.DataFrame, str] | None:
+        from . import _trend
+
+        if choice.startswith("observed"):
+            frame = self.df_prep
+            column = (
+                "value"
+                if isinstance(frame, pd.DataFrame) and "value" in frame.columns
+                else self.target_combo.currentText()
+            )
+        elif choice.startswith("long-term"):
+            if (res := self.results.get("decompose")) is None or _long_term_columns(res) is None:
                 self.notify(
-                    "The long-term trend needs the emission decomposition that "
-                    "separated it (its Trend (long-term) panel) -- run the "
-                    "emission decomposition first, or choose another series.",
+                    "The long-term trend needs the emission decomposition that separated it"
+                    + ("" if for_events else " (its Trend (long-term) panel)")
+                    + " -- run the emission decomposition first, or choose another series.",
                     key="need-decompose",
                 )
                 return None
             frame, column = res, "long-term"
-        elif not choice.startswith("observed"):
-            res = self.results.get("decompose")
-            if res is None:
+        else:
+            if (res := self.results.get("decompose")) is None:
                 self.notify(
-                    "Run the decomposition first: the trend is tested on its series.",
+                    f"Run the decomposition first: {'events are flagged' if for_events else 'the trend is tested'} on its series.",
                     key="need-decompose",
                 )
                 return None
-            column = "emi_total" if choice.startswith("emission") else "met_total"
-            if column not in res.columns:
+            if (
+                column := "emi_total" if choice.startswith("emission") else "met_total"
+            ) not in res.columns:
                 self.notify(
-                    f"The decomposition has no {column!r} in it: the emission "
-                    "part needs the emission method (on chronos-2, a flaml or "
-                    "lightgbm model), the weather part the meteorology one.",
+                    f"The decomposition has no {column!r} in it: the emission part needs the emission method"
+                    + ", the weather part the meteorology one.",
                     key="need-decompose",
                 )
                 return None
             frame = res
-        if not isinstance(frame, pd.DataFrame) or (
-            column != "long-term" and column not in frame.columns
-        ):
+        try:
+            series = (
+                _trend.long_term_series(frame)
+                if column == "long-term"
+                else _trend.trend_series(frame, column)
+            )
+        except ValueError:
             self.notify(
                 f"The table the window holds has no {column!r}: train again, or "
-                "test the decomposition's series.",
+                + (
+                    "score the observed target."
+                    if for_events
+                    else "test the decomposition's series."
+                ),
                 key="need-model",
             )
             return None
-        if column == "long-term":
-            if frame["date_unix"].notna().sum() < 15:
-                self.notify(
-                    "Fewer than 15 values in the series: the trend analysis needs more.",
-                    key="need-trend",
-                )
-                return None
-        elif frame.dropna(subset=[column]).shape[0] < 15:
+        if int(series.notna().sum()) < 15:
             self.notify(
-                "Fewer than 15 values in the series: the trend analysis needs more.",
-                key="need-trend",
+                f"Fewer than 15 values in the series: the {'event search' if for_events else 'trend analysis'} needs more.",
+                key="need-events" if for_events else "need-trend",
             )
             return None
+        return frame, column
+
+    def _trend_resolve(self) -> tuple[pd.DataFrame, str, str, int | None, str] | None:
+        choice = self.trend_series.currentText()
+        if (got := self._resolve_series(choice, for_events=False)) is None:
+            return None
+        frame, column = got
+        target = self.target_combo.currentText()
         name = (
             f"{target} (observed)"
             if choice.startswith("observed")
@@ -617,39 +1010,33 @@ class AnalyseRunMixin(QMainWindow):
             if column == "emi_total"
             else f"{target} — weather part"
         )
-        segment = self.tre_segments.value()
-        if segment > 1:
+        if (segment := self.tre_segments.value()) > 1:
             name += f", {segment} segments"
-        period, note = None, ""
-        choice_seasonal = self.tre_seasonal.currentText()
-        if choice_seasonal == "auto":
+        period, note, choice_s = None, "", self.tre_seasonal.currentText()
+        if choice_s == "auto":
             from . import _trend
 
-            index = _trend._datetime_index(frame)
-            if index is not None:
-                n = int(
-                    frame["date_unix"].notna().sum()
-                    if column == "long-term"
-                    else frame[column].notna().sum()
+            if (index := _trend._datetime_index(frame)) is not None:
+                period, note = _trend.auto_seasonal(
+                    index,
+                    int(frame["date_unix" if column == "long-term" else column].notna().sum()),
                 )
-                period, note = _trend.auto_seasonal(index, n)
-        elif choice_seasonal != "none":
-            period = int(choice_seasonal)
+        elif choice_s != "none":
+            period = int(choice_s)
         return frame, column, name, period, note
 
     def _run_trend(self) -> None:
-        if not self._check_model():
+        if not self._check_model() or (got := self._trend_resolve()) is None:
             return
-        got = self._trend_resolve()
-        if got is None:
-            return
-        frame, column, name, period, note = got
         from . import _trend
 
-        self._trend_note = note
-        self._trend_name = name
-        self._trend_table = (frame, column)
-        self._trend_segmented = self.tre_segments.value() > 1
+        frame, column, name, period, note = got
+        self._trend_note, self._trend_name, self._trend_table, self._trend_segmented = (
+            note,
+            name,
+            (frame, column),
+            self.tre_segments.value() > 1,
+        )
         if self._trend_segmented:
             ok = self.runner.submit(
                 "trend (segmented)",
@@ -683,159 +1070,200 @@ class AnalyseRunMixin(QMainWindow):
         if not ok:
             self._trend_note = ""
 
-    def _trend_done(self, result: pd.DataFrame) -> None:
+    def _finish_trend(self, result: Any, *, segmented: bool) -> None:
         from . import _trend
 
         self._trend_wanted = False
-        self.results["trend"] = result.summary()  # the Trend tab's light, export and session
         summary = result.summary()
+        self.results["trend"] = summary
         frame, column = self._trend_table or (None, "")
-        try:
-            series = _trend.trend_series(frame, column) if frame is not None else None
-        except ValueError:
-            series = None
-        self._trend_series = series
-        self._trend_raw = result
-        verdict = _trend.trend_verdict(result, self._trend_name or column)
-        lines = ([self._trend_note] if self._trend_note else []) + list(result.notes)
-        rows = [list(r) for r in summary.itertuples(index=False, name=None)]
-        self.tab_trend.show_result(
-            _trend.trend_fig(series, result) if series is not None else None,
-            verdict=verdict,
-            lines=lines,
-            header=["metric", "value"],
-            rows=rows,
-        )
-        self.tabs.setCurrentWidget(self.tab_trend)
-        self.statusBar().showMessage("Trend analysis done.")
-        self._log_history("trend", self._trend_name)
-        log.info("Trend analysis finished (%s)", self._trend_name)
-
-    def _trend_breaks_done(self, result: Any) -> None:
-        from . import _trend
-
-        self._trend_wanted = False
-        self.results["trend"] = result.summary()  # the Trend tab's light, export and session
-        summary = result.summary()
-        frame, column = self._trend_table or (None, "")
-        if frame is None:
-            series = None
-        else:
-            try:
-                series = (
-                    _trend.long_term_series(frame)
-                    if column == "long-term"
-                    else _trend.trend_series(frame, column)
-                )
-            except ValueError:
-                series = None
-        self._trend_series = series
-        self._trend_raw = result
-        verdict = _trend.trend_breaks_verdict(result, self._trend_name or column)
-        lines = ([self._trend_note] if self._trend_note else []) + list(result.notes)
-        rows = [list(r) for r in summary.itertuples(index=False, name=None)]
-        self.tab_trend.show_result(
-            _trend.trend_breaks_fig(series, result) if series is not None else None,
-            verdict=verdict,
-            lines=lines,
-            header=list(summary.columns),
-            rows=rows,
-        )
-        self.tabs.setCurrentWidget(self.tab_trend)
-        self.statusBar().showMessage("Segmented trend done.")
-        self._log_history("trend", self._trend_name)
-        log.info("Segmented trend finished (%s)", self._trend_name)
-
-    def _events_resolve(self) -> tuple[pd.DataFrame, str] | None:
-        """The events box's series choice as the table and column to score:
-        the trend box's four choices read against what the window holds.
-        None, said on screen, when the choice points at nothing the window
-        has; the score itself needs what the trend analysis needs. The task is
-        given the table and column, not the built series, so the command log
-        can name the table and a saved session repeats the search."""
-        from . import _trend
-
-        choice = self.events_series.currentText()
-        if choice.startswith("observed"):
-            frame = self.df_prep
-            column = (
-                "value"
-                if isinstance(frame, pd.DataFrame) and "value" in frame.columns
-                else self.target_combo.currentText()
-            )
-        elif choice.startswith("long-term"):
-            res = self.results.get("decompose")
-            if res is None or _long_term_columns(res) is None:
-                self.notify(
-                    "The long-term trend needs the emission decomposition that "
-                    "separated it -- run the emission decomposition first, or "
-                    "choose another series.",
-                    key="need-decompose",
-                )
-                return None
-            frame, column = res, "long-term"
-        else:
-            res = self.results.get("decompose")
-            if res is None:
-                self.notify(
-                    "Run the decomposition first: events are flagged on its series.",
-                    key="need-decompose",
-                )
-                return None
-            column = "emi_total" if choice.startswith("emission") else "met_total"
-            if column not in res.columns:
-                self.notify(
-                    f"The decomposition has no {column!r} in it: the emission "
-                    "part needs the emission method, the weather part the "
-                    "meteorology one.",
-                    key="need-decompose",
-                )
-                return None
-            frame = res
         try:
             series = (
-                _trend.long_term_series(frame)
-                if column == "long-term"
-                else _trend.trend_series(frame, column)
+                None
+                if frame is None
+                else (
+                    _trend.long_term_series(frame)
+                    if (segmented and column == "long-term")
+                    else _trend.trend_series(frame, column)
+                )
             )
         except ValueError:
+            series = None
+        self._trend_series, self._trend_raw = series, result
+        self.tab_trend.show_result(
+            (_trend.trend_breaks_fig if segmented else _trend.trend_fig)(series, result)
+            if series is not None
+            else None,
+            verdict=(_trend.trend_breaks_verdict if segmented else _trend.trend_verdict)(
+                result, self._trend_name or column
+            ),
+            lines=([self._trend_note] if self._trend_note else []) + list(result.notes),
+            header=list(summary.columns) if segmented else ["metric", "value"],
+            rows=[list(r) for r in summary.itertuples(index=False, name=None)],
+        )
+        label = "Segmented trend" if segmented else "Trend analysis"
+        self._finish_tab(
+            self.tab_trend,
+            f"{label} done.",
+            "trend",
+            self._trend_name,
+            f"{label} finished ({self._trend_name})",
+        )
+
+    def _trend_done(self, result: Any) -> None:
+        self._finish_trend(result, segmented=False)
+
+    def _trend_breaks_done(self, result: Any) -> None:
+        self._finish_trend(result, segmented=True)
+
+    def _run_separability(self) -> None:
+        if not isinstance(result := self.results.get("normalise"), pd.DataFrame):
             self.notify(
-                f"The table the window holds has no {column!r}: train again, or "
-                "score the observed target.",
-                key="need-model",
+                "Run the normalisation first: the check reads its observed and normalised columns.",
+                key="sep-needs-normalise",
             )
-            return None
-        if int(series.notna().sum()) < 15:
+            return
+        if not (met := self._met_features()):
             self.notify(
-                "Fewer than 15 values in the series: the event search needs more.",
-                key="need-events",
+                "The check needs the meteorological covariates: tick them on the Model page and train once.",
+                key="sep-needs-covariates",
             )
-            return None
-        return frame, column
+            return
+        self.runner.submit(
+            "separability check",
+            separability_call,
+            self._separability_done,
+            self._show_error,
+            result,
+            self.df_prep,
+            met,
+            model=self.model,
+            seed=self.seed_spin.value(),
+        )
+
+    def _separability_done(self, diag: Any) -> None:
+        from . import uilang
+
+        self._separability_dialog = show_text_dialog(
+            self,
+            "Separability check",
+            "Whether the normalised series' counterfactual holds up: how much weather was removed, whether the meteorology still explains what is left, and the residual separability bounds. The warnings are normet's own thresholds.",
+            separability_report(diag, uilang.language()),
+            size=(720, 560),
+        )
+
+    def _show_audit_dialog(self, title: str, intro: str, text: str) -> None:
+        self._audit_dialog = show_text_dialog(self, title, intro, text, size=(720, 520))
+
+    def _run_mediation_audit(self) -> None:
+        if self.df_raw is None:
+            self.notify("Load a dataset first.", key="med-needs-data")
+            return
+        target, numeric = (
+            self.target_combo.currentText(),
+            [c for c in self.df_raw.columns if pd.api.types.is_numeric_dtype(self.df_raw[c])],
+        )
+        if (
+            temp_col := next(
+                (c for c in numeric if c.lower() in ("t2m", "temp", "air_temp", "temperature")),
+                None,
+            )
+        ) is None:
+            self.notify(
+                "No temperature column (t2m / temp / air_temp) found in the loaded table.",
+                key="med-needs-temp",
+            )
+            return
+        disp = [
+            c
+            for c in numeric
+            if c.lower() in ("ws", "wd", "blh", "tp", "ventilation_coef", "u_wind", "v_wind")
+            and c != target
+        ]
+        self.runner.submit(
+            "thermal mediation audit",
+            mediation_audit_call,
+            self._mediation_audit_done,
+            self._show_error,
+            self.df_raw,
+            target,
+            temp_col=temp_col,
+            dispersion_vars=disp or None,
+            log_transform=True,
+        )
+
+    def _mediation_audit_done(self, audit: Any) -> None:
+        self._show_audit_dialog(
+            "Thermal mediation audit (T→E→Y)",
+            "Regression Kink Design (RKD/HDD) separating non-smooth temperature-driven emissions (e.g. winter space heating) from smooth physical/chemical temperature effects.",
+            audit.summary(),
+        )
+
+    def _run_eiv_audit(self) -> None:
+        if not isinstance(result := self.results.get("normalise"), pd.DataFrame):
+            self.notify(
+                "Run the normalisation first: the EIV audit compares afternoon vs. nocturnal deweathered series.",
+                key="eiv-needs-normalise",
+            )
+            return
+        if (met_df := self.df_raw if self.df_raw is not None else self.df_prep) is None:
+            self.notify("Load the meteorological table first.", key="eiv-needs-met")
+            return
+        self.runner.submit(
+            "diurnal EIV audit",
+            diurnal_eiv_audit_call,
+            self._eiv_audit_done,
+            self._show_error,
+            result,
+            met_df,
+        )
+
+    def _eiv_audit_done(self, audit: Any) -> None:
+        self._show_audit_dialog(
+            "Diurnal well-mixed layer EIV audit",
+            "Contrasts afternoon convective boundary layer anchor trends (13:00–16:00 LT) against nocturnal stable boundary layer trends and stability-proxy residual leakage.",
+            audit.summary(),
+        )
+
+    def _events_resolve(self) -> tuple[pd.DataFrame, str] | None:
+        return self._resolve_series(self.events_series.currentText(), for_events=True)
 
     def _run_events(self) -> None:
-        """Flag the record's event windows on a worker: score every
-        timestamp, then the consecutive stretches above the threshold
-        (``normet.detect_events``). IsolationForest and STL each cost a
-        fit over the record, which is not the GUI thread's to spend."""
-        if not self._check_model():
-            return
-        got = self._events_resolve()
-        if got is None:
+        if not self._check_model() or (got := self._events_resolve()) is None:
             return
         frame, column = got
-        method = self.events_method.currentText()
-        name = S.formula(self.target_combo.currentText())
-        choice = self.events_series.currentText()
-        if choice.startswith("long-term"):
-            name = "long-term trend"
-        elif choice.startswith("emission"):
-            name = "emi_total"
-        elif choice.startswith("meteorology"):
-            name = "met_total"
-        # Spoken at submit, like the trend's note: the panel's combos stay
-        # live while the task runs, and the result must say what was asked.
-        self._events_spec = (method, self.events_k.value(), self.events_min_len.value(), name)
+        method, choice = self.events_method.currentText(), self.events_series.currentText()
+        name = (
+            "long-term trend"
+            if choice.startswith("long-term")
+            else "emi_total"
+            if choice.startswith("emission")
+            else "met_total"
+            if choice.startswith("meteorology")
+            else S.formula(self.target_combo.currentText())
+        )
+        k, min_len = self.events_k.value(), self.events_min_len.value()
+        self._events_spec = (method, k, min_len, name)
+        if method == "jepa":
+            if not (met_cols := self._met_features()):
+                self.notify(
+                    "The latent (JEPA) method needs the meteorological covariates: tick them on the Model page and train once.",
+                    key="jepa-needs-covariates",
+                )
+                return
+            self.runner.submit(
+                "events (jepa)",
+                jepa_events_call,
+                self._events_done,
+                self._show_error,
+                self.df_prep,
+                self.target_combo.currentText(),
+                met_cols,
+                k=k,
+                min_length=min_len,
+                seed=self.seed_spin.value(),
+            )
+            return
         self.runner.submit(
             f"events ({method})",
             events_call,
@@ -844,15 +1272,12 @@ class AnalyseRunMixin(QMainWindow):
             frame,
             column,
             method=method,
-            k=self.events_k.value(),
-            min_length=self.events_min_len.value(),
+            k=k,
+            min_length=min_len,
             seed=self.seed_spin.value(),
         )
 
     def _events_done(self, got: tuple[pd.Series, pd.DataFrame]) -> None:
-        """The Events tab: the score strip with the flagged windows shaded,
-        the event table above it, and a verdict that counts what was
-        flagged."""
         scores, events = got
         method, k, min_length, name = self._events_spec
         self.results["events"] = events
@@ -870,18 +1295,20 @@ class AnalyseRunMixin(QMainWindow):
             header=header,
             rows=rows,
         )
-        self.tabs.setCurrentWidget(self.tab_events)
-        self.statusBar().showMessage("Event search done.")
-        self._log_history("events", method)
-        log.info("Event search finished (%s, %d windows)", method, len(events))
+        self._finish_tab(
+            self.tab_events,
+            "Event search done.",
+            "events",
+            method,
+            f"Event search finished ({method}, {len(events)} windows)",
+        )
 
     def _run_unc(self) -> None:
         if not self._check_model():
             return
         from .nm import decompose_uncertainty
 
-        variables_resample = self._selected_norm_vars() or None
-        cfg = self._model_config(self.unc_backend.currentText())
+        backend = self.unc_backend.currentText()
         self.runner.submit(
             "uncertainty decomposition",
             decompose_uncertainty,
@@ -889,10 +1316,10 @@ class AnalyseRunMixin(QMainWindow):
             self._show_error,
             self.df_raw,
             self.target_combo.currentText(),
-            backend=self.unc_backend.currentText(),
+            backend=backend,
             covariates=self.trained_features + list(TIME_VARS),
-            variables_resample=variables_resample,
-            model_config=cfg,
+            variables_resample=self._selected_norm_vars() or None,
+            model_config=self._model_config(backend),
             n_samples=self.unc_samples.value(),
             n_models=self.unc_models.value(),
             seed=self.seed_spin.value(),
@@ -904,22 +1331,25 @@ class AnalyseRunMixin(QMainWindow):
         from . import _uncertainty
 
         self._unc_raw = result
-        self.results["uncertainty"] = result.frame()  # the tab's light, export and session
+        self.results["uncertainty"] = result.frame()
         summary = result.summary()
-        # The run's own numbers, read off the result: a restored session re-shows
-        # the saved run under its own settings, whatever the panel stands at now.
-        name = f"{result.target} ({result.n_models} members x {result.n_weather_draws} met draws)"
         self.tab_unc.show_result(
             result.plot(),
-            verdict=_uncertainty.verdict(result, name),
+            verdict=_uncertainty.verdict(
+                result,
+                f"{result.target} ({result.n_models} members x {result.n_weather_draws} met draws)",
+            ),
             lines=list(result.notes),
             header=list(summary.columns),
             rows=[list(r) for r in summary.itertuples(index=False, name=None)],
         )
-        self.tabs.setCurrentWidget(self.tab_unc)
-        self.statusBar().showMessage("Uncertainty decomposition done.")
-        self._log_history("uncertainty", f"n_models={self.unc_models.value()}")
-        log.info("Uncertainty decomposition finished (%s)", result)
+        self._finish_tab(
+            self.tab_unc,
+            "Uncertainty decomposition done.",
+            "uncertainty",
+            f"n_models={self.unc_models.value()}",
+            f"Uncertainty decomposition finished ({result})",
+        )
 
     def _run_rolling(self) -> None:
         if not self._check_model():
@@ -938,34 +1368,41 @@ class AnalyseRunMixin(QMainWindow):
             window_days=self.roll_window.value(),
             rolling_every=self.roll_step.value(),
             n_samples=self.roll_samples.value(),
+            n_cores=self._n_cores(self.norm_cores),
             seed=self.seed_spin.value(),
         )
 
     def _rolling_done(self, result: pd.DataFrame) -> None:
-        self.results["rolling"] = result
         from .nm import window_columns
 
-        rolling_cols = window_columns(result)
-        window, step = self.roll_window.value(), self.roll_step.value()
-
-        def render(d: pd.DataFrame):
-            return self._rolling_figure(d, rolling_cols, window, step)
-
-        self.tab_roll.show_timeseries(render, result)
-        self.tabs.setCurrentWidget(self.tab_roll)
-        self.statusBar().showMessage("Rolling normalisation done.")
-        self._log_history("rolling", f"{len(rolling_cols)} windows")
-        log.info("Rolling finished (%d windows)", len(rolling_cols))
+        self.results["rolling"] = result
+        rolling_cols, window, step = (
+            window_columns(result),
+            self.roll_window.value(),
+            self.roll_step.value(),
+        )
+        self.tab_roll.show_timeseries(
+            lambda d: self._rolling_figure(d, rolling_cols, window, step), result
+        )
+        self._finish_tab(
+            self.tab_roll,
+            "Rolling normalisation done.",
+            "rolling",
+            f"{len(rolling_cols)} windows",
+            f"Rolling finished ({len(rolling_cols)} windows)",
+        )
 
     @staticmethod
+    @S.styled
     def _rolling_figure(result: pd.DataFrame, rolling_cols: list[str], window: int, step: int):
-        """Mean of the rolling windows' series, ±1 SD where windows overlap."""
         import matplotlib.pyplot as plt
 
         mean = result[rolling_cols].mean(axis=1, skipna=True)
-        overlap = result[rolling_cols].notna().sum(axis=1)
-        std = result[rolling_cols].std(axis=1, skipna=True).where(overlap >= 2)
-
+        std = (
+            result[rolling_cols]
+            .std(axis=1, skipna=True)
+            .where(result[rolling_cols].notna().sum(axis=1) >= 2)
+        )
         fig, ax = plt.subplots(figsize=(8, 3))
         dense = len(result) > 1500
         if "observed" in result.columns:
@@ -996,8 +1433,7 @@ class AnalyseRunMixin(QMainWindow):
             label="rolling mean",
         )
         ax.set_title(
-            f"Rolling normalisation — mean of {len(rolling_cols)} windows "
-            f"({window} d window, {step} d step)"
+            f"Rolling normalisation — mean of {len(rolling_cols)} windows ({window} d window, {step} d step)"
         )
         if isinstance(result.index, pd.DatetimeIndex):
             S.format_time_axis(ax)
@@ -1011,15 +1447,13 @@ class AnalyseRunMixin(QMainWindow):
             return
         if "normalise" not in self.results:
             self.notify(
-                "Multi-scale decomposition needs Y_∞ from the normalisation as its "
-                "full-record baseline — run Normalise, then come back here.",
+                "Multi-scale decomposition needs Y_∞ from the normalisation as its full-record baseline — run Normalise, then come back here.",
                 key="need-normalise",
                 actions=(("Run normalisation", self._run_normalise),),
             )
             return
         from ._multiscale import compute_multiscale
 
-        y_inf = self.results["normalise"]["normalised"]
         self.runner.submit(
             "multi-scale decomposition",
             compute_multiscale,
@@ -1029,11 +1463,11 @@ class AnalyseRunMixin(QMainWindow):
             model=self.model,
             covariates=self.trained_features + list(TIME_VARS),
             variables_resample=self._selected_norm_vars() or None,
-            y_inf=y_inf,
+            y_inf=self.results["normalise"]["normalised"],
             fast_days=self.ms_fast.value(),
             meso_days=self.ms_meso.value(),
             slow_days=self.ms_slow.value(),
-            n_samples=self.roll_samples.value(),
+            n_samples=self.ms_samples.value(),
             n_cores=self._n_cores(self.norm_cores),
             seed=self.seed_spin.value(),
         )
@@ -1042,53 +1476,52 @@ class AnalyseRunMixin(QMainWindow):
         from ._multiscale_plots import available_bands, multiscale_figure
 
         self._multiscale_raw = result
-        target = self.target_combo.currentText()
-        series = {k: v for k, v in result.items() if isinstance(v, pd.Series)}
-
-        def render(d: pd.DataFrame):
-            # The series at the resolution chosen; the bands' σ from the record as it is.
-            drawn = {**result, **{k: d[k] for k in series if k in d.columns}}
-            return multiscale_figure(drawn, target=target, sigma_from=result)
-
-        bands = available_bands(result)
-        lines = list(result.get("notes") or [])
-
+        target, series = (
+            self.target_combo.currentText(),
+            {k: v for k, v in result.items() if isinstance(v, pd.Series)},
+        )
+        bands, lines = available_bands(result), list(result.get("notes") or [])
         if bands:
-            sigmas = {key: float(result[key].std()) for key, _ in bands}
-            dominant = max(sigmas, key=sigmas.get)
+            sigmas = {k: float(result[k].std()) for k, _ in bands}
+            dom = max(sigmas, key=sigmas.get)
             verdict = (
                 "ok",
-                f"Dominant residual timescale: {dominant} (σ={sigmas[dominant]:.2f}) — "
-                f"{dict(bands)[dominant]}",
+                f"Dominant residual timescale: {dom} (σ={sigmas[dom]:.2f}) — {dict(bands)[dom]}",
             )
         else:
             verdict = (
                 "warn",
                 "No band was computable — see the notes for why each scale was skipped.",
             )
-
         if series:
+            df_s = pd.DataFrame(series)
             self.tab_multiscale.show_timeseries(
-                render, pd.DataFrame(series), verdict=verdict, lines=lines
+                lambda d: multiscale_figure(
+                    {**result, **{k: d[k] for k in series if k in d.columns}},
+                    target=target,
+                    sigma_from=result,
+                ),
+                df_s,
+                verdict=verdict,
+                lines=lines,
             )
+            self.results["multiscale"] = df_s
         else:
             self.tab_multiscale.show_result(
                 multiscale_figure(result, target=target), verdict=verdict, lines=lines
             )
-        self.tabs.setCurrentWidget(self.tab_multiscale)
-
-        if series:
-            self.results["multiscale"] = pd.DataFrame(series)
-
-        self.statusBar().showMessage("Multi-scale decomposition done.")
-        self._log_history("multiscale", f"{len(bands)}/3 bands computed")
-        log.info("Multi-scale decomposition finished (%d/3 bands)", len(bands))
+        self._finish_tab(
+            self.tab_multiscale,
+            "Multi-scale decomposition done.",
+            "multiscale",
+            f"{len(bands)}/3 bands computed",
+            f"Multi-scale decomposition finished ({len(bands)}/3 bands)",
+        )
 
     def _run_pdp(self) -> None:
         if not self._check_model():
             return
-        variables = _checked_items(self.pdp_vars)
-        if not variables:
+        if not (variables := _checked_items(self.pdp_vars)):
             self.notify("Tick at least one variable for the PDP.", key="need-pdp-vars")
             return
         from .nm import pdp
@@ -1105,18 +1538,21 @@ class AnalyseRunMixin(QMainWindow):
         )
 
     def _pdp_done(self, result: pd.DataFrame) -> None:
-        self.results["pdp"] = result
         from .nm import pdp_grid as _pdp_grid
 
-        # The tab names the figure; the shared y label says what is predicted.
+        self.results["pdp"] = result
         target = S.formula(self.target_combo.currentText())
-        fig = _pdp_grid(
-            result,
-            ylabel=f"Partial dependence of {target}" if target else "Partial dependence",
-            data=self.df_prep,  # each variable's deciles along its axis
+        self.tab_pdp.show_result(
+            _pdp_grid(
+                result,
+                ylabel=f"Partial dependence of {target}" if target else "Partial dependence",
+                data=self.df_prep,
+            )
         )
-        self.tab_pdp.show_result(fig)
-        self.tabs.setCurrentWidget(self.tab_pdp)
-        self.statusBar().showMessage("PDP done.")
-        self._log_history("pdp", f"{result['variable'].nunique()} variables")
-        log.info("PDP finished")
+        self._finish_tab(
+            self.tab_pdp,
+            "PDP done.",
+            "pdp",
+            f"{result['variable'].nunique()} variables",
+            "PDP finished",
+        )

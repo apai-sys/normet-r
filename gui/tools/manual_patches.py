@@ -107,7 +107,7 @@ patch(EN, "features: training", r"""  \item AutoML training with FLAML (an estim
         further statistics.""", r"""  \item Training with LightGBM (a random hyperparameter search) or H2O AutoML (an
         algorithm search over a set number of models), with the held-out fit reported
         as $R^2$, RMSE and nine further statistics.""")
-patch(EN, "features: no Chronos-2", r"""  \item Zero-shot de-weathering with the Chronos-2 time-series foundation model, on
+patch(EN, "features: no Chronos", r"""  \item Zero-shot de-weathering with the Chronos time-series foundation model, on
         the same result schema --- no training needed. In-context normalisation
         (ICN) turns the model's own forecast error into a paired de-weathering
         estimate, with an optional surprise gate and a draw bank that stores the raw
@@ -204,6 +204,31 @@ enough to hit H2O's safety cap can stop somewhere else.
 """)
 patch(EN, "modstats", r"""\code{modStats} predicts the training rows,""", r"""\code{nm\_modStats} predicts the training rows,""")
 patch(EN, "normalise_auto", r"""noisier. \code{normalise\_auto} chooses $N$ for you:""", r"""noisier. \code{nm\_normalise\_auto} chooses $N$ for you:""")
+patch(EN, "fast track R names", r"""\paragraph{Deterministic fast track (default).} By default (\code{method="auto"}),
+\code{normalise} and \code{do\_all} take a deterministic stratified quadrature path
+when no Monte-Carlo-only option (\code{return\_mc\_se}, \code{control\_variates},
+\code{block\_hours}, \code{stratify\_by}, etc.) is requested. It partitions the pool
+along a sensitivity-ordered score using a fixed tail-weighted density (35/91/34 split at
+the default \code{n\_strata=160}), evaluates every row at each stratum's mass midpoint
+with a zero-cost first-order mean correction, and removes all Monte-Carlo variance while
+matching the exact pool mean across strata counts. Setting
+\code{return\_discretisation\_band=True} attaches \code{discretisation\_band}, a
+stratification-sensitivity diagnostic (not a formal error bound) that roughly halves from
+40 to 160 strata. Pass \code{method="mc"} to run the classic stochastic path, or
+\code{do\_all(target=[...])} with the world-model backend for joint multi-species
+normalisation.""", r"""\paragraph{Deterministic fast track (default).} By default (\code{method = "auto"}),
+\code{nm\_normalise} and \code{nm\_do\_all} take a deterministic stratified quadrature path
+when no Monte-Carlo-only option (\code{return\_mc\_se}, \code{control\_variates},
+\code{block\_hours}, \code{stratify\_by}, etc.) is requested. It partitions the pool
+along a sensitivity-ordered score using a fixed tail-weighted density (35/91/34 split at
+the default \code{n\_strata = 160}), evaluates every row at each stratum's mass midpoint
+with a zero-cost first-order mean correction, and removes all Monte-Carlo variance while
+matching the exact pool mean across strata counts. Setting
+\code{return\_discretisation\_band = TRUE} attaches \code{discretisation\_band}, a
+stratification-sensitivity diagnostic (not a formal error bound) that roughly halves from
+40 to 160 strata. Pass \code{method = "mc"} to run the classic stochastic path, or
+\code{nm\_fit\_world\_model()} with \code{nm\_wm\_normalise()} for joint multi-species
+normalisation.""")
 patch(EN, "conditional pool", r"""meteorology. \code{conditional\_on} restricts the pool to rows meeting a condition --- a value, a list
 of values, or a function of the column, as \code{\{"ws": lambda v: v < 2\}} draws from
 calm hours only. \code{resample\_pools} draws some variables from a pool of
@@ -217,7 +242,7 @@ patch(EN, "seed", r"""\paragraph{Reproducibility.} The draws are seeded (\code{s
 patch(EN, "groups", r"""\paragraph{Groups.} \code{groups=\{"local": met\_cols, "transport": traj\_cols\}} gives one""",
       r"""\paragraph{Groups.} \code{groups = list(local = met\_cols, transport = traj\_cols)} gives one""")
 patch(EN, "rolling", r"""\code{rolling} normalises the record window by window:""", r"""\code{nm\_rolling} normalises the record window by window:""")
-passage(EN, "no Chronos-2", r"""\section{Zero-shot de-weathering with Chronos-2}\label{sec:chronos}""",
+passage(EN, "no Chronos", r"""\section{Zero-shot de-weathering with Chronos}\label{sec:chronos}""",
         r"""\section{Synthetic control}\label{sec:scmtheory}""", "")
 patch(EN, "mlscm", r"""  \item[\code{mlscm}] ML-augmented SCM (\emph{experimental}): an AutoML model maps donor""",
       r"""  \item[\code{mlscm}] ML-augmented SCM (\emph{experimental}): a LightGBM or H2O model maps donor""")
@@ -228,12 +253,22 @@ patch(EN, "diagnostics", r"""\code{scm\_diagnostics} reports the pre-cutoff fit"
 patch(EN, "noise fits", r"""fitted with $R^2 = -0.05$ from 5 donors, 0.69 from 20 and 0.997 from 53; classic SCM, with
 40 random-walk donors over 12 months, fits a shuffled series with 0.60. So the SCM Studio""",
       r"""fitted with $R^2 = 0.06$ from 5 donors, 0.81 from 20 and 0.999 from 53. So the SCM Studio""")
-patch(EN, "conformal", r"""  \item[Conformal interval] \code{conformal\_effect\_interval} gives a finite-sample
-        interval for the average post-period effect (Chernozhukov, W\"uthrich and Zhu,
-        2021); \code{rmspe\_ratio\_test} gives Abadie's post/pre RMSPE-ratio test.""",
-      r"""  \item[Conformal interval] \code{nm\_conformal\_effect\_interval} gives a finite-sample
-        interval for the average post-period effect (Chernozhukov, W\"uthrich and Zhu,
-        2021); \code{nm\_rmspe\_ratio\_test} gives Abadie's post/pre RMSPE-ratio test.""")
+patch(EN, "conformal", r"""  \item[Conformal interval] \code{conformal\_effect\_interval} gives a Student-$t$
+        interval with Newey--West HAC standard errors (supporting
+        \code{bandwidth="andrews"} for strongly autocorrelated hourly series), while
+        \code{conformal\_inference} runs Chernozhukov, W\"uthrich and Zhu (2021)
+        full-horizon refitting and returns a contiguous accepted interval
+        (\code{ci\_connected}); \code{rmspe\_ratio\_test} gives Abadie's post/pre
+        RMSPE-ratio test, and \code{transport\_adjusted\_scm} excludes missing donor
+        exposure timestamps rather than zero-filling gaps.""",
+      r"""  \item[Conformal interval] \code{nm\_conformal\_effect\_interval} gives a Student-$t$
+        interval with Newey--West HAC standard errors (with \code{bandwidth = "andrews"}
+        available on HAC estimators for strongly autocorrelated hourly series), while
+        \code{nm\_conformal\_inference} runs Chernozhukov, W\"uthrich and Zhu (2021)
+        full-horizon refitting and returns a contiguous accepted interval
+        (\code{ci\_connected}); \code{nm\_rmspe\_ratio\_test} gives Abadie's post/pre
+        RMSPE-ratio test, and \code{nm\_transport\_adjusted\_scm} excludes missing donor
+        exposure timestamps rather than zero-filling gaps.""")
 
 # -- getting started: the package's data sets -------------------------------------------------
 patch(EN, "my1", r"""2020, the UK's COVID-19 lockdown in it (\code{load\_my1()} below).""",
@@ -261,11 +296,11 @@ Data set & Contents & Used for \\
 
 # -- the interface: R's functions, R's backends, Cancel ends R --------------------------------
 patch(EN, "model page", r"""  \item[Model] Backend, split, training fraction, search trials,
-        estimators, seed; for Chronos-2 the device and fine-tuning instead
+        estimators, seed; for Chronos the device and fine-tuning instead
         (Chapter~\ref{ch:train}).""", r"""  \item[Model] Backend, split, training fraction, search trials (or, for H2O, the model
         count and the algorithms), seed (Chapter~\ref{ch:train}).""")
-patch(EN, "run buttons", r"""Train model / Load Chronos-2 & a table, one predictor ticked & \code{build\_model} \\
-Fine-tune Chronos-2   & Chronos-2 loaded         & \code{finetune} \\
+patch(EN, "run buttons", r"""Train model / Load Chronos & a table, one predictor ticked & \code{build\_model} \\
+Fine-tune Chronos   & the Base checkpoint to adapt (default a Chronos-2 one) & \code{finetune} \\
 Run normalisation     & a model, one variable to resample & \code{normalise}, \code{dml\_normalise}, \code{normalise\_ox\_invariant} or \code{normalise\_regime\_conditioned} (the engine) \\
 Run decomposition     & a model                  & \code{decompose}; \code{icn\_decompose} with the ICN engine \\
 Run rolling normalisation & an AutoML model      & \code{rolling} \\
@@ -386,15 +421,21 @@ $@train_r2@$ on the @train_n@ training hours. The calendar --- the day of the ye
 and the hour --- and the wind direction carry the most gain.}{fig:model}"""))
 patch(EN, "a poor fit", r"""moderate or poor model, try more predictors, more search trials or more estimators.""",
       r"""moderate or poor model, try more predictors, more search trials, or H2O.""")
-passage(EN, "no Chronos-2 settings", r"""\section{Chronos-2}\label{sec:chronosui}""",
+passage(EN, "no Chronos settings", r"""\section{Chronos}\label{sec:chronosui}""",
         r"""% ============================ 7. NORMALISATION ================================""", "")
 
 # -- normalising, decomposing, rolling ---------------------------------------------------------
-patch(EN, "samples", r"""  \item[Samples] Monte-Carlo draws, 300 by default (8 on Chronos-2;
-        Section~\ref{sec:normalise} on how many are enough). Under Chronos-2's
+patch(EN, "samples", r"""  \item[Method \& strata] \code{auto} (default) selects the deterministic stratified
+        fast track (\code{n\_strata=160} by default, or \code{exact} for compatible
+        world-model fits); choose \code{mc} to run Monte-Carlo sampling.
+  \item[Samples] Monte-Carlo draws, 300 by default when \code{method="mc"} (8 on Chronos;
+        Section~\ref{sec:normalise} on how many are enough). Under Chronos's
         \code{icn} method the count is the counterfactual weather trajectories per
-        anchor.""", r"""  \item[Samples] Monte-Carlo draws, 300 by default (Section~\ref{sec:normalise} on how
-        many are enough).""")
+        anchor.""", r"""  \item[Method \& strata] \code{auto} (default) selects the deterministic stratified
+        fast track (\code{n\_strata = 160} by default, or \code{exact} for compatible
+        world-model fits); choose \code{mc} to run Monte-Carlo sampling.
+  \item[Samples] Monte-Carlo draws, 300 by default when \code{method = "mc"}
+        (Section~\ref{sec:normalise} on how many are enough).""")
 patch(EN, "cycle profiles", r"""above is shown at. In a script: \code{nm.cycle\_profiles(result, ["observed",
 "normalised"])}.""", r"""above is shown at. In R: \code{nm\_cycle\_profiles(result, c("observed",
 "normalised"))}.""")
@@ -410,7 +451,7 @@ was cleaner than usual (observed 2.7 below normalised), in June and August dirti
       fill(r"""From February to April the normalised series falls by @feb_apr_norm@ (@feb_apr_pct@), against
 @feb_apr_obs@ observed: almost none of the spring drop was the weather. In March the weather
 was cleaner than usual (observed @mar_cleaner@ below normalised), in June and August dirtier."""))
-patch(EN, "no Chronos-2 rows", r"""\note{On Chronos-2 with the \code{deweather} method the first \code{context\_length} rows
+patch(EN, "no Chronos rows", r"""\note{On Chronos with the \code{deweather} method the first \code{context\_length} rows
 are seeded with the observed values; they are shaded grey on the figure, the line under it
 says how many there are, and the mean is taken over the rest. With \code{icn} nothing is
 seeded: the bidirectional passes cover the record, and only hours no anchor sees are left
@@ -456,7 +497,7 @@ df <- df[df$code %in% c(donors, "MY1"), ]
 write.csv(df, "ulez_panel.csv", row.names = FALSE)
 \end{lstlisting}""")
 patch(EN, "similarity", r"""  \item[Rank donors by similarity] (needs the \code{foundation} extra) Embeds every
-        unit's pre-cutoff record with Chronos-2 and ranks the others by the cosine
+        unit's pre-cutoff record with Chronos and ranks the others by the cosine
         similarity of their dynamics to the treated unit's, on the \tab{Similarity} tab;
         \emph{Tick the top N} and \emph{Apply} make those the pool.
 """, "")
@@ -521,8 +562,8 @@ RStudio (not under \code{Rscript}), and changed as any ggplot is. \tab{R $\right
 Script\ldots} writes the result the open tab shows (Normalised, Decomposition --- the
 method shown --- Rolling or PDP) as a CSV, and beside it the R that reads it, draws it so
 and saves it as a PDF: a figure to change in R without training the model again.""")
-patch(EN, "saved session", r"""before the results were saved. A Chronos-2 checkpoint is not written (it is the
-pretrained model, about 500~MB): load it again to go on. A session file is a Python pickle:
+patch(EN, "saved session", r"""before the results were saved. A Chronos checkpoint is not written (it is the
+pretrained model, about 300~MB): load it again to go on. A session file is a Python pickle:
 open only one you or the window wrote.""", r"""before the results were saved. A session file is a Python pickle, with the R models'
 folders inside it, so it opens on another machine: open only one you or the window wrote.""")
 patch(EN, "session script", r"""table, model and results, and the panel set from the calls it made. The script is Python
@@ -636,15 +677,15 @@ FLAML metric                   & $R^2$ & $R^2$ \\
 LightGBM search trials         & 6 & 50 \\""", r"""LightGBM search trials         & 20 & 50, each scored by 5-fold CV \\
 H2O search models              & 5, 600 s safety cap & ---, 60 s cap \\
 H2O algorithms                 & GBM & GBM \\""")
-patch(EN, "defaults: samples", r"""Normalisation samples          & 300 (Chronos-2: 8) & 300 (Chronos-2: 8) \\""",
+patch(EN, "defaults: samples", r"""Normalisation samples          & 300 (Chronos: 8) & 300 (Chronos: 8) \\""",
       r"""Normalisation samples          & 300 & 300 \\""")
 patch(EN, "defaults: auto", r"""\code{normalise\_auto}          & --- &""", r"""\code{nm\_normalise\_auto}       & --- &""")
-patch(EN, "defaults: no Chronos-2", r"""Chronos-2 context / horizon    & 2048 / 168 rows & 2048 / 168 rows \\
+patch(EN, "defaults: no Chronos", r"""Chronos context / horizon    & 2048 / 168 rows & 2048 / 168 rows \\
 """, "")
 patch(EN, "files: settings", r"""Window geometry, appearance, language, Assistant model & the system's settings store (\code{apai-sys/normet-gui}) \\""",
       r"""Window geometry, appearance, language, Assistant model, Rscript & the system's settings store (\code{apai-sys/normet-r-gui}) \\""")
 patch(EN, "files: jobs", r"""MCP jobs                     & \code{\$NORMET\_MCP\_HOME}, default \code{\textasciitilde/.normet/mcp} \\
-Chronos-2 weights            & the Hugging Face cache \\""", r"""MCP jobs                     & \code{\$NORMET\_MCP\_HOME}, default \code{\textasciitilde/.normet/mcp-r} \\
+Chronos weights            & the Hugging Face cache \\""", r"""MCP jobs                     & \code{\$NORMET\_MCP\_HOME}, default \code{\textasciitilde/.normet/mcp-r} \\
 Each call into R, its tables and models & a temporary folder, removed when the window closes \\""")
 patch(EN, "trouble: red model", r"""the meteorology is ticked and on the same time base as the target, ask for more
         search trials, or add estimators.""", r"""the meteorology is ticked and on the same time base as the target, raise the
@@ -658,11 +699,11 @@ patch(EN, "trouble: R", r"""  \item[``'rdata' is required but not installed''] \
         \tab{R $\rightarrow$ Check R environment}.
   \item[``Neither lightgbm nor h2o loads in R''] \code{install.packages("lightgbm")}; H2O
         also needs Java.""")
-patch(EN, "trouble: no Chronos-2", r"""  \item[Rolling and PDP are disabled] They need an AutoML model; the Chronos-2 backend
+patch(EN, "trouble: no Chronos", r"""  \item[Rolling and PDP are disabled] They need an AutoML model; the Chronos backend
         has no response surface to vary.
-  \item[Chronos-2 is greyed out] Install \code{normet[foundation]} (and
+  \item[Chronos is greyed out] Install \code{normet[foundation]} (and
         \code{normet[finetune]} to fine-tune).
-  \item[Chronos-2's verdict is red] Shuffling the weather barely moves its forecast: it is
+  \item[Chronos's verdict is red] Shuffling the weather barely moves its forecast: it is
         autoregressing. Check the meteorological columns, or use an AutoML backend.
 """, "")
 patch(EN, "trouble: similarity", r"""Placebo in space and by other estimators, or use fewer, better-chosen donors (the
@@ -758,7 +799,7 @@ patch(ZH, "features: training", r"""  \item AutoML 训练：FLAML 在固定\emph
         $R^2$、RMSE 及另外九项统计量报告留出集上的拟合。""",
       r"""  \item 训练：LightGBM（随机超参数搜索），或 H2O AutoML 在固定\emph{模型数}内搜索算法；以
         $R^2$、RMSE 及另外九项统计量报告留出集上的拟合。""")
-patch(ZH, "features: no Chronos-2", r"""  \item 用 Chronos-2 时间序列基础模型做零样本去气象化，结果格式与上面相同——不必训练。
+patch(ZH, "features: no Chronos", r"""  \item 用 Chronos 时间序列基础模型做零样本去气象化，结果格式与上面相同——不必训练。
         上下文内归一化（ICN）把模型自身的预报误差变成成对的去气象化估计，可选“意外”
         门控，并可保存抽样库，在 CPU 上重新聚合而不必再跑 GPU。
 """, "")
@@ -836,6 +877,23 @@ LightGBM 的搜索带有种子，且两种搜索都以次数而非时间为界�
 """)
 patch(ZH, "modstats", r"""\code{modStats} 分别对训练行、测试行和全部行做预测""", r"""\code{nm\_modStats} 分别对训练行、测试行和全部行做预测""")
 patch(ZH, "normalise_auto", r"""\code{normalise\_auto} 替你定 $N$""", r"""\code{nm\_normalise\_auto} 替你定 $N$""")
+patch(ZH, "fast track R names", r"""\paragraph{确定性快轨（默认）。}在默认 \code{method="auto"} 且未开启蒙特卡洛专属选项
+（如 \code{return\_mc\_se}、\code{control\_variates}、\code{block\_hours}、
+\code{stratify\_by}）时，\code{normalise} 与 \code{do\_all} 会走确定性分层求积快轨：
+按敏感度序将天气池按固定尾部加密密度切分为 \code{n\_strata} 层（默认 \textbf{160}，呈 35/91/34
+分布），在每层质量中点预测并附带零额外开销的一阶均值修正，既消除蒙特卡洛抽样方差，又让均值
+在不同分层数间达到机器精度一致。开启 \code{return\_discretisation\_band=True} 可输出
+\code{discretisation\_band} 敏感度诊断列（非正式误差界，从 40 加密到 160 时约减半）。
+需要传统随机抽样可传 \code{method="mc"}；世界模型后端支持 \code{do\_all(target=[...])}
+多物种联合拟合与宽表输出。""", r"""\paragraph{确定性快轨（默认）。}在默认 \code{method = "auto"} 且未开启蒙特卡洛专属选项
+（如 \code{return\_mc\_se}、\code{control\_variates}、\code{block\_hours}、
+\code{stratify\_by}）时，\code{nm\_normalise} 与 \code{nm\_do\_all} 会走确定性分层求积快轨：
+按敏感度序将天气池按固定尾部加密密度切分为 \code{n\_strata} 层（默认 \textbf{160}，呈 35/91/34
+分布），在每层质量中点预测并附带零额外开销的一阶均值修正，既消除蒙特卡洛抽样方差，又让均值
+在不同分层数间达到机器精度一致。开启 \code{return\_discretisation\_band = TRUE} 可输出
+\code{discretisation\_band} 敏感度诊断列（非正式误差界，从 40 加密到 160 时约减半）。
+需要传统随机抽样可传 \code{method = "mc"}；多物种联合拟合与去气象化可使用
+\code{nm\_fit\_world\_model()} 与 \code{nm\_wm\_normalise()}。""")
 patch(ZH, "conditional pool", r"""\code{conditional\_on} 把池限制在满足条件的行上——一个
 值、一组值，或该列上的一个函数，例如 \code{\{"ws": lambda v: v < 2\}} 只从静风时段抽。
 \code{resample\_pools} 让不同变量各抽各的池：\code{\{"transport": clean\_hours[traj\_cols]\}}
@@ -848,7 +906,7 @@ patch(ZH, "seed", r"""\paragraph{可重复性。}抽样带种子（默认 \code{
 patch(ZH, "groups", r"""\paragraph{分组。}\code{groups=\{"local": met\_cols, "transport": traj\_cols\}} 给每个分组""",
       r"""\paragraph{分组。}\code{groups = list(local = met\_cols, transport = traj\_cols)} 给每个分组""")
 patch(ZH, "rolling", r"""\code{rolling} 逐窗口归一化整条记录""", r"""\code{nm\_rolling} 逐窗口归一化整条记录""")
-passage(ZH, "no Chronos-2", r"""\section{用 Chronos-2 零样本去气象化}\label{sec:chronos}""",
+passage(ZH, "no Chronos", r"""\section{用 Chronos 零样本去气象化}\label{sec:chronos}""",
         r"""\section{合成控制}\label{sec:scmtheory}""", "")
 patch(ZH, "mlscm", r"""  \item[\code{mlscm}] ML 增广 SCM（\emph{实验性}）：一个 AutoML 模型在干预前时段把供体的""",
       r"""  \item[\code{mlscm}] ML 增广 SCM（\emph{实验性}）：一个 LightGBM 或 H2O 模型在干预前时段把供体的""")
@@ -860,10 +918,18 @@ patch(ZH, "noise fits", r"""把处理序列换成随机噪声，5 个供体拟�
 20 个得 0.69，53 个得 0.997；经典 SCM 拿 40 个随机游走供体拟合 12 个月，打乱的序列也能得
 0.60。因此""", r"""把处理序列换成随机噪声，5 个供体拟出 $R^2 = 0.06$，
 20 个得 0.81，53 个得 0.999。因此""")
-patch(ZH, "conformal", r"""  \item[保形区间] \code{conformal\_effect\_interval} 给出干预后平均效应的有限样本区间
-        （Chernozhukov、W\"uthrich 和 Zhu，2021）；\code{rmspe\_ratio\_test} 给出 Abadie""",
-      r"""  \item[保形区间] \code{nm\_conformal\_effect\_interval} 给出干预后平均效应的有限样本区间
-        （Chernozhukov、W\"uthrich 和 Zhu，2021）；\code{nm\_rmspe\_ratio\_test} 给出 Abadie""")
+patch(ZH, "conformal", r"""  \item[保形区间] \code{conformal\_effect\_interval} 用 Newey--West HAC 标准误构造
+        Student-$t$ 区间（强自相关逐时序列可选 \code{bandwidth="andrews"}）；
+        \code{conformal\_inference} 按 Chernozhukov、W\"uthrich 和 Zhu（2021）在全时段
+        对称重拟合并反转出包含点估计的连通接受区间（附 \code{ci\_connected} 标记）；
+        \code{rmspe\_ratio\_test} 给出 Abadie 的 RMSPE 比值检验，
+        \code{transport\_adjusted\_scm} 会剔除缺失暴露时间戳而不补零填充。""",
+      r"""  \item[保形区间] \code{nm\_conformal\_effect\_interval} 用 Newey--West HAC 标准误构造
+        Student-$t$ 区间（强自相关逐时序列的 HAC 估计可选 \code{bandwidth = "andrews"}）；
+        \code{nm\_conformal\_inference} 按 Chernozhukov、W\"uthrich 和 Zhu（2021）在全时段
+        对称重拟合并反转出包含点估计的连通接受区间（附 \code{ci\_connected} 标记）；
+        \code{nm\_rmspe\_ratio\_test} 给出 Abadie 的 RMSPE 比值检验，
+        \code{nm\_transport\_adjusted\_scm} 会剔除缺失暴露时间戳而不补零填充。""")
 
 patch(ZH, "my1", r"""（即下表
         的 \code{load\_my1()}）。""", r"""（即下表
@@ -889,10 +955,10 @@ passage(ZH, "data sets", r"""论文里的真实记录随包提供，脚本中这
 """)
 
 patch(ZH, "model page", r"""  \item[模型] 后端、划分、训练集比例、搜索次数、估计器、随机种子；换到
-        Chronos-2 则是设备和微调（第\ref{ch:train}章）。""", r"""  \item[模型] 后端、划分、训练集比例、搜索次数（H2O 则为模型数和算法）、随机种子
+        Chronos 则是设备和微调（第\ref{ch:train}章）。""", r"""  \item[模型] 后端、划分、训练集比例、搜索次数（H2O 则为模型数和算法）、随机种子
         （第\ref{ch:train}章）。""")
-patch(ZH, "run buttons", r"""训练模型 / 载入 Chronos-2 & 一张表，至少勾选一个预测变量 & \code{build\_model} \\
-微调 Chronos-2        & 已载入 Chronos-2         & \code{finetune} \\
+patch(ZH, "run buttons", r"""训练模型 / 载入 Chronos & 一张表，至少勾选一个预测变量 & \code{build\_model} \\
+微调 Chronos        & 要微调的基础检查点（默认为 Chronos-2） & \code{finetune} \\
 运行归一化            & 一个模型，至少一个重采样变量 & 按引擎：\code{normalise}、\code{dml\_normalise}、\code{normalise\_ox\_invariant} 或 \code{normalise\_regime\_conditioned} \\
 运行分解              & 一个模型                 & \code{decompose}；ICN 引擎为 \code{icn\_decompose} \\
 运行滚动归一化        & 一个 AutoML 模型         & \code{rolling} \\
@@ -980,12 +1046,16 @@ patch(ZH, "model caption", r"""\screenshot{ui_model.png}{用 FLAML（LightGBM，
 留出小时上 $R^2 = @test_r2@$、RMSE $= @test_rmse@$~\ugm{}，而在 @train_n@ 个训练小时上为 $@train_r2@$。
 日历——一年中的第几天、趋势和小时——以及风向承担了最多的增益。}{fig:model}"""))
 patch(ZH, "a poor fit", r"""试试更多预测变量、更多搜索次数或更多估计器。""", r"""试试更多预测变量、更多搜索次数，或用 H2O。""")
-passage(ZH, "no Chronos-2 settings", r"""\section{Chronos-2}\label{sec:chronosui}""",
+passage(ZH, "no Chronos settings", r"""\section{Chronos}\label{sec:chronosui}""",
         r"""% ============================ 7. NORMALISATION ================================""", "")
 
-patch(ZH, "samples", r"""  \item[样本数] 蒙特卡洛抽样次数，默认 300（Chronos-2 为 8；抽多少才够，见
-        第~\ref{sec:normalise}~节）。走 Chronos-2 的 \code{icn} 方法时，这个数是每个
-        锚点的反事实气象轨迹条数。""", r"""  \item[样本数] 蒙特卡洛抽样次数，默认 300（抽多少才够，见
+patch(ZH, "samples", r"""  \item[方法与分层数] 默认 \code{auto} 自动选择确定性分层求积快轨（\code{n\_strata}
+        默认 160，或兼容世界模型的 \code{exact} 积分）；选 \code{mc} 可回退蒙特卡洛抽样。
+  \item[样本数] 走 \code{mc} 方法时的蒙特卡洛抽样次数，默认 300（Chronos 为 8；抽多少才够，见
+        第~\ref{sec:normalise}~节）。走 Chronos 的 \code{icn} 方法时，这个数是每个
+        锚点的反事实气象轨迹条数。""", r"""  \item[方法与分层数] 默认 \code{auto} 自动选择确定性分层求积快轨（\code{n\_strata}
+        默认 160，或兼容世界模型的 \code{exact} 积分）；选 \code{mc} 可回退蒙特卡洛抽样。
+  \item[样本数] 走 \code{mc} 方法时的蒙特卡洛抽样次数，默认 300（抽多少才够，见
         第~\ref{sec:normalise}~节）。""")
 patch(ZH, "cycle profiles", r"""脚本里写作：\code{nm.cycle\_profiles(result, ["observed",
 "normalised"])}。""", r"""用 R 表示：\code{nm\_cycle\_profiles(result, c("observed",
@@ -998,7 +1068,7 @@ patch(ZH, "spring drop", r"""2 月到 4 月，归一化序列降了 32.2~\ugm{}�
 几乎都不是天气造成的。3 月的天气比常年干净（观测比归一化低 2.7），6 月和 8 月则更脏。""",
       fill(r"""2 月到 4 月，归一化序列降了 @feb_apr_norm@（@feb_apr_pct@），观测降了 @feb_apr_obs@：春季这场下降，
 几乎都不是天气造成的。3 月的天气比常年干净（观测比归一化低 @mar_cleaner@），6 月和 8 月则更脏。"""))
-patch(ZH, "no Chronos-2 rows", r"""\note{用 Chronos-2 的 \code{deweather} 方法时，前 \code{context\_length} 行拿观测值填；
+patch(ZH, "no Chronos rows", r"""\note{用 Chronos 的 \code{deweather} 方法时，前 \code{context\_length} 行拿观测值填；
 图上用灰色阴影标出，图下方一行说明有多少行，均值只在其余行上算。走 \code{icn} 时什么都不
 填：双向两遍覆盖整条记录，只有没有锚点覆盖的小时留空。}
 
@@ -1036,7 +1106,7 @@ donors <- setdiff(names(counts)[counts == length(unique(df$date))], "MY1")
 df <- df[df$code %in% c(donors, "MY1"), ]
 write.csv(df, "ulez_panel.csv", row.names = FALSE)
 \end{lstlisting}""")
-patch(ZH, "similarity", r"""  \item[按相似度排列供体]（需要 \code{foundation} 扩展）用 Chronos-2 嵌入每个单元干预前的
+patch(ZH, "similarity", r"""  \item[按相似度排列供体]（需要 \code{foundation} 扩展）用 Chronos 嵌入每个单元干预前的
         记录，按它们与处理单元的动态余弦相似度排序，显示在\tab{相似度}标签页；\emph{勾选
         前 N 个}加\emph{应用}把它们设为供体池。
 """, "")
@@ -1089,8 +1159,8 @@ patch(ZH, "script is R", r"""把它写成
 \tab{R $\rightarrow$ 将图另存为 R 脚本…}把当前标签页显示的结果（归一化、分解——所显示的方法——、
 滚动或 PDP）存为 CSV，并在旁边写出读取它、如此绘图并保存为 PDF 的 R 代码：不必重新训练模型，
 就能在 R 中修改图。""")
-patch(ZH, "saved session", r"""Chronos-2 检查点不写进去
-（它是预训练模型，约 500~MB）：要继续，请重新载入。会话文件是 Python pickle：只打开你自己
+patch(ZH, "saved session", r"""Chronos 检查点不写进去
+（它是预训练模型，约 300~MB）：要继续，请重新载入。会话文件是 Python pickle：只打开你自己
 或本窗口写出的文件。""", r"""会话文件是 Python
 pickle，其中带有 R 模型的文件夹，所以能在另一台机器上打开：只打开你自己或本窗口写出的文件。""")
 patch(ZH, "session script", r"""参数面板也按它做过的调用设好。脚本是 Python，
@@ -1191,15 +1261,15 @@ FLAML 指标                     & $R^2$ & $R^2$ \\
 LightGBM 搜索次数              & 6 & 50 \\""", r"""LightGBM 搜索次数              & 20 & 50，每次 5 折交叉验证 \\
 H2O 搜索模型数                 & 5，600 s 安全阀 & ---，60 s 上限 \\
 H2O 算法                       & GBM & GBM \\""")
-patch(ZH, "defaults: samples", r"""归一化抽样次数                 & 300（Chronos-2：8） & 300（Chronos-2：8） \\""",
+patch(ZH, "defaults: samples", r"""归一化抽样次数                 & 300（Chronos：8） & 300（Chronos：8） \\""",
       r"""归一化抽样次数                 & 300 & 300 \\""")
 patch(ZH, "defaults: auto", r"""\code{normalise\_auto}          & --- &""", r"""\code{nm\_normalise\_auto}       & --- &""")
-patch(ZH, "defaults: no Chronos-2", r"""Chronos-2 上下文 / 预测长度    & 2048 / 168 行 & 2048 / 168 行 \\
+patch(ZH, "defaults: no Chronos", r"""Chronos 上下文 / 预测长度    & 2048 / 168 行 & 2048 / 168 行 \\
 """, "")
 patch(ZH, "files: settings", r"""窗口几何、外观、语言、助手模型 & 系统的设置存储（\code{apai-sys/normet-gui}） \\""",
       r"""窗口几何、外观、语言、助手模型、Rscript & 系统的设置存储（\code{apai-sys/normet-r-gui}） \\""")
 patch(ZH, "files: jobs", r"""MCP 任务                       & \code{\$NORMET\_MCP\_HOME}，默认 \code{\textasciitilde/.normet/mcp} \\
-Chronos-2 权重                 & Hugging Face 缓存 \\""", r"""MCP 任务                       & \code{\$NORMET\_MCP\_HOME}，默认 \code{\textasciitilde/.normet/mcp-r} \\
+Chronos 权重                 & Hugging Face 缓存 \\""", r"""MCP 任务                       & \code{\$NORMET\_MCP\_HOME}，默认 \code{\textasciitilde/.normet/mcp-r} \\
 每次对 R 的调用及其表格和模型  & 一个临时文件夹，窗口关闭时删除 \\""")
 patch(ZH, "trouble: red model", r"""检查气象是否已勾选、与目标的时间基准
         是否一致，增加搜索次数，或加入估计器。""", r"""检查气象是否已勾选、与目标的时间基准
@@ -1210,9 +1280,9 @@ patch(ZH, "trouble: R", r"""  \item[“'rdata' is required but not installed”]
   \item[“无法载入 normet 包”] 在 R 中安装它：\code{remotes::install\_github("apai-sys/normet-r")}；
         然后\tab{R $\rightarrow$ 检查 R 环境}。
   \item[“R 中 lightgbm 和 h2o 都无法载入”] \code{install.packages("lightgbm")}；H2O 还需要 Java。""")
-patch(ZH, "trouble: no Chronos-2", r"""  \item[滚动和 PDP 被禁用] 它们需要 AutoML 模型；Chronos-2 后端没有可供改变的响应面。
-  \item[Chronos-2 呈灰色] 安装 \code{normet[foundation]}（微调还需 \code{normet[finetune]}）。
-  \item[Chronos-2 的评估结论为红色] 打乱天气几乎不改变它的预测：它在做自回归。检查气象列，
+patch(ZH, "trouble: no Chronos", r"""  \item[滚动和 PDP 被禁用] 它们需要 AutoML 模型；Chronos 后端没有可供改变的响应面。
+  \item[Chronos 呈灰色] 安装 \code{normet[foundation]}（微调还需 \code{normet[finetune]}）。
+  \item[Chronos 的评估结论为红色] 打乱天气几乎不改变它的预测：它在做自回归。检查气象列，
         或改用 AutoML 后端。
 """, "")
 patch(ZH, "trouble: similarity", r"""或者用更少、更精选的供体（相似度排序可以帮忙），或者
@@ -1370,23 +1440,23 @@ patch(ZH, "version", r"""{\large 版本 0.3.0\par}""", r"""{\large 版本 1.0.0\
 
 patch(EN, "MCP tool count",
       r"""        exposes 26 \nm{} tools to any Model-Context-Protocol client.""",
-      r"""        exposes 29 \nm{} tools to any Model-Context-Protocol client.""")
+      r"""        exposes 44 \nm{} tools to any Model-Context-Protocol client.""")
 patch(ZH, "MCP tool count",
       r"""        另有一个 MCP 服务器，把 26 个 \nm{} 工具开放给任何 Model Context Protocol
         客户端。""",
-      r"""        另有一个 MCP 服务器，把 29 个 \nm{} 工具开放给任何 Model Context Protocol
+      r"""        另有一个 MCP 服务器，把 44 个 \nm{} 工具开放给任何 Model Context Protocol
         客户端。""")
 
-patch(EN, "no Chronos-2 in the panel summary",
+patch(EN, "no Chronos in the panel summary",
       r"""        \emph{Control variates} and \emph{Block resampling} (independent or markov,
-        with the block length) are on the standard engine. With Chronos-2 loaded, a
+        with the block length) are on the standard engine. With Chronos loaded, a
         \emph{Chronos mode} selector (\code{deweather} or \code{icn}) adds the ICN
         estimate (\code{level} or \code{paired}), the log-space switch, \emph{Surprise
         tau}, and a \emph{Draw bank} row with Save\dots/Load\dots{} buttons.""",
       r"""        \emph{Control variates} and \emph{Block resampling} (independent or markov,
         with the block length) are on the standard engine.""")
-patch(ZH, "no Chronos-2 in the panel summary",
-      r"""        和\emph{分块重采样}（independent 或 markov，及块长）。载入 Chronos-2 后，
+patch(ZH, "no Chronos in the panel summary",
+      r"""        和\emph{分块重采样}（independent 或 markov，及块长）。载入 Chronos 后，
         \emph{Chronos 模式}（\code{deweather} 或 \code{icn}）再加 ICN 估计
         （\code{level} 或 \code{paired}）、对数空间开关、\emph{意外 tau}，以及带
         Save\dots/Load\dots\ 按钮的\emph{抽样库}一行。""",
@@ -1394,20 +1464,20 @@ patch(ZH, "no Chronos-2 in the panel summary",
 
 patch(EN, "no ICN decompose engine",
       r"""  \item[Decompose] Emission or meteorology; an \emph{Engine} selector (\code{standard}
-        or \code{icn}, the latter for Chronos-2), a \emph{Pairwise interactions}
+        or \code{icn}, the latter for Chronos), a \emph{Pairwise interactions}
         checkbox, and for meteorology the attribution and the groups""",
       r"""  \item[Decompose] Emission or meteorology; an \emph{Engine} selector (\code{standard}),
         a \emph{Pairwise interactions} checkbox, and for meteorology the attribution
         and the groups""")
 patch(ZH, "no ICN decompose engine",
       r"""  \item[分解] 排放或气象；\emph{引擎}可选 \code{standard} 或 \code{icn}（后者用于
-        Chronos-2），另有\emph{成对交互}复选框；气象分解还有归因方式和分组""",
+        Chronos），另有\emph{成对交互}复选框；气象分解还有归因方式和分组""",
       r"""  \item[分解] 排放或气象；\emph{引擎}可选 \code{standard}，另有\emph{成对交互}
         复选框；气象分解还有归因方式和分组""")
 
 patch(EN, "no ICN met engine",
       r"""\emph{Engine} chooses \code{standard} (nested normalisations of the trained AutoML
-model) or \code{icn} (in-context group Shapley with the loaded Chronos-2 estimator,
+model) or \code{icn} (in-context group Shapley with the loaded Chronos estimator,
 batched over shared weather draws, Section~\ref{sec:icntheory}). \emph{Pairwise
 interactions} adds exact second-order Grabisch--Roubens indices --- on the standard
 engine with Shapley attribution, on the ICN engine from its coalition bank --- which
@@ -1418,7 +1488,7 @@ standard engine with Shapley attribution, which report where two variables act
 together more (or less) than additively.""")
 patch(ZH, "no ICN met engine",
       r"""（第~\ref{sec:metdecomp}~节）。\emph{引擎}选 \code{standard}（对已训练的 AutoML 模型
-做嵌套归一化）或 \code{icn}（用已载入的 Chronos-2 估计器做上下文内分组 Shapley，各联盟
+做嵌套归一化）或 \code{icn}（用已载入的 Chronos 估计器做上下文内分组 Shapley，各联盟
 共用同一批天气抽样，第~\ref{sec:icntheory}~节）。\emph{成对交互}再加上精确的二阶
 Grabisch--Roubens 指数——标准引擎在 Shapley 归因下、ICN 引擎从其联盟库算出——报告两个
 变量一起作用时比可加性多（或少）出了什么。""",
@@ -1494,17 +1564,17 @@ patch(ZH, "include_memory R syntax",
       r"""  \item 设 \code{include\_memory=True} 时，给出因果一阶驻留积分""",
       r"""  \item 设 \code{include\_memory = TRUE} 时，给出因果一阶驻留积分""")
 
-# -- Chronos-2's SCM backend, which needs the Python foundation extra ------------------------
+# -- Chronos's SCM backend, which needs the Python foundation extra ------------------------
 patch(EN, "SCM: no chronos backend",
       r"""  \item[\code{chronos}] Zero-shot covariate-conditioned SCM: the counterfactual is a
-        Chronos-2 forecast of the treated unit conditional on the pre-cutoff record
+        Chronos forecast of the treated unit conditional on the pre-cutoff record
         and on the donors' outcomes (and optional meteorology) as known-future
         covariates, with native predictive bands rather than donor weights. Nothing
         is fitted on the pre-period, so the small-sample donor overfitting of the
         other estimators cannot arise; it needs the \code{foundation} extra.
 """, "")
 patch(ZH, "SCM: no chronos backend",
-      r"""  \item[\code{chronos}] 零样本协变量条件 SCM：反事实是 Chronos-2 在处理单元干预前记录
+      r"""  \item[\code{chronos}] 零样本协变量条件 SCM：反事实是 Chronos 在处理单元干预前记录
         和（作为已知未来协变量的）供体结果（及可选气象）条件下的预报，自带预测区间，
         而不是供体加权组合。干预前什么都不拟合，其他估计器的小样本供体过拟合因此无从
         发生；需要 \code{foundation} 扩展。
@@ -1536,3 +1606,188 @@ patch(ZH, "defaults: no ICN rows", r"""ICN 设计                       & 由检
 ICN 意外加权 / 最短上下文      & 0（关）/ --- & 0（关）/ \code{None} \\
 ICN 支持度门槛 / 聚合          & 0.5 / trimmed & 0.5 / trimmed \\
 """, "")
+
+# == post-e25e8dc additions (normet-py fbb21d7): causal EMA, separability, world model ======
+patch(EN, "causal ema no lfilter",
+      r"""share the same physical kernel. Constant-decay segments run vectorised via C
+\code{lfilter} by default (up to 45$\times$ faster at $10^5$ rows, agreeing within
+$5 \times 10^{-13}$); pass \code{exact\_order=True} to \code{\_causal\_ema} when
+strict sequential floating-point parity is needed.""",
+      r"""share the same physical kernel.""")
+patch(ZH, "causal ema no lfilter",
+      r"""物理核。恒定衰减片段默认经 C 级 \code{lfilter} 向量化计算（十万行约快 34--45 倍，误差在
+$5 \times 10^{-13}$ 以内）；若需与历史逐行浮点累加逐位对齐，可向 \code{\_causal\_ema}
+传 \code{exact\_order=True}。""",
+      r"""物理核。""")
+
+passage(EN, "separability R names and no ICN",
+        r"""\section{Counterfactual separability and hindsight}\label{sec:separability}""",
+        r"""\section{The world model}\label{sec:worldmodeltheory}""",
+        r"""\section{Counterfactual separability and hindsight}\label{sec:separability}
+A de-weathering is only as good as the counterfactual behind it, and that cannot be read
+from the fit alone. \code{nm\_counterfactual\_separability\_audit} asks the narrower,
+testable question: does the factual residual carry structure a counterfactual could reuse?
+\begin{itemize}\nosep
+  \item the \emph{residual-correction score} (RC score) --- the out-of-fold $R^2$ a
+        corrector gains by regressing the residual on the action, the quantity of
+        Appendix~I Eq.~66;
+  \item an \emph{interaction lower bound} in raw and $\log(1+x)$ coordinates, the
+        same bound in 1-D Wasserstein-2 distance, and a continuous \emph{shifted-power}
+        scan that reports the coordinate with the weakest interaction;
+  \item floor and ceiling \emph{saturation} rates, and the coordinate the audit
+        recommends;
+  \item a moving-block bootstrap 95\,\% upper bound on the RC score, the chronological
+        \emph{last-block} score, and the share of the residual that does not persist;
+  \item per-feature attribution of the score and of the interaction bound.
+\end{itemize}
+\code{nm\_diagnose\_normalisation} runs the audit whenever a factual series is available
+and warns when the score, the interaction bound or the saturation says the counterfactual
+is weak.
+
+Hindsight asks the complementary question --- what would this episode have looked like
+under another period's weather? \code{nm\_hindsight\_episode\_counterfactual} answers it
+for a chosen episode, and \code{nm\_harmonic\_evaluate} (from
+\code{nm\_harmonic\_counterfactual}) supports \code{residual\_carryover} (a
+persistence-gated AR(1) term) and pre-period separability checks, so a post-period
+residual is not attributed to the intervention when the pre-period already showed the same
+structure.
+
+The benchmark side carries the same idea. \code{F6\_interaction\_dial} varies a known
+meteorology--emission interaction from separable to strongly interacting, and
+\code{nm\_benchmark\_interaction\_diagnostics} scores a method across that dial;
+\code{nm\_evaluate\_benchmark} reports \code{cf\_r2} (the counterfactual's fit),
+\code{factual\_copy\_r2} (how much of the factual series is merely copied) and an
+optional \code{shuffle\_control}. What the audit bounds is the \emph{reusable} structure,
+not the true counterfactual: a high RC score says a residual corrector could help, not
+that its correction is unbiased.
+
+""")
+
+passage(ZH, "separability R names and no ICN",
+        r"""\section{反事实可分离性与事后对照}\label{sec:separability}""",
+        r"""\section{世界模型}\label{sec:worldmodeltheory}""",
+        r"""\section{反事实可分离性与事后对照}\label{sec:separability}
+去气象化能做到多好，取决于它背后的反事实，而这一点读拟合本身是看不出来的。
+\code{nm\_counterfactual\_separability\_audit} 问的是一个更窄、可检验的问题：事实侧的残差里
+是否还留着反事实可以复用的结构？
+\begin{itemize}\nosep
+  \item \emph{残差修正得分}（RC 得分）——用动作回归残差、样本外能拿到的 $R^2$，即附录~I
+        式~66 的那个量；
+  \item 原始坐标与 $\log(1+x)$ 坐标下的\emph{交互下界}，同一界的一维 Wasserstein-2 形式，
+        以及连续\emph{移位幂}扫描（给出交互最弱的坐标）；
+  \item 下限与上限的\emph{饱和率}，以及审计推荐的坐标；
+  \item RC 得分的移动块自助 95\,\% 上界、按时间顺序的\emph{最后一块}得分，以及残差中不
+        持续部分的占比；
+  \item 得分与交互下界按特征的归因。
+\end{itemize}
+只要事实序列在，\code{nm\_diagnose\_normalisation} 就会跑这套审计，并在得分、交互下界或饱和
+率说明反事实偏弱时给出警告。
+
+事后对照问的是另一半问题：这段事件若换到另一段时期的气象下会是什么样？
+\code{nm\_hindsight\_episode\_counterfactual} 对指定事件给出答案；
+\code{nm\_harmonic\_evaluate}（配合 \code{nm\_harmonic\_counterfactual}）支持
+\code{residual\_carryover}（由持续性门槛控制的 AR(1) 项）与前期可分离性检查，当前期已出现
+同样结构时，后期残差就不会被算到干预头上。
+
+基准侧同理：\code{F6\_interaction\_dial} 把已知的气象—排放交互从可分离调到强交互，
+\code{nm\_benchmark\_interaction\_diagnostics} 在这条标尺上给方法打分；
+\code{nm\_evaluate\_benchmark} 报告 \code{cf\_r2}（反事实的拟合）、\code{factual\_copy\_r2}
+（事实序列有多少只是被照抄）以及可选的 \code{shuffle\_control}。审计给出的是\emph{可复用}
+结构的界，不是真实反事实：RC 得分高只说明残差修正可能有帮助，不说明这个修正无偏。
+
+""")
+
+passage(EN, "world model R names and no Chronos",
+        r"""\section{The world model}\label{sec:worldmodeltheory}""",
+        r"""% ============================ 4. GETTING STARTED ==============================""",
+        r"""\section{The world model}\label{sec:worldmodeltheory}
+The world-model functions in \nm{} treat de-weathering as a latent state problem rather
+than a regression on observed concentrations. Three pieces are exposed, and they share one
+requirement: the fit sees only the pre-intervention record, so a post-intervention weather
+difference cannot be absorbed as if it were part of the weather response.
+
+\paragraph{Action-conditioned JEPA.} \code{nm\_fit\_latent\_jepa} cuts a target series
+into patches, encodes each patch with a multi-scale spectral/lag encoder, and learns to
+predict the next patch's latent from the meteorological patch. What the weather does not
+explain remains in the innovation; \code{nm\_detect\_jepa\_events} turns a threshold on
+that innovation into episodes. A stagnation window is reproduced by the model and
+therefore scores low, while an emission burst under ordinary weather scores high --- the
+two are separated in latent space, not in concentration space.
+\code{nm\_jepa\_select\_donors} uses the same latents to rank synthetic-control donors
+before the cutoff, and \code{nm\_jepa\_scm} runs the donor weighting and a per-station GAM
+weather response on the pre-cutoff window only.
+
+\paragraph{Separable latent world model.} \code{nm\_fit\_world\_model} splits the latent
+state into a slowly varying emission coordinate and a meteorological action, mapped
+through a monotone quantile-spline GAM (\code{met\_head = "gam"}, or \code{"linear"},
+\code{"poly"}, \code{"tree"}). With more than one species the fit also decides whether the
+mixing step commutes with the meteorological warp --- \code{warp\_then\_mix} against
+\code{mix\_then\_warp} --- and records the choice, which is a statement about whether the
+pollutants' responses are separable. \code{nm\_wm\_normalise} resamples weather in that
+latent space; \code{nm\_wm\_rollout} shifts or scales named meteorological columns over a
+window and carries the model's measured persistence forward, with moving-block bootstrap
+bands when \code{n\_boot} is set. The implementation is pure R and needs no external
+deep-learning runtime.
+
+\paragraph{Station networks.} \code{nm\_fit\_multisite\_world\_model} fits one separable
+model per station and decomposes the de-weathered panel into a rank-$k$ regional component
+shared by the network and station-local residuals (\code{nm\_wm\_multisite\_decompose},
+\code{nm\_wm\_local\_anomaly\_scores}, \code{nm\_wm\_regional\_what\_if}). The rank is a
+choice, not an estimate: one factor is a single plume, and a network spanning more than
+one airshed needs more.
+
+The output carries its own certificate, and it can fail: \code{nm\_wm\_normalise} returns
+\code{separability\_gain}, whose \code{rho\_lb\_reduction} compares the interaction lower
+bound in latent space with the raw series. Cross-validation inside fitting and
+\code{nm\_wm\_audit(..., nonlinear = TRUE)} uses 24\,h block folds with a 6-hour embargo
+gap to prevent autoregressive leakage across fold edges, while \code{fit\_metadata}
+records \code{base\_met\_collinearity\_r2} and \code{nm\_wm\_rollout} tracks
+\code{decode\_clamp\_fraction}; ill-conditioned mixing matrices ($\kappa > 10^6$) fall
+back to the identity with a warning, and \code{nm\_jepa\_select\_donors} matches candidate
+donors on overlapping calendar patch timestamps before computing similarity and weights. A
+negative reduction means the split did not separate emission from weather better than raw
+chemistry on that record, and a trend read from it inherits that. The same caution applies
+to \code{nm\_jepa\_scm}: a large \code{pre\_rmspe} says the donor pool does not track the
+treated site, and the ATT should not be quoted.
+
+""")
+
+passage(ZH, "world model R names and no Chronos",
+        r"""\section{世界模型}\label{sec:worldmodeltheory}""",
+        r"""% ============================ 4. GETTING STARTED ==============================""",
+        r"""\section{世界模型}\label{sec:worldmodeltheory}
+\nm{} 中的世界模型函数把去气象化当作潜状态问题，而不是对观测浓度的回归。对外是三块，共同的
+前提只有一条：拟合只看干预前的记录，干预后的气象差异因此不会被当成气象响应的一部分吸收掉。
+
+\paragraph{动作条件 JEPA。}\code{nm\_fit\_latent\_jepa} 把目标序列切成 patch，用多尺度谱/滞后
+编码器编码，再学习用气象 patch 预测下一个 patch 的潜状态。气象解释不掉的部分留在新息里，
+\code{nm\_detect\_jepa\_events} 把新息的阈值变成事件段。静稳窗口会被模型复现、得分低；普通
+气象下的排放突增得分高——两者是在潜空间里分开的，不是在浓度空间里。
+\code{nm\_jepa\_select\_donors} 用同一套潜表示在断点之前给合成控制的供体排序，
+\code{nm\_jepa\_scm} 只在断点前做供体加权和逐站 GAM 气象响应。
+
+\paragraph{可分离潜空间世界模型。}\code{nm\_fit\_world\_model} 把潜状态拆成缓变的排放坐标和
+气象动作，经单调分位样条 GAM（\code{met\_head = "gam"}，也可 \code{"linear"}、
+\code{"poly"}、\code{"tree"}）映射。多于一个物种时，拟合还会判断混合步骤与气象扭曲是否
+可交换——\code{warp\_then\_mix} 对 \code{mix\_then\_warp}——并记录这个选择，它说的正是各
+污染物的响应是否可分离。\code{nm\_wm\_normalise} 在这个潜空间里重采样气象；
+\code{nm\_wm\_rollout} 在给定窗口内平移或缩放指定的气象列，按模型测到的持续性向前推，设了
+\code{n\_boot} 时给出移动块自助法的区间。R 端实现为纯 R，不依赖外部深度学习运行时。
+
+\paragraph{站点网络。}\code{nm\_fit\_multisite\_world\_model} 给每个站点各拟合一个可分离
+模型，再把去气象化后的面板分解成网络共享的秩 $k$ 区域分量和站点局地残差
+（\code{nm\_wm\_multisite\_decompose}、\code{nm\_wm\_local\_anomaly\_scores}、
+\code{nm\_wm\_regional\_what\_if}）。秩是选择而不是估计：一个因子就是一条羽流，跨多个气团
+的网络需要更多。
+
+输出自带一份证书，而且它可能不合格：\code{nm\_wm\_normalise} 返回 \code{separability\_gain}，
+其中 \code{rho\_lb\_reduction} 把潜空间的交互下界与原始序列相比。拟合与审计（支持
+\code{nm\_wm\_audit(..., nonlinear = TRUE)} 检验滴定等非线性依赖）均使用带 6 小时禁带的
+24 小时分块交叉验证，防止邻接折泄漏；\code{fit\_metadata} 额外记录基线与气象的共线性
+\code{base\_met\_collinearity\_r2}，\code{nm\_wm\_rollout} 记录解码截断比例
+\code{decode\_clamp\_fraction}；病态混合矩阵（$\kappa > 10^6$）会自动警告并回退单位阵，
+\code{nm\_jepa\_select\_donors} 则按重叠日历 patch 对齐供体相似度与权重。归约值为负，说明
+在这条记录上潜空间拆分并不比原始化学组分更好地分开排放与气象，从它读出的趋势继承这一点。
+\code{nm\_jepa\_scm} 同理：\code{pre\_rmspe} 大，说明供体池跟不住处理站点，ATT 不该引用。
+
+""")

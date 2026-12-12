@@ -144,18 +144,39 @@ if (length(.rpc_args) < 1) stop("usage: Rscript rpc.R <request.json>")
     class(x) <- NULL
     return(lapply(x, .rpc_encode))
   }
-  # The first-principles results the window reads field by field (its Normalise
-  # engines, the benchmark menu, the SCM Studio's deweathered and transport
-  # backends, the multi-site inversion): plain lists in a class, crossing the
-  # same way.
-  if (inherits(x, c(
+  # The first-principles and causal-physics results the window reads field by
+  # field (its Normalise engines, the benchmark menu, the SCM Studio's
+  # deweathered, transport and JEPA backends, multi-site inversion, world-model
+  # outputs, diagnostics/separability, and the EIV/mediation/BLH audits): plain
+  # lists in a class, crossing the same way. Classes whose GUI dialogs display
+  # .summary() carry their formatted R print() text under __summary__.
+  summary_classes <- c(
+    "nm_met_calibration_result", "nm_met_error_spec", "nm_latent_blh_result",
+    "nm_simex_result", "nm_diurnal_eiv_audit", "nm_path_conditional_result",
+    "nm_thermal_mediation_audit", "nm_tracer_ratio_result",
+    "nm_hindsight_episode_result"
+  )
+  plain_classes <- c(
     "nm_dml_result", "nm_ox_invariant_result", "nm_regime_conditioned_result",
     "nm_shapley_interactions", "nm_deweathered_scm_result",
     "nm_transport_scm_result", "nm_multisite_inversion_result",
-    "nm_synthetic_benchmark"
-  ))) {
+    "nm_synthetic_benchmark", "nm_normalisation_diagnostics",
+    "nm_separability_audit", "nm_world_model_normalise",
+    "nm_world_model_rollout", "nm_world_model_config",
+    "nm_jepa_scm_result", "nm_multisite_decomposition",
+    "nm_crossfit_result", "nm_honest_did_result",
+    "nm_adaptive_conformal_result",
+    summary_classes
+  )
+  if (inherits(x, plain_classes)) {
+    summary_txt <- if (inherits(x, summary_classes)) {
+      tryCatch(paste(utils::capture.output(print(x)), collapse = "\n"),
+               error = function(e) "")
+    } else NULL
     class(x) <- NULL
-    return(lapply(x, .rpc_encode))
+    encoded <- lapply(x, .rpc_encode)
+    if (!is.null(summary_txt)) encoded[["__summary__"]] <- summary_txt
+    return(encoded)
   }
   if (inherits(x, "POSIXt")) {
     if (length(x) == 1) return(list(`__date__` = format(as.POSIXct(x), "%Y-%m-%dT%H:%M:%OS6", tz = "UTC")))
@@ -318,7 +339,9 @@ if (length(.rpc_args) < 1) stop("usage: Rscript rpc.R <request.json>")
   old <- setwd(workdir)
   on.exit(setwd(old), add = TRUE)
   sys.source(path, envir = env, keep.source = FALSE)
-  keep <- c("df", "df_prep", "model", "normalised", "decomposition", "rolled", "pd_values")
+  keep <- c("df", "df_prep", "model", "normalised", "decomposition", "rolled",
+            "pd_values", "trend_result", "emi_total", "met_total", "events",
+            "scores", "uncertainty")
   made <- mget(intersect(keep, ls(env)), envir = env)
   rolled <- grep("^rolled_[0-9]+$", ls(env), value = TRUE)
   if (length(rolled)) made$multiscale <- mget(rolled, envir = env)

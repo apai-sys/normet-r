@@ -54,17 +54,93 @@ def test_the_paragraph_says_what_ran_in_its_own_numbers():
     assert "3 meteorological predictors (ws, wd and temp)" in text
     assert "75% of the rows, drawn at random (seed 7654321)" in text
     assert "R² = 0.88 and RMSE = 8.65 (n = 1,448)" in text
-    assert "mean of 300 predictions" in text and "percentiles" in text
+    # The call named no method, so the weather was integrated, not sampled.
+    assert "averaged over the weather" in text and "split into 160 strata" in text
+    assert "300 predictions" not in text and "percentiles" in text
     assert "Shapley values among groups: wind (ws and wd) and thermo (temp)" in text
     assert "rolling" not in text.lower()  # not run, not said
     refs = text.split("References")[1]
     assert "H2O AutoML" in refs and "Grange" in refs and "LightGBM" not in refs
 
 
+def _normalised(**call):
+    ran = dict(INFO["ran"])
+    ran["normalise"] = {**ran["normalise"], **call}
+    return {**INFO, "ran": ran}
+
+
+@pytest.mark.parametrize(
+    "call", [{"method": "mc"}, {"memory_save": True}, {"sampling": "balanced"}]
+)
+def test_a_sampled_normalisation_says_its_draws(call):
+    text = methods_paragraph(_normalised(**call), "en")
+    assert "mean of 300 predictions" in text and "strata" not in text
+    assert "300 次预测的平均" in methods_paragraph(_normalised(**call), "zh")
+
+
+def test_a_named_fast_track_stays_fast_beside_a_sampling_option():
+    text = methods_paragraph(_normalised(method="fast", sampling="balanced", n_strata=40), "en")
+    assert "split into 40 strata" in text and "300 predictions" not in text
+
+
+def test_a_world_model_is_described_as_one():
+    ran = {
+        "build_model": {**INFO["ran"]["build_model"], "backend": "world_model", "model_config": {}},
+        "normalise": INFO["ran"]["normalise"],
+    }
+    text = methods_paragraph({**INFO, "ran": ran}, "en")
+    assert "separable latent world model of NO2" in text and "fitted to all rows" in text
+    assert "second fit to 75% of the rows" in text and "R² = 0.88" in text
+    assert "64-point quantile quadrature" in text
+    for absent in ("FLAML", "LightGBM", "gradient-boosted", "strata", "300"):
+        assert absent not in text
+    zh = methods_paragraph({**INFO, "ran": ran}, "zh")
+    assert "潜空间世界模型" in zh and "64 点分位数求积" in zh and "FLAML" not in zh
+
+
+@pytest.mark.parametrize(
+    ("extra", "said"),
+    [
+        ({}, "each averaging the weather deterministically"),
+        ({"normalise_method": "mc"}, "each of 100 draws"),
+    ],
+)
+def test_an_emission_decomposition_says_whether_it_sampled(extra, said):
+    ran = {**INFO["ran"], "decompose": {"method": "emission", "n_samples": 100, **extra}}
+    assert said in methods_paragraph({**INFO, "ran": ran}, "en")
+
+
 def test_the_paragraph_in_chinese():
     text = methods_paragraph(INFO, "zh")
     assert "5,793 个逐时观测值" in text and "H2O AutoML（LeDell 和 Poirier，2020）" in text
     assert "R² = 0.88" in text and "Shapley 值归因" in text and "参考文献" in text
+
+
+@pytest.mark.parametrize(
+    ("calendar", "said_en", "said_zh"),
+    [
+        (
+            ["hour", "weekday", "day_julian", "date_unix"],
+            "temp) and the calendar (trend, day of year, weekday and hour). 75%",
+            "和日历变量（趋势、年内日序、星期、小时）为预测变量，",
+        ),
+        (
+            ["hour", "date_unix"],
+            "temp) and the calendar (trend and hour). 75%",
+            "和日历变量（趋势、小时）为预测变量，",
+        ),
+        (
+            [],
+            "temp), with no calendar predictors. 75%",
+            "为预测变量（不含日历变量），",
+        ),
+    ],
+)
+def test_the_paragraph_claims_only_the_calendar_the_model_saw(calendar, said_en, said_zh):
+    call = {**INFO["ran"]["build_model"], "covariates": ["ws", "wd", "temp", *calendar]}
+    info = {**INFO, "ran": {"build_model": call}}
+    assert said_en in methods_paragraph(info, "en")
+    assert said_zh in methods_paragraph(info, "zh")
 
 
 def test_a_call_recorded_before_the_model_bound_says_its_seconds():
@@ -153,6 +229,9 @@ def test_the_manual_in_the_window_language_and_the_shortcuts(qapp, monkeypatch):
         table = w._shortcuts_dialog.findChild(QTableWidget)
         commands = {table.item(i, 1).text() for i in range(table.rowCount())}
         assert {"Open Data…", "Save Results…", "User Manual", "Command Palette…"} <= commands
+        # The run buttons' keys are on the buttons, not on menu actions: the sheet
+        # must list them too (the UI audit, 2026-12-07).
+        assert any(c.endswith("Run decomposition") for c in commands)
         w._shortcuts_dialog.close()
     finally:
         w.close()
@@ -177,3 +256,175 @@ def test_about_shows_the_app_icon_and_version(qapp):
         w._about_dialog.close()
     finally:
         w.close()
+
+
+@pytest.mark.parametrize(
+    ("freq", "periods", "expected_en", "expected_zh"),
+    [
+        ("30min", 10, "half-hourly", "半小时"),
+        ("h", 10, "hourly", "逐时"),
+        ("3h", 10, "3-hourly", "每 3 小时"),
+        ("6h", 10, "6-hourly", "每 6 小时"),
+        ("12h", 10, "12-hourly", "每 12 小时"),
+        ("D", 10, "daily", "逐日"),
+        ("W", 10, "weekly", "逐周"),
+        ("MS", 12, "monthly", "逐月"),
+        ("YS", 5, "annual", "逐年"),
+        ("5min", 10, "5-minute", "每 5 分钟"),
+    ],
+)
+def test_methods_info_reports_accurate_time_step(qapp, freq, periods, expected_en, expected_zh):
+    import pandas as pd
+
+    from normet_r_gui.main_window import MainWindow
+
+    w = MainWindow()
+    try:
+        w.df_raw = pd.DataFrame(
+            {"date": pd.date_range("2020-01-01", periods=periods, freq=freq), "NO2": 1.0}
+        )
+        w._ran["build_model"] = {"backend": "flaml", "covariates": ["ws"], "args": [None, "NO2"]}
+        info = w.methods_info()
+        assert info["step"] == expected_en
+        assert info["step_zh"] == expected_zh
+        para = methods_paragraph(info, "en")
+        assert f"{periods} {expected_en} observations" in para
+        assert "  observations" not in para
+        para_zh = methods_paragraph(info, "zh")
+        assert f"{periods} 个{expected_zh}观测值" in para_zh
+    finally:
+        w.close()
+
+
+@pytest.mark.parametrize(
+    ("key", "call", "needle_en", "needle_zh"),
+    [
+        (
+            "world_model_frame",
+            {"args": [None, "NO2", ["ws", "blh"]], "n_samples": 300, "seed": 1},
+            "separable latent world model",
+            "潜空间世界模型",
+        ),
+        (
+            "normalise_ox_frame",
+            {"args": [None], "n_samples": 300, "seed": 1},
+            "conserved Ox–NOx",
+            "守恒 Ox–NOx",
+        ),
+        (
+            "normalise_regime_frame",
+            {"args": [None, "O3", ["NOx", "CO"]], "n_samples": 100, "seed": 1},
+            "regime-conditioned",
+            "体制条件化",
+        ),
+        (
+            "dml_normalise_frame",
+            {"args": [None], "n_samples": 300, "cutoff_days": 30.0, "n_splits": 5},
+            "Double-ML",
+            "Double-ML",
+        ),
+        (
+            "crossfit_normalise",
+            {"n_samples": 300, "n_splits": 4, "embargo": 24},
+            "blocked, embargoed out-of-fold",
+            "带隔离带的样本外",
+        ),
+    ],
+)
+def test_the_paragraph_names_the_deweathering_engine(key, call, needle_en, needle_zh):
+    """A run made by an engine task is described, not left out."""
+    info = {**INFO, "ran": {"build_model": INFO["ran"]["build_model"], key: call}}
+    assert needle_en in methods_paragraph(info, "en")
+    assert needle_zh in methods_paragraph(info, "zh")
+
+
+def test_the_chemistry_engines_speak_without_a_separate_build_model_step():
+    """They fit their own models inside the call, so no build_model was recorded."""
+    info = {
+        "version": "1.0.0",
+        "rows": 100,
+        "start": "2020-01-01",
+        "end": "2020-02-01",
+        "step": "hourly",
+        "step_zh": "逐时",
+        "target": "O3",
+        "ran": {
+            "normalise_ox_frame": {
+                "args": [None, "O3", "NO2", None],
+                "covariates": ["ws", "temp"],
+                "n_samples": 50,
+                "method": "dml",
+                "backend": "lightgbm",
+            }
+        },
+    }
+    en = methods_paragraph(info, "en")
+    assert "LightGBM (Ke et al., 2017) models of the species fold by fold" in en
+    assert "2 meteorological predictors (ws and temp)" in en
+    assert "conserved Ox–NOx" in en
+    zh = methods_paragraph(info, "zh")
+    assert "守恒 Ox–NOx" in zh
+    assert "气象预测变量 2 个（ws、temp）" in zh
+
+    info["ran"] = {
+        "normalise_regime_frame": {
+            "args": [None, "O3", ["NOx", "CO"]],
+            "covariates": ["ws"],
+            "n_samples": 50,
+            "method": "dml",
+            "backend": "h2o",
+        }
+    }
+    en = methods_paragraph(info, "en")
+    assert "H2O AutoML (LeDell and Poirier, 2020) models of the species" in en
+    assert "regime-conditioned" in en
+    assert "NOx and CO" in en
+
+
+@pytest.mark.parametrize("key", ["normalise", "dml_normalise_frame"])
+def test_the_paragraph_says_when_another_dataset_was_resampled(key):
+    step = {
+        "n_samples": 50,
+        "variables_resample": ["ws", "wd"],
+        "resample_rows": 8760,
+        "resample_start": "2019-01-01",
+        "resample_end": "2019-12-31",
+    }
+    info = {**INFO, "ran": {"build_model": INFO["ran"]["build_model"], key: step}}
+    en, zh = methods_paragraph(info, "en"), methods_paragraph(info, "zh")
+    assert "a separate dataset of 8,760 rows, 2019-01-01 to 2019-12-31" in en
+    assert "from the record itself" not in en
+    assert "另一份数据集（8,760 行，2019-01-01 至 2019-12-31）" in zh
+    assert "None" not in en and "None" not in zh
+
+    # A dataset without dates has no span to name.
+    undated = {k: v for k, v in step.items() if k not in ("resample_start", "resample_end")}
+    info = {**INFO, "ran": {"build_model": INFO["ran"]["build_model"], key: undated}}
+    assert "a separate dataset of 8,760 rows" in methods_paragraph(info, "en")
+    assert "（8,760 行）" in methods_paragraph(info, "zh")
+
+
+def test_a_fold_by_fold_model_claims_no_held_out_rows():
+    build = {**INFO["ran"]["build_model"], "out_of_fold": True}
+    info = {
+        **INFO,
+        "test": {},
+        "ran": {"build_model": build, "dml_normalise_frame": {"n_samples": 50}},
+    }
+    en, zh = methods_paragraph(info, "en"), methods_paragraph(info, "zh")
+    assert "fitted fold by fold" in en and "held out" not in en
+    assert "模型逐折拟合" in zh and "留作检验" not in zh
+    # Neither named, so the engine's defaults are what ran.
+    assert "cutoff 30.0 d" in en and "each of 5 contiguous blocks" in en
+
+
+def test_the_paragraph_names_the_decomposition_engine():
+    base = {"build_model": INFO["ran"]["build_model"]}
+    inter = methods_paragraph(
+        {
+            **INFO,
+            "ran": {**base, "shapley_interactions_frame": {"args": [None, None]}},
+        },
+        "en",
+    )
+    assert "pairwise Shapley interactions" in inter

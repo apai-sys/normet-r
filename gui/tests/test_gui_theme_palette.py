@@ -113,13 +113,24 @@ def test_matches_ranks_prefix_then_name_then_place():
 
 def test_palette_lists_menus_and_tabs(qapp):
     from normet_r_gui.main_window import MainWindow
-    from normet_r_gui.palette import CommandPalette, menu_commands, open_palette, tab_commands
+    from normet_r_gui.palette import (
+        CommandPalette,
+        button_commands,
+        menu_commands,
+        open_palette,
+        tab_commands,
+    )
 
     win = MainWindow()
     try:
         names = {c.text for c in menu_commands(win, skip=(win._palette_action,))}
         assert {"Open Data…", "Synthetic site, one year hourly (normet)", "Run History…"} <= names
         assert "Command Palette…" not in names
+        buttons = button_commands(win)
+        assert {c.text for c in buttons} >= {"▶  Run decomposition", "▶  Train model"}
+        assert all(c.where in win.PANEL_PAGES for c in buttons)
+        assert any(c.shortcut for c in buttons)
+
         tabs = tab_commands(win.tabs)
         assert [c.text for c in tabs][:2] == ["Data", "Model"]
         tabs[1].run()
@@ -256,3 +267,87 @@ def test_toolbar_icons_follow_the_theme(qapp):
     assert ink() > 200  # light icons on a dark bar
     theme.theme_manager().themeChanged.emit(False)
     assert ink() < 80  # and dark again on a light one
+
+
+def test_the_action_bar_icons_are_drawn_in_the_theme_ink(qapp):
+    """The action bar's icons are line drawings in the window's ink, not emoji: each
+    renders at 16 pt, in the dark ink on a light window and the light ink on a dark
+    one (the 2026-12-07 UI audit, finding 20)."""
+    from normet_r_gui._widgets import ACTION_ICONS, action_icon
+
+    def ink(icon):
+        img = icon.pixmap(16, 16).toImage()
+        pixels = [img.pixelColor(x, y) for x in range(img.width()) for y in range(img.height())]
+        drawn = [c for c in pixels if c.alpha() > 128]
+        assert drawn, "the icon drew nothing"
+        return sum(c.lightness() for c in drawn) / len(drawn)
+
+    for name in ACTION_ICONS:
+        assert ink(action_icon(name, dark=False)) < 80, name
+        assert ink(action_icon(name, dark=True)) > 200, name
+
+
+def test_checked_filter_buttons_wear_the_window_accent(qapp):
+    """A select-all toggle's checked fill is the palette's highlight -- the system
+    accent -- and follows a theme switch. It used to be a fixed #2c7bb6 with white
+    text, apart from the accent and unchanged on a dark window (the 2026-12-07 UI
+    audit, finding 18)."""
+    from PySide6.QtGui import QColor, QPalette
+
+    from normet_r_gui._widgets import TOGGLE_BUTTON_STYLE, toggle_button
+    from normet_r_gui.theme import _refresh_widget_palettes
+
+    assert "#2c7bb6" not in TOGGLE_BUTTON_STYLE
+    assert "#1f5a86" not in TOGGLE_BUTTON_STYLE
+
+    was = QPalette(qapp.palette())
+    light = QPalette(was)
+    light.setColor(QPalette.ColorRole.Highlight, QColor("#2c7bb6"))
+    light.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+    dark = QPalette(light)
+    dark.setColor(QPalette.ColorRole.Highlight, QColor("#0a84ff"))
+
+    def centre(btn):
+        return btn.grab().toImage().pixelColor(45, 15)
+
+    def near(colour, expected):
+        # The Linux CI runner's raster rounds the fill one step off (#2c7bb7 for
+        # #2c7bb6, 2026-12-07); the light and dark accents differ by far more.
+        want = QColor(expected)
+        return all(
+            abs(a - b) <= 2 for a, b in zip(colour.getRgb()[:3], want.getRgb()[:3], strict=True)
+        )
+
+    try:
+        qapp.setPalette(light)
+        _refresh_widget_palettes()
+        btn = toggle_button("All")
+        btn.setChecked(True)
+        btn.resize(90, 30)
+        btn.show()
+        qapp.processEvents()
+        assert near(centre(btn), "#2c7bb6"), centre(btn).name()
+
+        qapp.setPalette(dark)
+        _refresh_widget_palettes()
+        qapp.processEvents()
+        assert near(centre(btn), "#0a84ff"), centre(btn).name()
+        btn.close()
+    finally:
+        qapp.setPalette(was)
+        _refresh_widget_palettes()
+
+
+def test_notice_bars_recolour_with_the_theme(qapp):
+    """A notice's bar takes its kind's ink for the window's theme, and an open bar
+    is repainted when the theme changes (2026-12-07 UI audit, finding 18)."""
+    from normet_r_gui import theme
+    from normet_r_gui.notices import KINDS, NoticeBar
+
+    bar = NoticeBar("no time", "One row has no time.", kind="fail")
+    theme.theme_manager().themeChanged.emit(False)
+    assert f"border-left: 3px solid {KINDS['fail'][0]}" in bar.styleSheet()
+    theme.theme_manager().themeChanged.emit(True)
+    assert f"border-left: 3px solid {KINDS['fail'][1]}" in bar.styleSheet()
+    bar.close()
+    theme.theme_manager().themeChanged.emit(False)

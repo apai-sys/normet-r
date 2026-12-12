@@ -350,4 +350,11 @@ TEXTS: dict[str, str] = {
         "每次拟合的 LightGBM 随机搜索次数。安慰剂检验会多次重新拟合——请设小一些。"
     ),
     "Bayesian simplex SCM (MCMC) — gives credible bands.": "贝叶斯单纯形 SCM（MCMC）——给出可信区间带。",
+    "How each member is trained. lightgbm: a fast random search on every member. h2o: an H2O AutoML search per member, at the cost of its budget each (needs Java and the h2o R package).": (
+        "每个成员的训练方式。lightgbm：每个成员运行一次快速的随机搜索。"
+        "h2o：每个成员运行一次 H2O AutoML 搜索，耗时按其预算倍增（需要 Java 和 h2o R 包）。"
+    ),
+    "Also compute exact second-order Grabisch–Roubens indices (Shapley attribution).": (
+        "同时计算精确的二阶 Grabisch–Roubens 交互指数（Shapley 归因）。"
+    ),
 }

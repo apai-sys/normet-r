@@ -2,6 +2,71 @@
 
 ### Added
 
+* **Deterministic fast-track normalisation**: `nm_normalise()`,
+  `nm_normalise_lgb()`, `nm_normalise_h2o()`, `nm_normalise_auto()`,
+  `nm_crossfit_normalise()`, `nm_dml_normalise()`, `nm_decompose()`,
+  `nm_decom_emi()`, `nm_decom_met()`, `nm_rolling()`, `nm_do_all()` and
+  `nm_do_all_unc()` gain `method = "auto" | "fast" | "quantized" | "mc"`,
+  `n_strata = 160L` (tail-refined piecewise-constant edges with concentration-
+  scale representative bias correction and exact constant-model pinning), and
+  `return_discretisation_band = FALSE`. `nm_do_all()` also adds
+  `normalise_method = "standard" | "dml"`, and `nm_long_term_series()` extracts
+  the separated long-term component from a decomposition table.
+* **Causal-physics suite (thermal mediation, EIV & stability)**:
+  `nm_add_met_physics_features()` gains `include_stability = FALSE` (nocturnal
+  cooling rate, diurnal temperature range, shear stability, HDD/CDD,
+  `dtheta_dz`, bulk Richardson, radiative cooling flux, mechanical mixing
+  scale). New exports `nm_normalise_path_conditional()` (Estimands A/B/C),
+  `nm_audit_thermal_mediation()` (RKD/HDD/CDD + switch RDD with Andrews HAC),
+  `nm_normalise_tracer_ratio()`, `nm_calibrate_met_errors()`,
+  `nm_simex_deweather()`, `nm_audit_diurnal_eiv()`, and `nm_fuse_latent_blh()`
+  (pure-R 1-D RTS Kalman smoother). `nm_diagnose_normalisation()` integrates
+  `nm_counterfactual_separability_audit()` alongside automatic thermal-mediation
+  and diurnal-EIV audits.
+* **Pure-R World Model stack**: `nm_world_model_config()`,
+  `nm_fit_world_model()`, `nm_wm_encode()`, `nm_wm_decode()`,
+  `nm_wm_normalise()`, `nm_to_normet_frame()`, `nm_wm_rollout()`,
+  `nm_wm_audit()`, `nm_wm_operating_window()`, `nm_wm_save()`, `nm_wm_load()`,
+  Action-Conditioned JEPA (`nm_fit_latent_jepa()`, `nm_jepa_predict_latents()`,
+  `nm_jepa_anomaly_scores()`, `nm_detect_jepa_events()`,
+  `nm_jepa_select_donors()`, `nm_jepa_scm()`), hierarchical multi-site world
+  models (`nm_fit_multisite_world_model()`, `nm_wm_multisite_decompose()`,
+  `nm_wm_local_anomaly_scores()`, `nm_wm_regional_what_if()`), world-model
+  plots (`nm_plot_separability_landscape()`, `nm_plot_rollout()`,
+  `nm_plot_jepa_anomalies()`), and world-model benchmarks
+  (`nm_benchmark_world_models()`, `nm_benchmark_interaction_sweep()`).
+* **Trend, HAC, scoring, calibration & utilities**: `nm_infer_seasonal_period()`
+  and `seasonal_period = "auto"` with grid-slot Hirsch–Slack–Smith seasonal
+  Mann-Kendall, seasonal Kendall slope (`nm_theil_sen(seasonal_period = ...)`),
+  and deseasonalised AR(1)/block-bootstrap residuals; centralised zero-LAPACK
+  HAC helpers `nm_newey_west_se_mean()` and `nm_newey_west_se_slope()` with
+  corrected Andrews (1991) Bartlett bandwidth; `nm_ox_conservation_error()`;
+  `nm_hindsight_episode_counterfactual()`; `nm_adaptive_conformal_calibrate()`;
+  `nm_benchmark_interaction_diagnostics()` + `F6_interaction_dial` +
+  `shuffle_control`; `nm_is_met()` / `nm_is_pollutant()`; `nm_api_stability()`
+  / `nm_list_apis_by_stability()`; `nm_plot_wind_rose()` /
+  `nm_plot_pollution_rose()`; Okabe-Ito `nm_colours`; EEA Parquet API with
+  `nm_list_eea_stations()` / `nm_fetch_eea_station()`; `extra_images` in
+  `nm_generate_html()`; `n_cores` on `nm_build_model()` / `nm_train_model()` /
+  `nm_train_lgb()` / `nm_cv_score()`; and 44-tool `nm_mcp_server()` with
+  `toolset = "all" | "core"` and OS file-locked job runner (`Suggests: filelock`).
+* **Statistical & robustness fixes**: exact MAE `nm_crps_observed()`, exact
+  constituent mass sums in `nm_normalise_ox_invariant()`, IQR-standardised
+  Isolation Forest scores with uniform `k` threshold, observed-only harmonic
+  fitting + out-of-sample validation + `1e-3` floor + `residual_carryover`,
+  HAC rewrite of `nm_conformal_effect_interval()`, mid-pre-period
+  `nm_honest_did_bounds(method = "smoothness")`, centred compass sectors,
+  3-fold CV default `lam` in `nm_scm_mcnnm()`, 1–2 donor support in `nm_scm()`,
+  missing-exposure and `ok_t` fixes in `nm_transport_adjusted_scm()`,
+  incremental expansion + `ci_connected` in `nm_conformal_inference()`, zero
+  floor on `log1p` back-transforms, leak-free `nm_cv_score(impute = "median")`,
+  `subset` filtering in grouped `nm_modStats()`, random-split `embargo` guard,
+  non-finite `sample_weight` cleaning, quantile-name collision check,
+  non-covariate `conditional_on` forwarding, `"set"` in normalise cache key,
+  direct-file / auto-discovery `nm_load_model()`, non-`data.frame` report
+  rendering without `&amp;mdash;` double-escaping, `nm_plot_pdp_grid()`
+  continuous detection and variable-aware axes, and `.nm_cosine_diss()`
+  dimension/zero-norm fixes.
 * **Normalise v2**: `nm_normalise_lgb()` and `nm_normalise_h2o()` gain
   `conditional_on` (filter the resampling pool by a condition), `conditional_k`
   (draw only among a row's k nearest neighbours in the fixed numeric

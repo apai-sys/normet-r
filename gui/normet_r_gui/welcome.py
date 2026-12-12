@@ -1,10 +1,4 @@
-"""What the Data tab shows before a table is open: the ways in.
-
-A title and the main buttons (open a CSV, load the example), and under them
-cards: the examples, the tables
-opened lately with their folder, size and date, and where else data comes
-from (the UK data studio, HYSPLIT trajectories).
-"""
+"""Welcome landing screen shown on the Data tab before any table is opened."""
 
 from __future__ import annotations
 
@@ -12,15 +6,14 @@ import datetime as _dt
 import os
 from collections.abc import Callable, Sequence
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6 import QtCore as Qc
+from PySide6 import QtGui as Qg
+from PySide6 import QtWidgets as Qw
 
 from . import uilang
-from ._widgets import FlowLayout
+from ._widgets import FlowLayout, WrappedLabel, app_icon_path, cfg, hbox, vbox
 
-#: The most recent tables a card lists; File → Open Recent holds them all.
-RECENT_SHOWN = 5
-CARD_WIDTH = 270
+RECENT_SHOWN, CARD_WIDTH = 5, 288
 
 
 def _size(n: float) -> str:
@@ -32,167 +25,165 @@ def _size(n: float) -> str:
 
 
 def file_line(path: str) -> str:
-    """A table's folder, size and date last changed, in a line."""
+    """Format a table's parent folder, size, and mtime."""
     try:
         st = os.stat(path)
     except OSError:
         return os.path.dirname(path)
-    day = _dt.date.fromtimestamp(st.st_mtime).isoformat()
-    return f"{os.path.basename(os.path.dirname(path))} · {_size(st.st_size)} · {day}"
+    return f"{os.path.basename(os.path.dirname(path))} · {_size(st.st_size)} · {_dt.date.fromtimestamp(st.st_mtime).isoformat()}"
 
 
-class _Paragraph(QLabel):
-    """A wrapped label that asks for :attr:`WIDEST` px and can make do with
-    :attr:`NARROWEST`: laid out centred, it gets its asked width when there is
-    room and is squeezed (and wraps onto more lines) when there is not."""
-
+class _Paragraph(Qw.QLabel):
     WIDEST, NARROWEST = 520, 240
 
-    def sizeHint(self) -> QSize:  # noqa: N802
-        return QSize(self.WIDEST, self.heightForWidth(self.WIDEST))
+    def sizeHint(self) -> Qc.QSize:  # noqa: N802
+        return Qc.QSize(self.WIDEST, self.heightForWidth(self.WIDEST))
 
-    def minimumSizeHint(self) -> QSize:  # noqa: N802
-        return QSize(self.NARROWEST, super().minimumSizeHint().height())
+    def minimumSizeHint(self) -> Qc.QSize:  # noqa: N802
+        return Qc.QSize(self.NARROWEST, super().minimumSizeHint().height())
 
 
-class _CardsHost(QWidget):
-    """Holds the cards' flow: asks for one row of all of them, makes do
-    with one card's width (the cards then wrap onto more rows)."""
-
+class _CardsHost(Qw.QWidget):
     wanted = 0
 
-    def sizeHint(self) -> QSize:  # noqa: N802
+    def sizeHint(self) -> Qc.QSize:  # noqa: N802
         w = max(self.wanted, self.minimumSizeHint().width())
-        return QSize(w, self.heightForWidth(w))
+        return Qc.QSize(w, self.heightForWidth(w))
 
 
-class Card(QFrame):
-    """A titled box of rows: each a link-like button and, under it, a line in grey."""
+class Card(Qw.QFrame):
+    """Titled action card containing elided link rows with two-line captions."""
 
-    def __init__(self, title: str, parent: QWidget | None = None) -> None:
+    def __init__(self, title: str, parent: Qw.QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setObjectName("welcomeCard")
-        self.setStyleSheet(
-            "#welcomeCard { border: 1px solid palette(mid); border-radius: 8px;"
-            " background: palette(base); }"
+        cfg(self, object_name="welcomeCard", fixed_width=CARD_WIDTH)
+        self._lay = vbox(
+            cfg(Qw.QLabel(title), object_name="welcomeCardTitle"),
+            6,
+            None,
+            margins=(12, 14, 12, 14),
+            spacing=2,
+            parent=self,
         )
-        self.setFixedWidth(CARD_WIDTH)
-        self._lay = QVBoxLayout(self)
-        self._lay.setContentsMargins(14, 12, 14, 12)
-        self._lay.setSpacing(2)
-        head = QLabel(title)
-        head.setStyleSheet("font-weight: 600; font-size: 14px;")
-        self._lay.addWidget(head)
-        self._lay.addSpacing(4)
-        self.rows: list[tuple[QPushButton, QLabel]] = []
-        self._lay.addStretch(1)
+        self.rows: list[tuple[Qw.QPushButton, Qw.QLabel]] = []
 
     def add(
-        self,
-        text: str,
-        line: str,
-        run: Callable[[], object],
-        tip: str = "",
-        enabled: bool = True,
-    ) -> QPushButton:
-        b = QPushButton(text)
-        b.setFlat(True)
-        b.setCursor(Qt.CursorShape.PointingHandCursor)
-        b.setStyleSheet(
-            "QPushButton { text-align: left; padding: 2px 0; color: palette(link); }"
-            " QPushButton:disabled { color: palette(placeholder-text); }"
+        self, text: str, line: str, run: Callable[[], object], tip: str = "", enabled: bool = True
+    ) -> Qw.QPushButton:
+        b = cfg(
+            Qw.QPushButton(text),
+            object_name="welcomeLink",
+            flat=True,
+            cursor=Qc.Qt.CursorShape.PointingHandCursor,
+            tool_tip=tip or text,
+            enabled=enabled,
+            on={"clicked": lambda _=False: run()},
         )
-        b.setToolTip(tip or text)
-        b.setEnabled(enabled)
-        b.clicked.connect(lambda _=False: run())
-        sub = QLabel()
-        sub.setStyleSheet("color: palette(placeholder-text); font-size: 11px;")
-        sub.setToolTip(line)
-        # One line each, cut short with … where too long, the whole in the tooltip --
-        # translated first, then cut (uilang.set_elided): cut first, the English matched
-        # no translation and stayed English.
-        inner = CARD_WIDTH - 28
-        uilang.set_elided(b, text, inner)
-        sub.ensurePolished()
-        uilang.set_elided(sub, line, inner)
-        n = self._lay.count() - 1  # before the stretch
+        f = b.font()
+        f.setWeight(Qg.QFont.Weight.DemiBold)
+        b.setFont(f)
+        inner = CARD_WIDTH - 24
+        sub = cfg(
+            WrappedLabel(line, target_width=inner, min_width=inner),
+            object_name="welcomeSub",
+            tool_tip=line,
+            alignment=Qc.Qt.AlignmentFlag.AlignLeft | Qc.Qt.AlignmentFlag.AlignTop,
+            fixed_width=inner,
+        )
+        n = self._lay.count() - 1
         self._lay.insertWidget(n, b)
         self._lay.insertWidget(n + 1, sub)
-        self._lay.insertSpacing(n + 2, 4)
+        self._lay.insertSpacing(n + 2, 8)
+        uilang.set_elided(b, text, inner - 18)
         self.rows.append((b, sub))
         return b
 
 
-class Welcome(QWidget):
-    """The welcome: a title, the main buttons and the cards.
+class Welcome(Qw.QWidget):
+    """Welcome view with primary buttons and dynamic example/recent/studio cards."""
 
-    *actions* maps a name to what it does: ``open_csv``, ``open_path(path)``,
-    ``load_example``, ``scm_example``, ``data_studio``, ``transport_studio`` and,
-    optionally, ``assistant``.
-    """
-
-    def __init__(self, actions: dict[str, Callable[..., object]], parent: QWidget | None = None):
+    def __init__(self, actions: dict[str, Callable[..., object]], parent: Qw.QWidget | None = None):
         super().__init__(parent)
-        self._actions = actions
-        outer = QVBoxLayout(self)
-        outer.addStretch(1)
-        title = QLabel("Start with a time series")
-        title.setStyleSheet("font-size:18px; font-weight:600;")
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        outer.addWidget(title)
-        said = _Paragraph(
-            "Open a table of times, a pollutant and its meteorology — CSV, Excel, Parquet and "
-            "more — or drop one onto the window; or start from an example below."
+        self._actions, self.cards = actions, {}
+        hero_items: list[object] = []
+        pix = Qg.QPixmap(app_icon_path())
+        if not pix.isNull():
+            r = self.devicePixelRatioF()
+            pix = pix.scaled(
+                round(52 * r),
+                round(52 * r),
+                Qc.Qt.AspectRatioMode.KeepAspectRatio,
+                Qc.Qt.TransformationMode.SmoothTransformation,
+            )
+            pix.setDevicePixelRatio(r)
+            hero_items += [
+                cfg(Qw.QLabel(), pixmap=pix, alignment=Qc.Qt.AlignmentFlag.AlignCenter),
+                8,
+            ]
+        title = cfg(
+            Qw.QLabel("Start with a time series"),
+            object_name="welcomeTitle",
+            alignment=Qc.Qt.AlignmentFlag.AlignCenter,
         )
-        said.setWordWrap(True)
-        said.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        # 520 px wide where there is room, narrower (and taller) where there is
-        # not: a fixed width held the whole window at least ~1050 px wide.
-        self._said = said
+        said = cfg(
+            _Paragraph(
+                "Open a table of times, a pollutant and its meteorology — CSV, Excel, Parquet and more — or drop one onto the window; or start from an example below."
+            ),
+            object_name="welcomeLead",
+            word_wrap=True,
+            alignment=Qc.Qt.AlignmentFlag.AlignCenter,
+        )
         said.setMinimumHeight(said.heightForWidth(_Paragraph.WIDEST))
-        outer.addWidget(said, 0, Qt.AlignmentFlag.AlignHCenter)
-        outer.addSpacing(8)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        self.open_btn = QPushButton("Open Data…")
-        self.open_btn.setStyleSheet("font-weight:600; padding:8px 16px;")
-        self.open_btn.clicked.connect(lambda: actions["open_csv"]())
-        row.addWidget(self.open_btn)
+        self._said = said
+        self.open_btn = cfg(
+            Qw.QPushButton("Open Data…"),
+            props={"variant": "primary"},
+            on={"clicked": lambda: actions["open_csv"]()},
+        )
+        btns: list[Qw.QWidget] = [self.open_btn]
         if "assistant" in actions:
-            self.ask_btn = QPushButton("Ask the Assistant")
-            self.ask_btn.setStyleSheet("padding:8px 16px;")
-            self.ask_btn.clicked.connect(lambda: actions["assistant"]())
-            row.addWidget(self.ask_btn)
-        row.addStretch(1)
-        outer.addLayout(row)
-        outer.addSpacing(20)
+            self.ask_btn = cfg(
+                Qw.QPushButton("Ask the Assistant"),
+                style_sheet="padding: 7px 14px; border-radius: 7px;",
+                on={"clicked": lambda: actions["assistant"]()},
+            )
+            btns.append(self.ask_btn)
         self._cards_host = _CardsHost()
         self._row = FlowLayout(self._cards_host, spacing=12)
         self._row.setContentsMargins(0, 0, 0, 0)
-        outer.addWidget(self._cards_host, 0, Qt.AlignmentFlag.AlignHCenter)
+        outer = vbox(
+            None,
+            *hero_items,
+            title,
+            4,
+            (said, 0, Qc.Qt.AlignmentFlag.AlignHCenter),
+            12,
+            hbox(None, *btns, None, spacing=10),
+            24,
+            (self._cards_host, 0, Qc.Qt.AlignmentFlag.AlignHCenter),
+            margins=(16, 16, 16, 16),
+            parent=self,
+        )
         outer.addStretch(2)
-        self.cards: dict[str, Card] = {}
 
     def resizeEvent(self, event) -> None:  # noqa: N802
-        """Room for the paragraph's lines at the width it now gets."""
         m = self.layout().contentsMargins()
-        w = max(
-            _Paragraph.NARROWEST,
-            min(_Paragraph.WIDEST, event.size().width() - m.left() - m.right()),
+        self._said.setMinimumHeight(
+            self._said.heightForWidth(
+                max(
+                    _Paragraph.NARROWEST,
+                    min(_Paragraph.WIDEST, event.size().width() - m.left() - m.right()),
+                )
+            )
         )
-        self._said.setMinimumHeight(self._said.heightForWidth(w))
         super().resizeEvent(event)
 
     def refresh(self, recent: Sequence[str]) -> None:
-        """The cards again, from what there is now: *recent* is the tables'
-        paths, newest first; a card with nothing to list is left out."""
         while self._row.count():
-            w = self._row.takeAt(0).widget()
-            if w is not None:
-                w.hide()  # now: deleteLater leaves it drawn until the loop turns
+            if (w := self._row.takeAt(0).widget()) is not None:
+                w.hide()
                 w.deleteLater()
-        a = self._actions
-        self.cards = {}
+        a, self.cards = self._actions, {}
         from ._examples import EXAMPLES
 
         card = Card("Examples")
@@ -211,32 +202,32 @@ class Welcome(QWidget):
         )
         self.cards["examples"] = card
         if recent:
-            card = Card("Recent tables")
+            rc = Card("Recent tables")
             for p in recent[:RECENT_SHOWN]:
-                card.add(
+                rc.add(
                     os.path.basename(p),
                     file_line(p),
                     lambda p=p: a["open_path"](p),
                     tip=p,
                     enabled=os.path.exists(p),
                 )
-            self.cards["recent"] = card
-        card = Card("Get data")
-        card.add(
+            self.cards["recent"] = rc
+        dc = Card("Get data")
+        dc.add(
             "Air quality + meteorology",
             "Six UK networks, the EEA (Europe) or OpenAQ (world), with ERA5",
             a["data_studio"],
         )
-        card.add(
+        dc.add(
             "Transport predictors",
             "HYSPLIT back-trajectories joined onto your table",
             a["transport_studio"],
         )
-        self.cards["data"] = card
+        self.cards["data"] = dc
         for c in self.cards.values():
             self._row.addWidget(c)
         self._row.invalidate()
-        width = len(self.cards) * CARD_WIDTH + (len(self.cards) - 1) * 12
-        # Asked for, not required: a minimum width here held the window wide.
-        self._cards_host.wanted = min(width, 3 * CARD_WIDTH + 24)
+        self._cards_host.wanted = min(
+            len(self.cards) * CARD_WIDTH + (len(self.cards) - 1) * 12, 3 * CARD_WIDTH + 24
+        )
         self._cards_host.updateGeometry()

@@ -1,46 +1,22 @@
-"""Training and the Model tab.
-
-Step 1's run handler, what it does when the task comes back, and the Model tab's
-renderer.  Mixed into :class:`~.main_window.MainWindow`.
-"""
+"""Training, walk-forward CV, and the Model tab renderer."""
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
 from typing import Any
 
 import pandas as pd
-from PySide6.QtWidgets import QMainWindow
+from PySide6 import QtWidgets as Qw
 
+from .nm.utils.columns import is_met
 from .nm.viz import style as S
 
-from ._constants import MET_DEFAULTS, TIME_VARS
+from ._constants import TIME_VARS
 from ._lists import _fill_checklist
 
 log = logging.getLogger(__name__)
-
-
-#: modStats' columns and subsets, as the Model tab's table names them.
 _STATS_HEADER = {"set": "Subset", "p_level": "Significance"}
 _STATS_SET = {"training": "Training", "testing": "Testing", "all": "All"}
-
-def crps_reference(obs: Any, pred: Any) -> float | None:
-    """The point forecast's CRPS reference (``sqrt(pi/2)`` x its MAE), or None
-    where it cannot be read. A spread forecast earns its spread only by scoring
-    below this: the number puts a point model on the probabilistic scale the
-    CRPS measures on."""
-    try:
-        from .nm.analysis import crps_observed
-
-        return float(crps_observed(pred, obs))
-    except Exception:
-        log.exception("crps_observed failed")
-        return None
-
-
-#: The fold table's columns, under the names the CV view shows them by. The
-#: scores keep modStats' abbreviations, as the holdout's own table does.
 _CV_COLUMNS = [
     ("fold", "Fold"),
     ("test_start", "Test starts"),
@@ -52,8 +28,18 @@ _CV_COLUMNS = [
 ]
 
 
+def crps_reference(obs: Any, pred: Any) -> float | None:
+    """Point-forecast CRPS reference (MAE), or None on error."""
+    try:
+        from .nm.analysis import crps_observed
+
+        return float(crps_observed(pred, obs))
+    except Exception:
+        log.exception("crps_observed failed")
+        return None
+
+
 def _fold_day(value: Any) -> str:
-    """A fold boundary to the day: a timestamp from Python, a string from R."""
     try:
         stamp = pd.Timestamp(value)
     except (ValueError, TypeError):
@@ -62,14 +48,7 @@ def _fold_day(value: Any) -> str:
 
 
 def flaml_search_seconds(trials: int, n_rows: int) -> float:
-    """A rough duration for a trial-bounded FLAML search, for the task clock.
-
-    ``TaskClock.expect`` wants seconds, while the panel bounds the search by
-    trials and FLAML reports no progress of its own while it fits them.
-    Measured on the default LightGBM search: 0.47 s per trial at 1,440 rows
-    and 2.1 s at 50,000 (the linear fit below). A wrong estimate only shifts
-    the clock's "~… left" reading; the trial count alone stops the search.
-    """
+    """Estimated duration in seconds for a trial-bounded FLAML search."""
     return max(1.0, trials * (0.4 + 3.5e-5 * max(0, int(n_rows))))
 
 
@@ -83,44 +62,28 @@ def h2o_search_seconds(models: int, n_rows: int) -> float:
     return min(600.0, models * (2.0 + 5e-5 * max(0, int(n_rows))))
 
 
+def _fmt_cv(key: str, v: Any) -> str:
+    if key in ("test_start", "test_end"):
+        return _fold_day(v)
+    try:
+        return (
+            str(int(float(v)))
+            if key in ("fold", "n_test")
+            else ("—" if pd.isna(f := float(v)) else f"{f:.3f}")
+        )
+    except (TypeError, ValueError):
+        return "—"
+
+
 def cv_table(folds: pd.DataFrame) -> tuple[list[str], list[list[str]]]:
-    """The walk-forward folds as the Model tab's table: the window each fold
-    forecast and the three scores its holdout table is read by. A backend
-    that scores differently leaves an em dash in the column it did not fill."""
-    header = [label for _key, label in _CV_COLUMNS]
-    rows: list[list[str]] = []
-    for rec in folds.to_dict("records"):
-        row: list[str] = []
-        for key, _label in _CV_COLUMNS:
-            v = rec.get(key)
-            if key in ("test_start", "test_end"):
-                row.append(_fold_day(v))
-            elif key in ("fold", "n_test"):
-                try:
-                    row.append(str(int(float(v))))
-                except (TypeError, ValueError):
-                    row.append("—")
-            else:
-                try:
-                    f = float(v)
-                except (TypeError, ValueError):
-                    row.append("—")
-                else:
-                    row.append("—" if pd.isna(f) else f"{f:.3f}")
-        rows.append(row)
-    return header, rows
+    """Format walk-forward CV folds into header and string rows."""
+    return [lbl for _, lbl in _CV_COLUMNS], [
+        [_fmt_cv(k, rec.get(k)) for k, _ in _CV_COLUMNS] for rec in folds.to_dict("records")
+    ]
 
 
 def cv_verdict(folds: pd.DataFrame, holdout_r2: float | None) -> tuple[tuple[str, str], list[str]]:
-    """The CV view's verdict and its note line: the folds' median R², with the
-    random split's read against it.
-
-    Walk-forward CV is the honest check: a random split lets each test hour's
-    neighbours into training, so the split's R² is an optimist's number. The
-    interesting quantity is therefore the gap — over 0.1 R² the split flatters
-    the model and the folds are what to trust. The fold thresholds match the
-    holdout verdict's (0.7 good, 0.5 moderate).
-    """
+    """Walk-forward CV verdict comparing fold median R² against the random split."""
     import numpy as np
 
     r2 = (
@@ -129,51 +92,34 @@ def cv_verdict(folds: pd.DataFrame, holdout_r2: float | None) -> tuple[tuple[str
         else pd.Series(dtype=float)
     )
     if r2.empty:
-        return (
-            ("warn", "Walk-forward CV produced no scorable folds — try fewer folds."),
-            [],
-        )
+        return ("warn", "Walk-forward CV produced no scorable folds — try fewer folds."), []
     med = float(r2.median())
     lines = [f"Across {len(r2)} folds R² ranged {float(r2.min()):.2f} to {float(r2.max()):.2f}."]
     split = None if holdout_r2 is None else float(holdout_r2)
     if split is not None and np.isfinite(split) and split - med > 0.1:
         return (
-            (
-                "warn",
-                f"Walk-forward CV — median fold R² = {med:.2f} against the random "
-                f"split's {split:.2f}: the split flatters the model, trust the folds.",
-            ),
-            lines,
-        )
+            "warn",
+            f"Walk-forward CV — median fold R² = {med:.2f} against the random split's {split:.2f}: the split flatters the model, trust the folds.",
+        ), lines
     if med >= 0.7:
         return (
-            (
-                "ok",
-                f"Walk-forward CV — median fold R² = {med:.2f}: the fit holds on future-ordered folds.",
-            ),
-            lines,
-        )
+            "ok",
+            f"Walk-forward CV — median fold R² = {med:.2f}: the fit holds on future-ordered folds.",
+        ), lines
     if med >= 0.5:
         return (
-            (
-                "warn",
-                f"Walk-forward CV — median fold R² = {med:.2f}: consider more features or more search trials.",
-            ),
-            lines,
-        )
+            "warn",
+            f"Walk-forward CV — median fold R² = {med:.2f}: consider more features or more search trials.",
+        ), lines
     return (
-        (
-            "error",
-            f"Walk-forward CV — median fold R² = {med:.2f}: on future-ordered folds the fit "
-            "is poor, revisit features/target.",
-        ),
-        lines,
-    )
+        "error",
+        f"Walk-forward CV — median fold R² = {med:.2f}: on future-ordered folds the fit is poor, revisit features/target.",
+    ), lines
 
 
+@S.styled
 def cv_figure(folds: pd.DataFrame, holdout_r2: float | None) -> Any:
-    """R² per fold, with the random split's value drawn across the bars: the
-    eye checks whether the split's number sits above the folds it should match."""
+    """Bar chart of per-fold R² with CV median and random-split reference lines."""
     import matplotlib.pyplot as plt
     import numpy as np
 
@@ -193,27 +139,23 @@ def cv_figure(folds: pd.DataFrame, holdout_r2: float | None) -> Any:
         [_fold_day(v) for v in starts], fontsize=S.SMALL_SIZE, rotation=0 if len(folds) <= 6 else 30
     )
     ax.set_ylabel("R²")
-    ax.set_title(f"Walk-forward CV — {len(folds)} folds")
+    ax.set_title(f"Walk-forward CV — {len(folds)} folds", loc="center")
     S.grid(ax, axis="y")
     S.legend(ax, loc="upper right")
     return fig
 
 
-class TrainRunMixin(QMainWindow):
+class TrainRunMixin(Qw.QMainWindow):
     def _run_train(self) -> None:
         if not self._check_data():
             return
         from .nm import build_model
 
-        target = self.target_combo.currentText()
-        features = self._selected_features()
-        backend = self.backend_combo.currentText()
-        model_config = self._model_config(backend)
-
-        # The model must see the time features alongside the met predictors —
-        # they carry the trend/seasonality that survives normalisation.
-        # prepare_data() creates the columns; build_model() only trains on
-        # what is listed here.
+        target, features, backend = (
+            self.target_combo.currentText(),
+            self._selected_features(),
+            self.backend_combo.currentText(),
+        )
         self._pending_features = features
         self.runner.submit(
             f"train ({backend})",
@@ -226,8 +168,9 @@ class TrainRunMixin(QMainWindow):
             covariates=features + list(TIME_VARS),
             split_method=self.split_combo.currentText(),
             train_fraction=self.train_fraction_spin.value(),
-            model_config=model_config,
+            model_config=self._model_config(backend),
             seed=self.seed_spin.value(),
+            n_cores=self._n_cores(self.train_cores),
             verbose=True,
         )
         if backend == "h2o":
@@ -238,24 +181,15 @@ class TrainRunMixin(QMainWindow):
     def _train_done(self, result: tuple[pd.DataFrame, object]) -> None:
         self.df_prep, self.model = result
         self.trained_features = list(self._pending_features)
-        _fill_checklist(
-            self.pdp_vars,
-            self.trained_features + list(TIME_VARS),
-            set(self.trained_features[:4]),
-        )
+        all_cols = self.trained_features + list(TIME_VARS)
+        _fill_checklist(self.pdp_vars, all_cols, set(self.trained_features[:4]))
         self._reset_pdp_toggle_buttons()
-        # The meteorological decomposition's groups: the model's variables, each in the
-        # group it had (a config read before training applies now).
         self.decom_groups.set_variables([f for f in self.trained_features if f not in TIME_VARS])
-        self.param_panel.refit()  # the table's names may need the panel wider
-        # Offer every trained variable (incl. the auto-added time features)
-        # for resampling; default to Met only — the standard deweathering
-        # choice, which keeps trend/seasonality in the normalised series.
-        met = {f for f in self.trained_features if f.lower() in MET_DEFAULTS or f in MET_DEFAULTS}
+        self.param_panel.refit()
         _fill_checklist(
             self.norm_vars,
-            self.trained_features + list(TIME_VARS),
-            met or set(self.trained_features),
+            all_cols,
+            {f for f in self.trained_features if is_met(f)} or set(self.trained_features),
         )
         self._render_model_tab()
         self._sync_enabled()
@@ -264,26 +198,16 @@ class TrainRunMixin(QMainWindow):
         log.info("Training finished")
 
     def _render_model_tab(self) -> None:
-        """Stats table + parity plot + feature importances, with an R² verdict.
-
-        The figures are drawn by a callable rather than once: a walk-forward CV
-        run registers the folds beside them as a tab view (see ``_cv_done``),
-        and the tab redraws whichever view is picked.
-        """
         import matplotlib.pyplot as plt
         import numpy as np
 
         from .nm import ml_predict, modStats
 
-        header: list[str] | None = None
-        rows: list[list] | None = None
-        stats = None
+        header, rows = None, None
         try:
             stats = modStats(self.df_prep, self.model).round(3)
             self.results["train"] = stats
             tbl = stats.reset_index() if stats.index.name or stats.index.nlevels > 1 else stats
-            # The table in words, not modStats' column names: the subset a row is about
-            # and the stars' column (the metrics' own abbreviations stay).
             header = [_STATS_HEADER.get(str(c), str(c)) for c in tbl.columns]
             rows = [
                 [_STATS_SET.get(v, v) if isinstance(v, str) else v for v in row]
@@ -293,20 +217,18 @@ class TrainRunMixin(QMainWindow):
             log.exception("modStats failed")
 
         name = S.formula(self.target_combo.currentText())
-        test = self.df_prep
-        if "set" in self.df_prep.columns:
-            test = self.df_prep[self.df_prep["set"] == "testing"]
-        if len(test) == 0:
-            test = self.df_prep
-        obs = test["value"].to_numpy()
-        pred = np.asarray(ml_predict(self.model, test))
-        # The verdict's numbers, computed here: the figure waits until the tab
-        # draws this view, the verdict is read whether or not it is drawn.
-        ss_res = float(((obs - pred) ** 2).sum())
+        test = (
+            self.df_prep[self.df_prep["set"] == "testing"]
+            if "set" in self.df_prep.columns
+            else self.df_prep
+        )
+        test = self.df_prep if len(test) == 0 else test
+        obs, pred = test["value"].to_numpy(), np.asarray(ml_predict(self.model, test))
         ss_tot = float(((obs - obs.mean()) ** 2).sum())
-        r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else float("nan")
+        r2 = 1.0 - float(((obs - pred) ** 2).sum()) / ss_tot if ss_tot > 0 else float("nan")
         rmse = float(np.sqrt(((obs - pred) ** 2).mean()))
 
+        @S.styled
         def _holdout_figure(_df: pd.DataFrame | None = None) -> Any:
             fig, (ax1, ax2) = plt.subplots(
                 1, 2, figsize=(8, 3.4), gridspec_kw={"width_ratios": [1, 1.15]}
@@ -315,26 +237,27 @@ class TrainRunMixin(QMainWindow):
             pad = 0.03 * (hi - lo)
             lims = [lo - pad, hi + pad]
             if len(obs) > 2000:
-                # Thousands of points are a blot as dots: their density, on a log scale.
-                hb = ax1.hexbin(
-                    obs,
-                    pred,
-                    gridsize=45,
-                    bins="log",
-                    mincnt=1,
-                    cmap="Blues",
-                    extent=(*lims, *lims),
-                    linewidths=0,
-                    rasterized=True,
+                S.colorbar(
+                    fig,
+                    ax1.hexbin(
+                        obs,
+                        pred,
+                        gridsize=45,
+                        bins="log",
+                        mincnt=1,
+                        cmap="Blues",
+                        extent=(*lims, *lims),
+                        linewidths=0,
+                        rasterized=True,
+                    ),
+                    ax1,
+                    label="Count",
                 )
-                S.colorbar(fig, hb, ax1, label="Count")
             else:
                 ax1.scatter(
                     obs, pred, s=5, alpha=0.35, color=S.OBSERVED, edgecolors="none", rasterized=True
                 )
             ax1.plot(lims, lims, color=S.INK, lw=0.7, ls=(0, (4, 3)), label="1:1")
-            # The fit beside the R² and RMSE in the title: how many points, the slope of
-            # predicted on observed (below 1: the extremes are pulled in) and the mean bias.
             slope = float(np.polyfit(obs, pred, 1)[0]) if len(obs) > 1 else float("nan")
             ax1.text(
                 0.97,
@@ -355,9 +278,7 @@ class TrainRunMixin(QMainWindow):
             ax1.set_title(f"Parity — R²={r2:.3f}, RMSE={rmse:.2f}")
             S.grid(ax1)
             S.legend(ax1, loc="upper left")
-
-            imp = self._feature_importance()
-            if imp is not None:
+            if (imp := self._feature_importance()) is not None:
                 names, vals = imp
                 order = np.argsort(vals)[-15:]
                 ax2.barh(
@@ -384,37 +305,28 @@ class TrainRunMixin(QMainWindow):
                 ax2.axis("off")
             return fig
 
-        if r2 >= 0.7:
-            verdict = (
-                "ok",
-                f"Good fit — test R² = {r2:.2f}. The normalisation results should be reliable.",
-            )
-        elif r2 >= 0.5:
-            verdict = (
+        verdict = (
+            ("ok", f"Good fit — test R² = {r2:.2f}. The normalisation results should be reliable.")
+            if r2 >= 0.7
+            else (
                 "warn",
                 f"Moderate fit — test R² = {r2:.2f}. Consider more features or more search trials.",
             )
-        else:
-            verdict = (
+            if r2 >= 0.5
+            else (
                 "error",
                 f"Poor fit — test R² = {r2:.2f}. Normalised results will be noisy; revisit features/target.",
             )
-
-        backend = getattr(self.model, "backend", "?")
+        )
         lines = [
-            f"Backend: {backend}   |   features: {len(self.trained_features)}   |   rows: {len(self.df_prep):,}"
+            f"Backend: {getattr(self.model, 'backend', '?')}   |   features: {len(self.trained_features)}   |   rows: {len(self.df_prep):,}"
         ]
-        # The holdout's point forecast on the probabilistic scale: this is the
-        # CRPS any spread forecast here would later have to beat.
-        ref = crps_reference(obs, pred)
-        if ref is not None:
+        if (ref := crps_reference(obs, pred)) is not None:
             lines.append(
-                f"The point forecast's CRPS reference: {ref:.2f} — a spread forecast "
-                "must beat this to be worth its spread."
+                f"The point forecast's CRPS reference: {ref:.2f} — a spread forecast must beat this to be worth its spread."
             )
-        # The split's own R²: the walk-forward CV verdict reads the folds against it.
         self._holdout_r2 = float(r2)
-        views: dict[str, tuple[Callable[[pd.DataFrame], Any], pd.DataFrame, dict[str, Any]]] = {
+        self._model_views = {
             "Holdout": (
                 _holdout_figure,
                 pd.DataFrame(),
@@ -427,19 +339,10 @@ class TrainRunMixin(QMainWindow):
                 },
             )
         }
-        self._model_views = views
         self._show_model_view("Holdout")
         self._log_history("train", f"R2={r2:.3f}")
 
     def _show_model_view(self, key: str) -> None:
-        """The Model tab's current view: the holdout's figures alone, or — once
-        a walk-forward CV has run — a selector between them and the folds.
-
-        The CV machinery passes frames through the tab's resolution selector;
-        neither view is a time series (a parity plot, a fold table), so the
-        selector stays out of the way (:meth:`CanvasTab._draw_series` shows it
-        only for data that has a time axis).
-        """
         views: dict = getattr(self, "_model_views", {})
         if len(views) > 1:
             self.tab_model.show_views(views, key, label="View")
@@ -448,21 +351,11 @@ class TrainRunMixin(QMainWindow):
             self.tab_model.show_result(render(data), **kwargs)
 
     def _run_cv(self) -> None:
-        """Score the current model form on walk-forward folds: the same backend
-        retrained on each expanding window, the future block after it scored as
-        a test would be. The random split's R² flatters — each test hour's
-        neighbours sit in training — and this is the check of that number
-        (``normet.cv_score``); it retrains as many models as there are folds,
-        so it spends its trial count once per fold."""
         if self.model is None or not self._check_data():
             return
         from .nm import cv_score
 
         backend = self.backend_combo.currentText()
-        # The same config the one-split train would use, per fold — written as an
-        # expression rather than the train handler's statement: this window is
-        # vendored as-is to the R GUI, where each block is patched on its own.
-        model_config = self._model_config(backend)
         self.runner.submit(
             f"walk-forward CV ({backend})",
             cv_score,
@@ -473,8 +366,9 @@ class TrainRunMixin(QMainWindow):
             backend=backend,
             covariates=list(self.trained_features),
             n_splits=self.cv_folds_spin.value(),
-            model_config=model_config,
+            model_config=self._model_config(backend),
             seed=self.seed_spin.value(),
+            n_cores=self._n_cores(self.train_cores),
             verbose=True,
         )
         if backend == "h2o":
@@ -485,27 +379,19 @@ class TrainRunMixin(QMainWindow):
             )
 
     def _cv_done(self, folds: pd.DataFrame | None) -> None:
-        """Register the folds as the Model tab's second view, and show it: the
-        tab now switches between what the split said and what the folds say."""
         if folds is None or folds.empty:
             self.notify(
-                "Walk-forward CV produced no folds — the record is too short for the "
-                "number of folds asked for.",
+                "Walk-forward CV produced no folds — the record is too short for the number of folds asked for.",
                 key="cv-no-folds",
                 kind="warn",
             )
             return
-        self.cv_folds = folds
-        holdout = getattr(self, "_holdout_r2", None)
+        self.cv_folds, holdout = folds, getattr(self, "_holdout_r2", None)
         header, rows = cv_table(folds)
         verdict, lines = cv_verdict(folds, holdout)
-
-        def _cv_fig(_df: pd.DataFrame | None = None) -> Any:
-            return cv_figure(folds, holdout)
-
         views: dict = getattr(self, "_model_views", {})
         views["Walk-forward CV"] = (
-            _cv_fig,
+            lambda _df=None: cv_figure(folds, holdout),
             folds,
             {"verdict": verdict, "lines": lines, "header": header, "rows": rows, "own_words": True},
         )
@@ -517,25 +403,23 @@ class TrainRunMixin(QMainWindow):
         )
 
     def _feature_importance(self):
-        """Best-effort (names, values) from the trained model, else None."""
-        model = self.model
-        names = self.trained_features + list(TIME_VARS)
+        model, names = self.model, self.trained_features + list(TIME_VARS)
         try:
-            if hasattr(model, "feature_importance"):  # LgbModel
-                vals = list(model.feature_importance())
-                names = list(getattr(model, "feature_names", names))
-                if len(vals) == len(names):
-                    return names, vals
+            if hasattr(model, "feature_importance"):
+                vals, fn = (
+                    list(model.feature_importance()),
+                    list(getattr(model, "feature_names", names)),
+                )
+                if len(vals) == len(fn):
+                    return fn, vals
             automl = getattr(model, "model", model)
-            est = getattr(automl, "model", automl)  # flaml AutoML.model → sklearn wrapper
-            fi = getattr(est, "feature_importances_", None)
-            fn = getattr(automl, "feature_names_in_", None)
-            if fn is None:
-                fn = getattr(est, "feature_names_in_", None)
-            if fi is not None:
-                fn = list(fn) if fn is not None else names
+            est = getattr(automl, "model", automl)
+            if (fi := getattr(est, "feature_importances_", None)) is not None:
+                fn = getattr(automl, "feature_names_in_", None)
+                fn = list(fn if fn is not None else getattr(est, "feature_names_in_", names))
                 if len(fn) == len(fi):
                     return fn, list(fi)
         except Exception:
             pass
         return None
+

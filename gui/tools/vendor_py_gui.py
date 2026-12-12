@@ -89,7 +89,9 @@ LIBRARY = [
     "exceptions.py",
     "core/__init__.py",
     "core/exceptions.py",
+    "core/hac.py",
     "core/i18n.py",
+    "core/stability.py",
     "viz/__init__.py",
     "viz/style.py",
     "viz/figstyle.py",
@@ -98,13 +100,16 @@ LIBRARY = [
     "io/_http.py",
     "io/eea.py",
     "io/openaq.py",
+    "io/stations.py",
     "io/tables.py",
     "io/trajectory.py",
     "io/gdas.py",
     "utils/_time.py",
+    "utils/columns.py",
     "utils/logging.py",
     "utils/_config.py",
     "utils/_lazy.py",
+    "utils/_rust.py",
     "utils/progress.py",
     "causal/_common.py",
     "causal/diagnostics.py",
@@ -112,6 +117,9 @@ LIBRARY = [
     "causal/inference.py",
     "causal/bands.py",
     "causal/spatial.py",
+    "agent/assistant_kernel.py",
+    "agent/assistant_loop.py",
+    "agent/assistant_shared.py",
     "agent/llm.py",
     "agent/mcp_http.py",
     "agent/readings.py",
@@ -137,9 +145,9 @@ def _imports_to_nm(text: str, depth: int) -> str:
             r'import_module("normet_r_gui.nm.\1")',
             text,
         )
+    text = re.sub(r"^(\s*)import normet as (\w+)$", rf"\1from {up} import nm as \2", text, flags=re.M)
+    text = re.sub(r"^(\s*)import normet$", rf"\1from {up} import nm as normet", text, flags=re.M)
     if depth == 0:
-        text = re.sub(r"^(\s*)import normet as (\w+)$", r"\1from . import nm as \2", text, flags=re.M)
-        text = re.sub(r"^(\s*)import normet$", r"\1from . import nm as normet", text, flags=re.M)
         # The window's modules reach the library one level up in normet-py.
         text = re.sub(r"^(\s*)from \.\.(\w[\w.]*) import", r"\1from .nm.\2 import", text, flags=re.M)
         text = re.sub(r"^(\s*)from \.\. import", r"\1from .nm import", text, flags=re.M)
@@ -160,10 +168,11 @@ def _test_imports(text: str) -> str:
     return re.sub(r"([\"'])normet\.(?!gui)", r"\1normet_r_gui.nm.", text)
 
 
-def _patches() -> dict[str, list[tuple[str, str, str]]]:
+def _patches(*, skip_manual: bool = False) -> dict[str, list[tuple[str, str, str]]]:
     """The window's patches (``r_patches.py``) and the manual's (``manual_patches.py``)."""
     out: dict[str, list[tuple[str, str, str]]] = {}
-    for name in ("r_patches", "manual_patches"):
+    names = ("r_patches",) if skip_manual else ("r_patches", "manual_patches")
+    for name in names:
         spec = importlib.util.spec_from_file_location(name, HERE / f"{name}.py")
         mod = importlib.util.module_from_spec(spec)
         assert spec.loader is not None
@@ -173,7 +182,7 @@ def _patches() -> dict[str, list[tuple[str, str, str]]]:
     return out
 
 
-def build(py_root: Path) -> dict[Path, str]:
+def build(py_root: Path, *, skip_manual: bool = False) -> dict[Path, str]:
     """Every file this script writes, by path, with its text."""
     src = py_root / "src" / "normet"
     if not (src / "gui" / "main_window.py").is_file():
@@ -195,10 +204,11 @@ def build(py_root: Path) -> dict[Path, str]:
             out[TESTS / f.name] = _test_imports(f.read_text(encoding="utf-8"))
     for name, ours in TEST_HELPERS.items():
         out[TESTS / ours] = _test_imports((py_root / "tests" / name).read_text(encoding="utf-8"))
-    for name in MANUAL_FILES:
-        out[MANUAL / name] = (py_root / "docs" / "manual" / name).read_text(encoding="utf-8")
+    if not skip_manual:
+        for name in MANUAL_FILES:
+            out[MANUAL / name] = (py_root / "docs" / "manual" / name).read_text(encoding="utf-8")
     failed = []
-    for name, edits in _patches().items():
+    for name, edits in _patches(skip_manual=skip_manual).items():
         # A patch to a test or the manual is named by its place under gui/:
         # tests/test_gui_x.py, docs/manual/normet_manual.tex.
         path = HERE.parent / name if name.startswith(("tests/", "docs/")) else GUI / name
@@ -230,8 +240,13 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("normet_py", type=Path, help="a normet-py checkout")
     p.add_argument("--check", action="store_true", help="say what would change; write nothing")
+    p.add_argument(
+        "--skip-manual",
+        action="store_true",
+        help="leave docs/manual and manual_patches.py untouched",
+    )
     a = p.parse_args(argv)
-    files = build(a.normet_py.resolve())
+    files = build(a.normet_py.resolve(), skip_manual=a.skip_manual)
     changed = 0
     for path, text in files.items():
         old = path.read_text(encoding="utf-8") if path.exists() else ""

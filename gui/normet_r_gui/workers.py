@@ -1,15 +1,4 @@
-"""Background execution helpers for the GUI.
-
-Long-running normet calls (training, normalisation, SCM, …) run in a
-``QThread`` so the UI stays responsive.  :class:`FunctionWorker` wraps an
-arbitrary callable and reports the result, any exception, and log records
-back to the GUI thread via Qt signals.
-
-normet's numerical routines cannot be interrupted mid-flight, so "cancel"
-is implemented as *abandon*: the active worker is detached (its eventual
-result is discarded) and the UI unlocks immediately.  The detached thread
-finishes in the background and is then cleaned up.
-"""
+"""Background QThread execution helpers (FunctionWorker, TaskRunner, QtLogHandler)."""
 
 from __future__ import annotations
 
@@ -21,14 +10,11 @@ from typing import Any
 from PySide6.QtCore import QObject, QThread, Signal
 
 log = logging.getLogger(__name__)
+WORKER_STACK_BYTES = 8 * 1024 * 1024
 
 
 class QtLogHandler(logging.Handler, QObject):
-    """Logging handler that forwards records to a Qt signal.
-
-    ``logging.Handler.emit`` may be called from any thread; the signal/slot
-    connection marshals the message onto the GUI thread.
-    """
+    """Logging handler forwarding formatted records to a Qt signal."""
 
     message = Signal(str)
 
@@ -41,24 +27,17 @@ class QtLogHandler(logging.Handler, QObject):
         try:
             self.message.emit(self.format(record))
         except RuntimeError:
-            # The QObject may already be destroyed during shutdown.
             pass
 
 
 class FunctionWorker(QObject):
-    """Run ``fn(*args, **kwargs)`` in a worker thread."""
+    """Execute ``fn(*args, **kwargs)`` on a worker QThread."""
 
-    finished = Signal(object)
-    failed = Signal(str)
-    done = Signal()
-    #: The share of the call done, 0 to 1, as it reports it (:mod:`normet.utils.progress`).
-    progress = Signal(float)
+    finished, failed, done, progress = Signal(object), Signal(str), Signal(), Signal(float)
 
     def __init__(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> None:
         super().__init__()
-        self._fn = fn
-        self._args = args
-        self._kwargs = kwargs
+        self._fn, self._args, self._kwargs = fn, args, kwargs
 
     def run(self) -> None:
         from .nm.utils import progress
@@ -76,30 +55,15 @@ class FunctionWorker(QObject):
 
 
 class TaskRunner(QObject):
-    """Owns the active worker thread plus any abandoned ("zombie") threads.
+    """Single-active-task QThread manager with detach-on-cancel ("abandon") semantics."""
 
-    The GUI creates a single ``TaskRunner``; each ``submit`` spins up a fresh
-    ``QThread``/``FunctionWorker`` pair.  Only one *active* task may run at a
-    time — callers should disable their run buttons while :attr:`busy` is
-    True.  :meth:`abandon` detaches the active task so a new one can start.
-    """
-
-    started = Signal(str)
-    finished = Signal()
-    #: The share of the active task done, 0 to 1, where the task reports it.
-    progress = Signal(float)
-    #: The active task's result or error is in, before its handler sees it: from here
-    #: on the status bar is the handler's (the thread's end, ``finished``, comes later).
-    settled = Signal()
+    started, finished, progress, settled = Signal(str), Signal(), Signal(float), Signal()
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._active: tuple[QThread, FunctionWorker] | None = None
         self._zombies: list[tuple[QThread, FunctionWorker]] = []
-        self.task_name: str = ""
-        #: ``record(fn, args, kwargs)``, asked as a task is submitted, may return what
-        #: to do once it has succeeded -- the window's command log uses it to write
-        #: down the call a task made, from the arguments it was started with.
+        self.task_name = ""
         self.record: Callable[[Callable[..., Any], tuple[Any, ...], dict[str, Any]], Any] | None = (
             None
         )
@@ -118,36 +82,29 @@ class TaskRunner(QObject):
         *args: Any,
         **kwargs: Any,
     ) -> bool:
-        """Start *fn* in a background thread. Returns False if already busy."""
         if self.busy:
             return False
         self._commit = self.record(fn, args, kwargs) if self.record is not None else None
-        thread = QThread()
-        worker = FunctionWorker(fn, *args, **kwargs)
+        thread, worker = QThread(), FunctionWorker(fn, *args, **kwargs)
+        thread.setStackSize(WORKER_STACK_BYTES)
         worker.moveToThread(thread)
-
-        thread.started.connect(worker.run)
-        # Through a method of this object, which lives on the GUI thread, so Qt queues
-        # it there -- a plain function would run on the worker's thread -- and before
-        # on_result, connected after it.
-        worker.finished.connect(self._committed)
-        worker.finished.connect(on_result)
-        worker.failed.connect(self._failed)
-        worker.failed.connect(on_error)
-        worker.progress.connect(self.progress)
-        worker.done.connect(thread.quit)
-        # A method of this object, not a lambda: the connection goes with it, so a thread
-        # that ends after its window has been destroyed has no one to tell.
-        thread.finished.connect(self._on_thread_finished)
-
-        self._active = (thread, worker)
-        self.task_name = name
+        for sig, slot in (
+            (thread.started, worker.run),
+            (worker.finished, self._committed),
+            (worker.finished, on_result),
+            (worker.failed, self._failed),
+            (worker.failed, on_error),
+            (worker.progress, self.progress),
+            (worker.done, thread.quit),
+            (thread.finished, self._on_thread_finished),
+        ):
+            sig.connect(slot)
+        self._active, self.task_name = (thread, worker), name
         self.started.emit(name)
         thread.start()
         return True
 
     def _committed(self, _result: Any) -> None:
-        """The active task succeeded: what ``record`` asked to be done, done."""
         self.settled.emit()
         commit, self._commit = self._commit, None
         if commit is not None:
@@ -157,11 +114,6 @@ class TaskRunner(QObject):
         self.settled.emit()
 
     def abandon(self) -> None:
-        """Detach the active task; its eventual result is discarded.
-
-        The computation itself cannot be interrupted — it keeps running in the
-        background until it returns, then its thread is reaped silently.
-        """
         if self._active is None:
             return
         from . import _rpc
@@ -169,12 +121,10 @@ class TaskRunner(QObject):
         _rpc.cancel()  # the R process doing the work is stopped, not left to finish
         _thread, worker = self._active
         for sig in (worker.finished, worker.failed, worker.progress):
-            # (the runner's own slots too: an abandoned task's end is not the next one's)
             try:
                 sig.disconnect()
             except RuntimeError:
                 pass
-        # `worker.done -> thread.quit` stays connected so the zombie reaps itself.
         self._zombies.append(self._active)
         self._active = None
         log.info(
@@ -196,8 +146,7 @@ class TaskRunner(QObject):
             self._zombies = [z for z in self._zombies if z[0] is not thread]
 
     def shutdown(self, wait_ms: int = 500) -> None:
-        """Give live threads a brief chance to exit before the app closes."""
-        for thread, _worker in ([self._active] if self._active else []) + self._zombies:
+        for thread, _ in ([self._active] if self._active else []) + self._zombies:
             if thread.isRunning():
                 thread.quit()
                 thread.wait(wait_ms)

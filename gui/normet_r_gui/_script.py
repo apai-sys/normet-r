@@ -28,6 +28,9 @@ KNOWN = {
     "nm_decompose": "decompose",
     "nm_rolling": "rolling",
     "nm_pdp": "pdp",
+    "nm_trend": "trend_call",
+    "nm_trend_breaks": "trend_breaks_call",
+    "nm_detect_events": "events_call",
 }
 
 #: What the window's tasks return, by the name the script assigns it to.
@@ -36,6 +39,13 @@ RESULTS = {
     "decomposition": "decompose",
     "rolled": "rolling",
     "pd_values": "pdp",
+    "trend_result": "trend",
+}
+
+_TREND_SERIES = {
+    "emi_total": "emission part (emi_total)",
+    "long-term": "long-term trend (separated)",
+    "met_total": "meteorology part (met_total)",
 }
 
 CALENDAR = ("date_unix", "day_julian", "weekday", "hour")
@@ -154,6 +164,7 @@ def config_from_calls(calls: dict[str, dict[str, Any]]) -> dict[str, Any]:
             ("fast_days", "ms_fast"),
             ("meso_days", "ms_meso"),
             ("slow_days", "ms_slow"),
+            ("n_samples", "ms_samples"),
         ):
             if ms.get(src) is not None:
                 c[dst] = ms[src]
@@ -162,6 +173,9 @@ def config_from_calls(calls: dict[str, dict[str, Any]]) -> dict[str, Any]:
         c["pdp_grid"] = pdp["grid_points"]
     tre = calls.get("trend_call")
     if tre:
+        c["tre_segments"] = 1
+        if isinstance(tre.get("value_col"), str):
+            c["trend_series"] = _TREND_SERIES.get(tre["value_col"], "observed target")
         for src, dst in (
             ("aggregate", "tre_aggregate"),
             ("bootstrap_scheme", "tre_bootstrap"),
@@ -171,6 +185,16 @@ def config_from_calls(calls: dict[str, dict[str, Any]]) -> dict[str, Any]:
         ):
             if tre.get(src) is not None:
                 c[dst] = tre[src]
+    tb = calls.get("trend_breaks_call")
+    if tb:
+        if isinstance(tb.get("value_col"), str):
+            c["trend_series"] = _TREND_SERIES.get(tb["value_col"], "observed target")
+        for src, dst in (
+            ("max_segments", "tre_segments"),
+            ("n_bootstrap", "tre_n_bootstrap"),
+        ):
+            if tb.get(src) is not None:
+                c[dst] = tb[src]
     return c
 
 
@@ -255,4 +279,15 @@ def run_script(text: str, workdir: str | None = None) -> dict[str, Any]:
         ms = _multiscale(made["multiscale"], df_prep, y_inf)
         if ms is not None:
             out["multiscale"] = ms
+    if "trend_result" in made and made["trend_result"] is not None:
+        tr = made["trend_result"]
+        if isinstance(tr, dict) and "segments" in tr:
+            out["trend_result"] = _r._trend_breaks(tr)
+        elif isinstance(tr, dict) and "test" in tr:
+            out["trend_result"] = _r._trend_result(tr)
+        else:
+            out["trend_result"] = tr
+    for extra in ("emi_total", "met_total"):
+        if extra in made and made[extra] is not None:
+            out[extra] = made[extra]
     return out
