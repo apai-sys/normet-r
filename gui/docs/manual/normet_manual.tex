@@ -1351,7 +1351,7 @@ normalised series keeps the rush hours and the weekday--weekend difference --- t
 calendar is held at its observed values --- with less of the observed series' spread.}{fig:normalise}
 
 The line above the figure gives the number of timestamps, draws and resampled variables,
-and the mean of normalised $-$ observed over the record: here $+0.36$~\ugm{}, since over
+and the mean of normalised $-$ observed over the record: here $-0.03$~\ugm{}, since over
 eight months the weather averages out. The monthly means tell the story the figure shows:
 \begin{center}\small
 \begin{tabular}{@{}lrrrrrrrr@{}}
@@ -1359,13 +1359,13 @@ eight months the weather averages out. The monthly means tell the story the figu
 \NOtwo{} (\ugm{}) & Jan & Feb & Mar & Apr & May & Jun & Jul & Aug \\
 \midrule
 observed   & 60.3 & 65.2 & 51.7 & 34.5 & 30.7 & 35.1 & 31.6 & 36.6 \\
-normalised & 58.9 & 66.5 & 55.1 & 32.5 & 31.5 & 34.0 & 32.7 & 37.2 \\
+normalised & 59.0 & 66.4 & 54.8 & 31.9 & 31.1 & 33.3 & 32.0 & 36.6 \\
 \bottomrule
 \end{tabular}
 \end{center}
-From February to April the normalised series falls by 34.0~\ugm{} (51\,\%), against
+From February to April the normalised series falls by 34.5~\ugm{} (52\,\%), against
 30.7~\ugm{} observed: almost none of the spring drop was the weather. In March the weather
-was cleaner than usual (observed 3.4 below normalised), in June and August dirtier.
+was cleaner than usual (observed 3.1 below normalised), in June and August dirtier.
 
 \caution{The normalised series is the model's expectation under typical weather. A model
 that has not learnt the weather's effect --- a poor fit, or meteorology missing from the
@@ -1387,11 +1387,11 @@ oscillation.
 
 \screenshot{ui_decompose_emission.png}{The emission decomposition of MY1 (100 draws per
 normalisation; baseline 43.1~\ugm{}). The lockdown appears as a step in both the trend
-($\sigma = 7.47$) and the seasonal component ($\sigma = 7.35$): a one-off event is not a
+($\sigma = 6.89$) and the seasonal component ($\sigma = 7.62$): a one-off event is not a
 season, and the record is too short to tell them apart. The diurnal cycle (right) is the
-largest ($\sigma = 8.25$): low before 05:00, high through the
+largest ($\sigma = 8.11$): low before 05:00, high through the
 working day, its spread wide because it shrank after the lockdown, as rush-hour traffic
-did; the weekly cycle ($\sigma = 4.14$) dips at the weekend.}{fig:emission}
+did; the weekly cycle ($\sigma = 4.37$) dips at the weekend.}{fig:emission}
 
 \section{By variable: the meteorological decomposition}
 With \emph{Method} set to \emph{meteorology}, the decomposition splits observed $-$ normalised among
@@ -1417,10 +1417,10 @@ $\sigma$ beside \code{met\_noise}, the part the model does not reproduce
 (Figure~\ref{fig:metdecomp}).
 
 \screenshot{ui_decompose_met.png}{MY1's weather influence (observed $-$ normalised,
-$\sigma = 16.80$~\ugm{}) split among four groups by exact Shapley values (16 coalitions):
-wind (\code{ws}, \code{wd}; $\sigma = 9.53$), thermodynamics (\code{temp}, \code{RH};
-4.86), mixing (\code{blh}, \code{atmos\_pres}; 6.00) and sky (\code{tcc}, \code{tp},
-\code{ssrd}; 4.98).}{fig:metdecomp}
+$\sigma = 16.81$~\ugm{}) split among four groups by exact Shapley values (16 coalitions):
+wind (\code{ws}, \code{wd}; $\sigma = 9.41$), thermodynamics (\code{temp}, \code{RH};
+4.82), mixing (\code{blh}, \code{atmos\_pres}; 5.96) and sky (\code{tcc}, \code{tp},
+\code{ssrd}; 5.02).}{fig:metdecomp}
 
 The decomposition runs $k+1$ normalisations sequentially or $2^k$ by Shapley, each of
 \emph{Samples} draws, so its cost grows quickly with the number of variables. Ten
@@ -1475,10 +1475,10 @@ block-bootstrap one --- with the verdict above the figure saying which to quote.
 
 \screenshot{ui_trend_breaks.png}{The segmented fit (Segments 2) on MY1's separated
 long-term trend: the search found the break at 2020-03-18 12:00 --- the 2020-03-23
-lockdown's lead-in --- the single-slope SSE down 82.8\,\% with the
-block-bootstrap p of the search 0.001, the one to quote. Segment 1 runs +0.13049 per
-day (95\,\% [0.12433, 0.13641]); segment 2 eases to +0.00835 per day
-(95\,\% [0.00696, 0.00972]). The piecewise Theil--Sen lines and the marked
+lockdown's lead-in --- the single-slope SSE down 85.3\,\% with the
+block-bootstrap p of the search 0.001, the one to quote. Segment 1 runs +0.1149 per
+day (95\,\% [0.1080, 0.1218]); segment 2 eases to +0.0136 per day
+(95\,\% [0.0124, 0.0147]). The piecewise Theil--Sen lines and the marked
 break are in the figure; the per-segment table and the verdict above it are the
 Trend tab's.}{fig:trend_breaks}
 
@@ -1517,9 +1517,9 @@ strip's shading are the same stretches, hour for hour.
 threshold as a line --- the box's default $k=3$ flags no window on this
 de-weathered series, so 2 is the first value that does --- and the 3 flagged
 windows shaded, the table of them ranked by the maximum score above the figure,
-the largest scoring 2.31. The shading is simply where the curve crosses the
+the largest scoring 2.25. The shading is simply where the curve crosses the
 line; at a low threshold the ordinary-weather tails are what get flagged, and
-the top of the table is the 2020-03-04 15:00--19:00 stretch.}{fig:events}
+the top of the table is the 2020-03-04 14:00--17:00 stretch.}{fig:events}
 
 \section{Uncertainty decomposition}\label{sec:uncertainty}
 The question a de-weathered estimate invites: of the band around an effect, how
@@ -1587,7 +1587,7 @@ is named in the notes, with why.
 
 \screenshot{ui_multiscale.png}{Multi-scale decomposition of MY1 at 14, 60 and 120~days
 (the 365-day default is longer than this eight-month record): 77, 13 and 5 windows. The
-synoptic band carries the most ($D_\text{fast}$, $\sigma \approx 2.9$), then the intra-seasonal
+synoptic band carries the most ($D_\text{fast}$, $\sigma \approx 2.4$), then the intra-seasonal
 and the slow.}{fig:multiscale}
 
 % ============================ 10. PDP =========================================
@@ -1773,7 +1773,7 @@ should report the spread, not one number.
 comes near MY1's, so $p = 1/54 = 0.019$, the smallest 53 placebos allow. Every placebo is
 fitted by the same estimator, so the effect comparison is fair even where the pre-period
 fit is not informative. The screenshot's second line reports Abadie's RMSPE-ratio test:
-the treated post/pre RMSPE ratio is 115.65, rank 53 of 54 ($p = 0.981$). It divides by
+the treated post/pre RMSPE ratio is 115.73, rank 53 of 54 ($p = 0.981$). It divides by
 the pre-cutoff RMSPE; MY1's is 0.16 against 0.001--0.045 for every placebo (MY1 is the
 one unit above every donor), so it ranks MY1 low even though its post-cutoff effect is
 the largest. The verdict reads the placebo-effect comparison, not this line.}{fig:scmplacebo}

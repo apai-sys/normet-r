@@ -1638,9 +1638,14 @@ as a single block.
   Python-only `lfilter`/`exact_order` EMA sentence. Chronos/ICN remain removed
   throughout, the Chinese conformal term stays 保形, and the captions retain
   this window's own R-run numbers.
-- Figures: no new figure filenames were added upstream (all 23 EN and 23 ZH
-  PNGs are present); a fresh `walk_gui.py` run was deferred because the
-  captions' R-run numbers are unchanged.
+- Figures: both EN (`figures/`, 10m40s) and ZH (`figures_zh/`, 10m21s)
+  `walk_gui.py` walks ran to completion, redrawing all 23 EN and 23 ZH PNGs
+  (showing the new Normalise Method/strata fast-track controls, CPU cores,
+  Okabe-Ito curves, exact MAE CRPS reference, and 24-slot seasonal trend
+  output). Updated `manual_patches.py` caption numbers (`norm_diff` −0.03,
+  monthly means, emission/met σ values, `D_fast` 2.4, events max score 2.25,
+  trend-break SSE −85.3% & slopes, SCM placebo ratio 115.73) and re-applied
+  via `vendor_py_gui.py`.
 - Gates: `vendor_py_gui.py --check` **0 of 121 file(s) would change**; books
   rebuilt **EN 71 pages, ZH 71 pages** (both settled after 3 passes, 0 errors,
   0 undefined references); `test_manual.py` **2 passed**.

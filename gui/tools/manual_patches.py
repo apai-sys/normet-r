@@ -43,24 +43,24 @@ N = {
     "test_r2": "0.879",
     "test_rmse": "8.60",
     "train_r2": "0.986",
-    "norm_diff": "$+0.36$",
+    "norm_diff": "$-0.03$",
     "obs": "60.3 & 65.2 & 51.7 & 34.5 & 30.7 & 35.1 & 31.6 & 36.6",
-    "norm": "58.9 & 66.5 & 55.1 & 32.5 & 31.5 & 34.0 & 32.7 & 37.2",
-    "feb_apr_norm": "34.0~\\ugm{}",
-    "feb_apr_pct": "51\\,\\%",
+    "norm": "59.0 & 66.4 & 54.8 & 31.9 & 31.1 & 33.3 & 32.0 & 36.6",
+    "feb_apr_norm": "34.5~\\ugm{}",
+    "feb_apr_pct": "52\\,\\%",
     "feb_apr_obs": "30.7~\\ugm{}",
-    "mar_cleaner": "3.4",
+    "mar_cleaner": "3.1",
     "emi_base": "43.1",
-    "emi_trend": "7.47",
-    "emi_season": "7.35",
-    "emi_diurnal": "8.25",
-    "emi_weekly": "4.14",
-    "met_total": "16.80",
-    "met_wind": "9.53",
-    "met_thermo": "4.86",
-    "met_mixing": "6.00",
-    "met_sky": "4.98",
-    "ms_fast": "2.9",
+    "emi_trend": "6.89",
+    "emi_season": "7.62",
+    "emi_diurnal": "8.11",
+    "emi_weekly": "4.37",
+    "met_total": "16.81",
+    "met_wind": "9.41",
+    "met_thermo": "4.82",
+    "met_mixing": "5.96",
+    "met_sky": "5.02",
+    "ms_fast": "2.4",
     "scm_att": "-18.15",
     # the uncertainty run of the figure's settings (three members, 50 shared draws,
     # lightgbm): median shares in whole percents, and the total's median variance.
@@ -335,9 +335,9 @@ the top of the table is the 2020-02-19 15:00--17:00 stretch, three hours.}{fig:e
 threshold as a line --- the box's default $k=3$ flags no window on this
 de-weathered series, so 2 is the first value that does --- and the 3 flagged
 windows shaded, the table of them ranked by the maximum score above the figure,
-the largest scoring 2.31. The shading is simply where the curve crosses the
+the largest scoring 2.25. The shading is simply where the curve crosses the
 line; at a low threshold the ordinary-weather tails are what get flagged, and
-the top of the table is the 2020-03-04 15:00--19:00 stretch.}{fig:events}""")
+the top of the table is the 2020-03-04 14:00--17:00 stretch.}{fig:events}""")
 patch(EN, "trend reference",
       r"""        whether the series the decomposition just drew is rising, falling or flat, and
         the \tab{Uncertainty} tab where the band's spread comes from (Section~\ref{sec:uncertainty}).""",
@@ -361,10 +361,10 @@ lines and the marked break are in the figure; the per-segment table and the
 verdict above it are the Trend tab's.}{fig:trend_breaks}""",
       r"""\screenshot{ui_trend_breaks.png}{The segmented fit (Segments 2) on MY1's separated
 long-term trend: the search found the break at 2020-03-18 12:00 --- the 2020-03-23
-lockdown's lead-in --- the single-slope SSE down 82.8\,\% with the
-block-bootstrap p of the search 0.001, the one to quote. Segment 1 runs +0.13049 per
-day (95\,\% [0.12433, 0.13641]); segment 2 eases to +0.00835 per day
-(95\,\% [0.00696, 0.00972]). The piecewise Theil--Sen lines and the marked
+lockdown's lead-in --- the single-slope SSE down 85.3\,\% with the
+block-bootstrap p of the search 0.001, the one to quote. Segment 1 runs +0.1149 per
+day (95\,\% [0.1080, 0.1218]); segment 2 eases to +0.0136 per day
+(95\,\% [0.0124, 0.0147]). The piecewise Theil--Sen lines and the marked
 break are in the figure; the per-segment table and the verdict above it are the
 Trend tab's.}{fig:trend_breaks}""")
 patch(EN, "task clock", r"""Where the task says how far it has come
@@ -514,6 +514,9 @@ patch(EN, "scm row", r"""\code{scm}    & 0.999  & 1.000   & 0.16  & $-18.14$ \\"
       fill(r"""\code{scm}    & 0.999  & 1.000   & 0.16  & $@scm_att@$ \\"""))
 patch(EN, "bands caption", r"""out one donor each time. The mean post-cutoff effect is $-18.14$~\ugm{}, and the band""",
       fill(r"""out one donor each time. The mean post-cutoff effect is $@scm_att@$~\ugm{}, and the band"""))
+patch(EN, "scm placebo ratio",
+      r"""the treated post/pre RMSPE ratio is 115.65, rank 53 of 54 ($p = 0.981$).""",
+      r"""the treated post/pre RMSPE ratio is 115.73, rank 53 of 54 ($p = 0.981$).""")
 
 # -- getting data in ---------------------------------------------------------------------------
 patch(EN, "multisite", r"""\code{do\_all\_multisite}. A table without times""", r"""\code{nm\_do\_all\_multisite}. A table without times""")
@@ -988,8 +991,8 @@ patch(ZH, "events caption",
       r"""\screenshot{ui_events.png}{MY1 排放分量（第~\ref{sec:emission}~节）的\tab{事件}标签页：每个
 时刻的 iqr 分数，$k=2$ 阈值画成一条线——方框默认的 $k=3$ 在这条去气象化序列上一个窗口都标
 不出，所以取 2 作为第一个能标出的值——被标记的 3 个窗口打着阴影，图上方是按最高分排序的
-窗口表，最高分 2.31。阴影恰好是曲线越过那条线的地方：阈值低时，标出来的正是普通天气的尾巴，
-表顶是 2020-03-04 15:00--19:00 那一段。}{fig:events}""")
+窗口表，最高分 2.25。阴影恰好是曲线越过那条线的地方：阈值低时，标出来的正是普通天气的尾巴，
+表顶是 2020-03-04 14:00--17:00 那一段。}{fig:events}""")
 patch(ZH, "trend breaks name",
       r"""\emph{分段拟合}，即对所选序列运行 \code{detect\_trend\_breaks}。""",
       r"""\emph{分段拟合}，即对所选序列运行 \code{nm\_trend\_breaks}。""")
@@ -1002,8 +1005,8 @@ patch(ZH, "trend breaks caption",
 斜率 +0.0792 每天（95\,\% [0.0747, 0.0836]），第 2 段放缓到 $+0.0028$ 每天（95\,\% [0.0015, 0.0041]）
 ——从每年 28.9 降到每年 1.0。图上方的评估结论和每段一行的表格，就是\tab{趋势}标签页的内容。}{fig:trend_breaks}""",
       r"""\screenshot{ui_trend_breaks.png}{段数 2、对 MY1 分离出的长期趋势做分段拟合：搜索在 2020-03-18 12:00（2020-03-23
-封控的前奏）找到断点——相对单段的 SSE 下降 82.8\,\%，搜索的块自助法 p 为 0.001，要引用的是它。第 1 段
-斜率 +0.13049 每天（95\,\% [0.12433, 0.13641]），第 2 段放缓到 +0.00835 每天（95\,\% [0.00696, 0.00972]）。
+封控的前奏）找到断点——相对单段的 SSE 下降 85.3\,\%，搜索的块自助法 p 为 0.001，要引用的是它。第 1 段
+斜率 +0.1149 每天（95\,\% [0.1080, 0.1218]），第 2 段放缓到 +0.0136 每天（95\,\% [0.0124, 0.0147]）。
 图上方的评估结论和每段一行的表格，就是\tab{趋势}标签页的内容。}{fig:trend_breaks}""")
 patch(ZH, "task clock", r"""任务能报进度时——滚动窗口、分解的各步、LightGBM 的各次试验、HYSPLIT 的各个受体时刻、FLAML
 的搜索次数——进度条跟着走，""", r"""任务能报进度时——R 报告蒙特卡罗的各批、滚动窗口、分解的各步、LightGBM 的各次
@@ -1121,6 +1124,9 @@ patch(ZH, "top donor", r"""它权重最大的供体
 占全部权重（$\text{HHI} = 1.00$）""")
 patch(ZH, "scm row", r"""\code{scm}    & 0.999  & 1.000   & 0.16  & $-18.14$ \\""", fill(r"""\code{scm}    & 0.999  & 1.000   & 0.16  & $@scm_att@$ \\"""))
 patch(ZH, "bands caption", r"""效应为 $-18.14$~\ugm{}，区间在 55\,\%""", fill(r"""效应为 $@scm_att@$~\ugm{}，区间在 55\,\%"""))
+patch(ZH, "scm placebo ratio",
+      r"""处理单元干预后/干预前 RMSPE 比值为 115.65，在 54 个单元中排第 53（$p = 0.981$）。""",
+      r"""处理单元干预后/干预前 RMSPE 比值为 115.73，在 54 个单元中排第 53（$p = 0.981$）。""")
 
 patch(ZH, "multisite", r"""或在脚本里用 \code{do\_all\_multisite} 处理。""", r"""或在脚本里用 \code{nm\_do\_all\_multisite} 处理。""")
 patch(ZH, "read_time_series", r"""脚本里用
