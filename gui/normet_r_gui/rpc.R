@@ -39,9 +39,16 @@ if (length(.rpc_args) < 1) stop("usage: Rscript rpc.R <request.json>")
 .rpc_read_df <- function(spec) {
   types <- spec$types %||% list()
   levels <- spec$levels %||% list()
-  df <- utils::read.csv(spec[["__df__"]], stringsAsFactors = FALSE, check.names = FALSE,
-                        na.strings = c("NA", ""), colClasses = "character",
-                        encoding = "UTF-8")
+  if (identical(spec$format %||% "csv", "feather")) {
+    if (!requireNamespace("arrow", quietly = TRUE)) {
+      stop("a feather table arrived but R's arrow package is not installed")
+    }
+    df <- as.data.frame(arrow::read_feather(spec[["__df__"]]), check.names = FALSE)
+  } else {
+    df <- utils::read.csv(spec[["__df__"]], stringsAsFactors = FALSE, check.names = FALSE,
+                          na.strings = c("NA", ""), colClasses = "character",
+                          encoding = "UTF-8")
+  }
   for (col in names(df)) {
     t <- types[[col]] %||% "character"
     v <- df[[col]]
@@ -49,21 +56,41 @@ if (length(.rpc_args) < 1) stop("usage: Rscript rpc.R <request.json>")
       double = as.numeric(v),
       integer = as.integer(v),
       logical = as.logical(v),
-      datetime = as.POSIXct(v, format = "%Y-%m-%dT%H:%M:%OS", tz = "UTC"),
-      date = as.Date(v),
-      factor = factor(v, levels = unlist(levels[[col]] %||% sort(unique(v)))),
+      datetime = if (inherits(v, "POSIXt")) as.POSIXct(v, tz = "UTC") else
+        as.POSIXct(v, format = "%Y-%m-%dT%H:%M:%OS", tz = "UTC"),
+      date = if (inherits(v, "Date")) v else as.Date(v),
+      factor = factor(as.character(v),
+                      levels = unlist(levels[[col]] %||% sort(unique(as.character(v))))),
       v
     )
   }
   df
 }
 
+# Models are loaded once per worker: the window's predict and importance calls
+# pass the same handle again and again. Keyed by the folder and its mtime, two kept.
+.rpc_models <- new.env(parent = emptyenv())
+
+.rpc_model <- function(path, backend = NULL) {
+  key <- normalizePath(path, mustWork = FALSE)
+  info <- file.info(path)
+  mtime <- if (nrow(info) == 0L || is.na(info$mtime)) NA_real_ else as.numeric(info$mtime)
+  if (exists(key, envir = .rpc_models, inherits = FALSE)) {
+    hit <- get(key, envir = .rpc_models, inherits = FALSE)
+    if (is.na(mtime) || identical(hit$mtime, mtime)) return(hit$model)
+  }
+  model <- nm_load_model(path = path, filename = "model", backend = backend, verbose = FALSE)
+  assign(key, list(mtime = mtime, model = model), envir = .rpc_models)
+  keys <- ls(.rpc_models)
+  if (length(keys) > 2L) rm(list = keys[[1L]], envir = .rpc_models)
+  model
+}
+
 .rpc_decode <- function(x) {
   if (is.list(x)) {
     if (!is.null(x[["__df__"]])) return(.rpc_read_df(x))
     if (!is.null(x[["__model__"]])) {
-      return(nm_load_model(path = x[["__model__"]], filename = "model",
-                           backend = x[["backend"]], verbose = FALSE))
+      return(.rpc_model(x[["__model__"]], x[["backend"]]))
     }
     if (!is.null(x[["__rds__"]])) return(readRDS(x[["__rds__"]]))
     if (!is.null(x[["__date__"]])) {
@@ -82,19 +109,15 @@ if (length(.rpc_args) < 1) stop("usage: Rscript rpc.R <request.json>")
   df <- as.data.frame(df, stringsAsFactors = FALSE, check.names = FALSE)
   types <- list()
   levels <- list()
-  out <- df
   for (col in names(df)) {
     v <- df[[col]]
     if (inherits(v, "POSIXt")) {
       types[[col]] <- "datetime"
-      out[[col]] <- format(as.POSIXct(v), "%Y-%m-%dT%H:%M:%OS6", tz = "UTC")
     } else if (inherits(v, "Date")) {
       types[[col]] <- "date"
-      out[[col]] <- format(v, "%Y-%m-%d")
     } else if (is.factor(v)) {
       types[[col]] <- "factor"
       levels[[col]] <- as.list(levels(v))
-      out[[col]] <- as.character(v)
     } else if (is.logical(v)) {
       types[[col]] <- "logical"
     } else if (is.integer(v)) {
@@ -103,13 +126,36 @@ if (length(.rpc_args) < 1) stop("usage: Rscript rpc.R <request.json>")
       types[[col]] <- "double"
     } else {
       types[[col]] <- "character"
+    }
+  }
+  spec <- list(types = types, levels = levels, columns = as.list(names(df)),
+               rownames = if (.row_names_info(df) > 0) as.list(rownames(df)) else NULL)
+  # Feather keeps the columns' own types and is much faster on big tables; CSV is
+  # the fallback when R's arrow is absent or cannot write the frame, and whenever
+  # the Python side cannot read feather (NORMET_PYARROW=0).
+  if (requireNamespace("arrow", quietly = TRUE) &&
+      identical(Sys.getenv("NORMET_PYARROW"), "1")) {
+    path <- .rpc_new_file("df", "feather")
+    ok <- tryCatch({
+      arrow::write_feather(df, path)
+      TRUE
+    }, error = function(e) FALSE)
+    if (ok) return(c(list(`__df__` = path, format = "feather"), spec))
+  }
+  out <- df
+  for (col in names(df)) {
+    v <- df[[col]]
+    if (inherits(v, "POSIXt")) {
+      out[[col]] <- format(as.POSIXct(v), "%Y-%m-%dT%H:%M:%OS6", tz = "UTC")
+    } else if (inherits(v, "Date")) {
+      out[[col]] <- format(v, "%Y-%m-%d")
+    } else if (is.factor(v) || !(is.logical(v) || is.integer(v) || is.numeric(v))) {
       out[[col]] <- as.character(v)
     }
   }
   path <- .rpc_new_file("df", "csv")
   data.table::fwrite(out, path, na = "NA", quote = TRUE)
-  list(`__df__` = path, types = types, levels = levels, columns = as.list(names(df)),
-       rownames = if (.row_names_info(df) > 0) as.list(rownames(df)) else NULL)
+  c(list(`__df__` = path, format = "csv"), spec)
 }
 
 # What a handle says about the object it stands for: its class, and for a model the
@@ -217,6 +263,26 @@ if (length(.rpc_args) < 1) stop("usage: Rscript rpc.R <request.json>")
     h2o = requireNamespace("h2o", quietly = TRUE)
   )
 }
+
+# What the bridge may use in this process: arrow for feather tables, and whether
+# the Python side can read them (it sets NORMET_PYARROW when pyarrow loads).
+.gui_caps <- function() {
+  list(
+    normet = as.character(utils::packageVersion("normet")),
+    arrow = requireNamespace("arrow", quietly = TRUE),
+    pyarrow = identical(Sys.getenv("NORMET_PYARROW"), "1")
+  )
+}
+
+# The bridge's own tests: a table crosses and comes back; calls that fail, sleep
+# and ask for their process make the worker's error, stop and restart testable.
+.gui_echo <- function(x) x
+.gui_stop <- function(message = "stopped by the test") stop(message, call. = FALSE)
+.gui_sleep <- function(seconds = 1) {
+  Sys.sleep(seconds)
+  TRUE
+}
+.gui_pid <- function() Sys.getpid()
 
 # The H2O cluster this window's calls started, shut down.
 .gui_shutdown_h2o <- function() {
@@ -437,8 +503,6 @@ if (length(.rpc_args) < 1) stop("usage: Rscript rpc.R <request.json>")
 
 # -- the call -------------------------------------------------------------------------
 
-.rpc_response <- paste0(sub("\\.json$", "", .rpc_request_path), ".out.json")
-
 .rpc_main <- function() {
   req <- jsonlite::fromJSON(.rpc_request_path, simplifyVector = TRUE,
                             simplifyDataFrame = FALSE, simplifyMatrix = FALSE)
@@ -470,23 +534,57 @@ if (length(.rpc_args) < 1) stop("usage: Rscript rpc.R <request.json>")
              .rpc_response, useBytes = TRUE)
 }
 
-.rpc_status <- tryCatch(
-  {
-    withCallingHandlers(.rpc_main(), warning = function(w) {
-      message("Warning: ", conditionMessage(w))
-      invokeRestart("muffleWarning")
-    })
-    0L
-  },
-  error = function(e) {
-    msg <- conditionMessage(e)
-    calls <- vapply(sys.calls(), function(cl) paste(deparse(cl, nlines = 1), collapse = " "),
-                    character(1))
-    writeLines(jsonlite::toJSON(list(error = msg, call = utils::tail(calls, 6)),
-                                auto_unbox = TRUE), .rpc_response, useBytes = TRUE)
-    message("Error: ", msg)
-    1L
+# One request: its response is written beside it, an R error as {"error": ...}.
+# Called once for ``Rscript rpc.R <request.json>``, and again per line in worker mode.
+.rpc_run <- function(path) {
+  .rpc_request_path <<- path
+  .rpc_dir <<- dirname(normalizePath(path))
+  .rpc_response <<- paste0(sub("\\.json$", "", path), ".out.json")
+  tryCatch(
+    {
+      withCallingHandlers(.rpc_main(), warning = function(w) {
+        message("Warning: ", conditionMessage(w))
+        invokeRestart("muffleWarning")
+      })
+      0L
+    },
+    error = function(e) {
+      msg <- conditionMessage(e)
+      calls <- vapply(sys.calls(), function(cl) paste(deparse(cl, nlines = 1), collapse = " "),
+                      character(1))
+      writeLines(jsonlite::toJSON(list(error = msg, call = utils::tail(calls, 6)),
+                                  auto_unbox = TRUE), .rpc_response, useBytes = TRUE)
+      message("Error: ", msg)
+      1L
+    }
+  )
+}
+
+# A long-lived R for the window: normet and its data are loaded once, and each
+# request path is read from stdin; RPC_DONE ends the reply. QUIT or end of input
+# ends the worker, which a caller may also kill (and get a fresh one next time).
+.rpc_worker <- function() {
+  con <- file("stdin", open = "r")
+  on.exit(close(con), add = TRUE)
+  repeat {
+    line <- readLines(con, n = 1L, warn = FALSE)
+    if (!length(line)) break
+    line <- trimws(line)
+    if (!nzchar(line)) next
+    if (identical(line, "QUIT")) break
+    .rpc_run(line)
+    cat("RPC_DONE\n")
+    flush(stdout())
   }
-)
+  invisible(NULL)
+}
+
+if (length(.rpc_args) >= 1L && identical(.rpc_args[[1L]], "--worker")) {
+  .rpc_worker()
+  quit(save = "no", status = 0L)
+}
+
+.rpc_request_path <- .rpc_args[[1L]]
+.rpc_status <- .rpc_run(.rpc_request_path)
 cat("RPC_DONE\n")
 quit(save = "no", status = .rpc_status)
