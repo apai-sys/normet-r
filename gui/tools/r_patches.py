@@ -1886,3 +1886,14 @@ patch(
     from normet_r_gui.nm.datasets import example_traj_dir
 """,
 )
+
+# pandas 3 (Copy-on-Write) hands back read-only arrays from to_numpy(); mask
+# the polar grid on a copy, as normet-py's newer plotting does.
+patch(
+    "nm/viz/plotting.py",
+    "pandas 3: mask a copy of the polar grid",
+    """    ).to_numpy(dtype=float)
+    Z[~np.isfinite(Z)] = np.nan""",
+    """    ).to_numpy(dtype=float, copy=True)
+    Z[~np.isfinite(Z)] = np.nan""",
+)
