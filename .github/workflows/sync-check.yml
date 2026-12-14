@@ -1,0 +1,52 @@
+name: Sync check
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:   # trigger a check manually from the Actions tab
+
+permissions:
+  contents: read
+
+jobs:
+  vendor:
+    name: Vendored GUI and manual
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # The pin in gui/tools/normet_py_sha.txt is the normet-py commit this
+      # window was last synced to; --check must then change nothing.
+      - name: Clone normet-py at the pinned commit
+        run: |
+          sha="$(cat gui/tools/normet_py_sha.txt)"
+          git clone --quiet https://github.com/apai-sys/normet-py.git "$RUNNER_TEMP/normet-py"
+          git -C "$RUNNER_TEMP/normet-py" checkout --quiet "$sha"
+
+      - name: Vendor check
+        run: python gui/tools/vendor_py_gui.py "$RUNNER_TEMP/normet-py" --check
+
+      - name: The catalogue and the generated parser
+        run: python gui/tools/gen_catalog.py --check
+
+      - name: The two books and their numbers
+        run: |
+          python -m pip install --quiet pytest pandas
+          python -m pytest -q gui/tests/test_manual.py gui/tests/test_ledger.py
+
+  native:
+    name: Native app (Swift tests)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Swift tests
+        run: native-mac/tools/test_app.sh

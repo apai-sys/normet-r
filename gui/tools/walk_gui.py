@@ -24,8 +24,21 @@ import tempfile
 import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, ".."))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from ledger import Ledger  # noqa: E402
+from manual_numbers import (  # noqa: E402
+    record_emission,
+    record_met,
+    record_monthly,
+    record_multiscale,
+    record_scm,
+    record_training,
+    record_uncertainty,
+)
 
 # The window keeps recent tables and its run history under ~/.normet: a home of its own,
 # with matplotlib pointed back at the real font cache. The Data Studio figure shows its
@@ -48,6 +61,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 LANG = os.environ.setdefault("NORMET_UI_LANGUAGE", "en")
 SIZE = (1320, 860)
 OUT = ""
+LEDGER: Ledger | None = None
 
 #: MY1's meteorology: every column but the target.
 MY1_MET = ["ws", "wd", "temp", "RH", "atmos_pres", "blh", "tcc", "tp", "ssrd"]
@@ -137,6 +151,7 @@ def main_figures():
     win.split_combo.setCurrentText("random")
     win._run_train()
     print(win.results["train"].to_string())
+    record_training(LEDGER, win.results["train"])
     said(win.tab_model)
     grab(win, "ui_model.png")
 
@@ -149,6 +164,7 @@ def main_figures():
     res = win.results["normalise"]
     print("  columns:", list(res.columns))
     print(res[["observed", "normalised"]].resample("MS").mean().round(1).to_string())
+    record_monthly(LEDGER, res)
     said(win.tab_norm)
     grab(win, "ui_normalise.png")
 
@@ -159,6 +175,7 @@ def main_figures():
     win._run_decompose()
     emi = win.results["decompose"]
     print("  columns:", list(emi.columns))
+    record_emission(LEDGER, emi)
     # The 'Run after each emission decomposition' tick is unticked by default, so
     # the decomposition's end did not start the trend: its tab is up, and this
     # grab shows the decomposition itself.
@@ -264,6 +281,7 @@ def main_figures():
     win.unc_backend.setCurrentText("lightgbm")
     win._run_unc()
     unc = win._unc_raw
+    record_uncertainty(LEDGER, unc)
     s = unc.summary().set_index("source")
     print(
         "  members", unc.n_models, "x draws", unc.n_weather_draws,
@@ -282,6 +300,7 @@ def main_figures():
     win._run_decompose()
     met = win.results["decompose"]
     print("  columns:", list(met.columns))
+    record_met(LEDGER, met)
     said(win.tab_decom)
     grab(win, "ui_decompose_met.png")
 
@@ -301,6 +320,7 @@ def main_figures():
     win.ms_meso.setValue(60)
     win.ms_slow.setValue(120)
     win._run_multiscale()
+    record_multiscale(LEDGER, win._multiscale_raw)
     said(win.tab_multiscale)
     grab(win, "ui_multiscale.png")
 
@@ -366,6 +386,7 @@ def scm_figures():
     w._run_fit()
     said(w.tab_fit)
     d = w.diagnostics
+    record_scm(LEDGER, d)
     keys = ("pre_r2", "pre_rmse", "att", "hhi", "effective_n_donors", "n_donors", "top_donors")
     print("  diagnostics:", {k: d.get(k) for k in keys})
     grab(w, "ui_scm_fit.png")
@@ -441,15 +462,24 @@ STEPS = {"main": main_figures, "scm": scm_figures, "transport": transport_figure
 
 
 def main():
-    global OUT
+    global OUT, LEDGER
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[1])
     # The manual's figures, as normet-py's make_figures.py writes its own.
     manual = os.path.join(HERE, "..", "docs", "manual")
     p.add_argument("out_dir", nargs="?", default=os.path.join(manual, "figures" if LANG == "en" else f"figures_{LANG}"))
     p.add_argument("--only", default=",".join(STEPS), help="comma-separated: " + ", ".join(STEPS))
+    p.add_argument(
+        "--ledger",
+        default=os.path.join(manual, "ledger.json" if LANG == "en" else f"ledger_{LANG}.json"),
+        help="where the numbers the books quote are written (manual_patches.py reads the English one)",
+    )
     a = p.parse_args()
     OUT = os.path.abspath(a.out_dir)
     os.makedirs(OUT, exist_ok=True)
+    LEDGER = Ledger(
+        a.ledger,
+        source=f"walk_gui.py ({LANG}): MY1 with LightGBM, 10 search trials, 300 draws; the ULEZ panel",
+    )
 
     app = QApplication.instance() or QApplication(sys.argv)
     app.setStyle("Fusion")
@@ -461,7 +491,20 @@ def main():
     from normet_r_gui.nm.style import apply_style
 
     apply_style()
-    keep = [STEPS[s]() for s in a.only.split(",")]
+    steps = [s for s in a.only.split(",") if s]
+    keep = [STEPS[s]() for s in steps]
+    if set(steps) != set(STEPS):
+        # A partial walk updates the numbers it saw and leaves the rest as they were.
+        try:
+            existing = Ledger.load(a.ledger)
+        except (OSError, ValueError):
+            existing = None
+        if existing is not None:
+            existing.numbers.update(LEDGER.numbers)
+            LEDGER = existing
+        LEDGER.partial = True
+    written = LEDGER.write()
+    print(f"ledger: {written} ({len(LEDGER.numbers)} numbers)")
     print(f"done: {len(keep)} windows -> {OUT}")
 
 

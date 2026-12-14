@@ -12,10 +12,33 @@ session script, which are R; scripting, which is R and ``nm_mcp_server()``; the 
 and files; and the numbers quoted, which are this window's own run (``walk_gui.py``).
 """
 
+import importlib.util
+import re
+from pathlib import Path
+
 PATCHES: dict[str, list[tuple[str, object, str]]] = {}
 
 EN = "docs/manual/normet_manual.tex"
 ZH = "docs/manual/normet_manual_zh.tex"
+
+
+def _load_ledger():
+    path = Path(__file__).with_name("ledger.py")
+    spec = importlib.util.spec_from_file_location("_normet_manual_ledger", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module.Ledger.load(Path(__file__).resolve().parents[1] / "docs" / "manual" / "ledger.json")
+
+
+#: The numbers the text quotes: one ledger, written by ``walk_gui.py`` and committed
+#: beside the books. A number the walk has not been instrumented for yet keeps the
+#: bootstrapped text (``value: null``) until the next walk records it.
+_LEDGER = _load_ledger()
+N = _LEDGER.texts()
+_PLACEHOLDER = re.compile(r"@(\w+)@")
+#: Every number the books fill in: what the ledger must cover.
+FILLED: set[str] = set()
 
 
 def patch(file: str, label: str, old: str, new: str) -> None:
@@ -24,52 +47,22 @@ def patch(file: str, label: str, old: str, new: str) -> None:
 
 def fill(text: str) -> str:
     """``text`` with each ``@name@`` replaced by the number ``N[name]``."""
-    import re
 
-    return re.sub(r"@(\w+)@", lambda m: N[m.group(1)], text)
+    def one(match: re.Match[str]) -> str:
+        key = match.group(1)
+        FILLED.add(key)
+        try:
+            return N[key]
+        except KeyError:
+            raise KeyError(f"manual number {key!r} is not in {_LEDGER.path}") from None
+
+    return _PLACEHOLDER.sub(one, text)
 
 
 def passage(file: str, label: str, start: str, end: str, new: str) -> None:
     """The text from ``start`` up to ``end`` replaced by ``new`` (which begins with
     ``start`` again where it is kept)."""
     PATCHES.setdefault(file, []).append((label, (start, end), new))
-
-
-#: The numbers the text quotes, from this window's run for the figures
-#: (``walk_gui.py``: MY1, LightGBM with 10 search trials, 300 draws; the ULEZ panel).
-N = {
-    "test_n": "1,449",
-    "train_n": "4,344",
-    "test_r2": "0.879",
-    "test_rmse": "8.60",
-    "train_r2": "0.986",
-    "norm_diff": "$-0.03$",
-    "obs": "60.3 & 65.2 & 51.7 & 34.5 & 30.7 & 35.1 & 31.6 & 36.6",
-    "norm": "59.0 & 66.4 & 54.8 & 31.9 & 31.1 & 33.3 & 32.0 & 36.6",
-    "feb_apr_norm": "34.5~\\ugm{}",
-    "feb_apr_pct": "52\\,\\%",
-    "feb_apr_obs": "30.7~\\ugm{}",
-    "mar_cleaner": "3.1",
-    "emi_base": "43.1",
-    "emi_trend": "6.89",
-    "emi_season": "7.62",
-    "emi_diurnal": "8.11",
-    "emi_weekly": "4.37",
-    "met_total": "16.81",
-    "met_wind": "9.41",
-    "met_thermo": "4.82",
-    "met_mixing": "5.96",
-    "met_sky": "5.02",
-    "ms_fast": "2.4",
-    "scm_att": "-18.15",
-    # the uncertainty run of the figure's settings (three members, 50 shared draws,
-    # lightgbm): median shares in whole percents, and the total's median variance.
-    # walk_gui.py prints them; they are this window's R run, not normet-py's.
-    "unc_w": "93",
-    "unc_i": "6",
-    "unc_m": "1",
-    "unc_total": "144.6",
-}
 
 
 # == the English book ========================================================================
