@@ -103,27 +103,22 @@ NULL
 }
 
 #' Hold `folder/running.lock` exclusively for the life of the child process.
-#' Locked under `.part` and renamed atomically so it is never seen unlocked
-#' while the runner is alive. Returns NULL when `filelock` is unavailable.
+#' The lock is taken on the final name, where readers look for it: locking a
+#' `.part` file and renaming it into place is atomic on POSIX but fails on
+#' Windows, where an open handle blocks the rename. Returns NULL when
+#' `filelock` is unavailable.
 #' @noRd
 .nm_hold_lock <- function(folder) {
   if (!requireNamespace("filelock", quietly = TRUE)) return(NULL)
-  tmp <- file.path(folder, paste0(.NM_LOCK_NAME, ".part"))
   dest <- file.path(folder, .NM_LOCK_NAME)
-  lk <- tryCatch(filelock::lock(tmp, exclusive = TRUE, timeout = 0), error = function(e) NULL)
-  if (is.null(lk)) return(NULL)
-  ok <- isTRUE(tryCatch(file.rename(tmp, dest), error = function(e) FALSE))
-  if (!ok) {
-    try(filelock::unlock(lk), silent = TRUE)
-    try(unlink(tmp), silent = TRUE)
-    return(NULL)
-  }
-  lk
+  tryCatch(filelock::lock(dest, exclusive = TRUE, timeout = 0), error = function(e) NULL)
 }
 
 #' Whether the job's runner still holds `running.lock`: TRUE if held, FALSE if
-#' present and unlocked, or NULL when `filelock` is unavailable or no lock file
-#' exists yet.
+#' present and unlocked, or NULL when `filelock` is unavailable, no lock file
+#' exists yet, or the file was created moments ago and the child is still
+#' between making it and taking its first lock (the PID and launch-grace
+#' checks decide then).
 #' @noRd
 .nm_runner_lock_held <- function(folder) {
   path <- file.path(folder, .NM_LOCK_NAME)
@@ -132,6 +127,8 @@ NULL
   if (identical(lk, "error")) return(NULL)
   if (is.null(lk)) return(TRUE)
   try(filelock::unlock(lk), silent = TRUE)
+  age <- suppressWarnings(as.numeric(Sys.time()) - as.numeric(file.mtime(path)))
+  if (length(age) == 1L && !is.na(age) && age < .NM_START_GRACE) return(NULL)
   FALSE
 }
 

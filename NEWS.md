@@ -802,6 +802,12 @@
   `normet` is loaded from a devtools, temp or `renv` library. The job store now
   defaults to `mcp-r` under `tools::R_user_dir("normet", "data")` instead of
   `~/.normet/mcp-r`; `$NORMET_MCP_HOME` and `home =` still override it.
+* **The job lock holds on Windows.** `running.lock` was taken on a `.part`
+  file and renamed into place, which is atomic on POSIX but fails on Windows,
+  where an open handle blocks the rename: live jobs carried no advisory lock
+  and the PID-reuse guard was inert there. The lock is now taken on the final
+  name, and a reader that finds it unlocked and younger than the start grace
+  falls back to the PID checks instead of calling the job dead.
 
 ### Documentation
 

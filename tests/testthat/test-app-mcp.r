@@ -319,6 +319,9 @@ test_that("advisory running.lock prevents PID reuse, hides lock files, and track
     pid = Sys.getpid(), started = as.numeric(Sys.time()) - 3500
   ))
   file.create(file.path(dead_dir, "running.lock"))
+  # A stale lock is old by definition: backdate it, so the reader does not
+  # mistake it for a runner still between creating the file and locking it.
+  Sys.setFileTime(file.path(dead_dir, "running.lock"), Sys.time() - 3600)
   file.create(file.path(dead_dir, "running.lock.part"))
   writeLines("artifact", file.path(dead_dir, "out.csv"))
 
@@ -340,7 +343,7 @@ test_that("advisory running.lock prevents PID reuse, hides lock files, and track
 
   # (2) Live child holding running.lock -> running until SIGKILLed -> failed.
   live <- .nm_job_submit(store, "cv", "Sys.sleep(60)")
-  deadline <- Sys.time() + 30
+  deadline <- Sys.time() + 120  # a loaded CI runner starts the child slowly
   while (!file.exists(file.path(live$folder, "running.lock")) && Sys.time() < deadline) {
     Sys.sleep(0.1)
   }
@@ -356,6 +359,11 @@ test_that("advisory running.lock prevents PID reuse, hides lock files, and track
     Sys.sleep(0.1)
   }
   expect_equal(.nm_job_state(store, live$id), "failed")
+  if (.Platform$OS.type == "windows") {
+    # Rscript -e leaves its temporary script behind when SIGKILLed; clear the
+    # droppings so R CMD check's detritus scan stays clean.
+    unlink(Sys.glob(file.path(Sys.getenv("TMPDIR", tempdir()), "Rscript[0-9a-f]*")))
+  }
 })
 
 test_that("0-row CSV and all-NA date tables are read without warnings", {
