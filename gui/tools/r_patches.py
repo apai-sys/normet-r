@@ -1897,3 +1897,8 @@ patch(
     """    ).to_numpy(dtype=float, copy=True)
     Z[~np.isfinite(Z)] = np.nan""",
 )
+
+# The pandas 3 patch above is temporary: normet-py's fix/viz-pandas3-polar
+# (20027ff) carries the same one-line change, so the patch is dropped when the
+# window is next synced to a commit that contains it (the anchor is then gone
+# and vendor_py_gui.py stops, naming this patch, until it is deleted).

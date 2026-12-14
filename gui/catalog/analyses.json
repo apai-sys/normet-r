@@ -123,7 +123,8 @@
         }
       ],
       "r": [
-        "nm_build_model"
+        "nm_build_model",
+        "nm_modStats"
       ],
       "mcp": [
         "normet_start_do_all"
@@ -582,7 +583,10 @@
         }
       ],
       "r": [
-        "nm_do_all"
+        "nm_build_model",
+        "nm_dml_normalise",
+        "nm_do_all",
+        "nm_normalise"
       ],
       "mcp": [
         "normet_start_do_all",
@@ -774,7 +778,9 @@
         }
       ],
       "r": [
-        "nm_decompose"
+        "nm_build_model",
+        "nm_decompose",
+        "nm_shapley_interactions"
       ],
       "mcp": [
         "normet_start_decompose",
@@ -959,6 +965,9 @@
           "required": false,
           "default": "ale.csv"
         }
+      ],
+      "r": [
+        "nm_ale"
       ]
     },
     {
@@ -1289,6 +1298,7 @@
         }
       ],
       "r": [
+        "nm_long_term_series",
         "nm_trend"
       ],
       "mcp": [
@@ -1374,6 +1384,7 @@
         }
       ],
       "r": [
+        "nm_long_term_series",
         "nm_trend_breaks"
       ],
       "mcp": [
@@ -1683,6 +1694,9 @@
       ],
       "mcp": [
         "normet_start_world_model"
+      ],
+      "r": [
+        "nm_fit_world_model"
       ]
     },
     {
@@ -1820,6 +1834,10 @@
           "required": false,
           "default": "world_rollout_summary.json"
         }
+      ],
+      "r": [
+        "nm_wm_load",
+        "nm_wm_rollout"
       ]
     },
     {
@@ -1914,6 +1932,9 @@
           "required": false,
           "default": "multisite_regional.csv"
         }
+      ],
+      "r": [
+        "nm_fit_multisite_world_model"
       ]
     },
     {
@@ -2181,6 +2202,9 @@
       ],
       "mcp": [
         "normet_start_scm_all"
+      ],
+      "r": [
+        "nm_run_scm"
       ]
     },
     {
@@ -2298,6 +2322,9 @@
       ],
       "mcp": [
         "normet_start_placebo_space"
+      ],
+      "r": [
+        "nm_placebo_in_space"
       ]
     },
     {
@@ -2415,6 +2442,9 @@
       ],
       "mcp": [
         "normet_start_placebo_time"
+      ],
+      "r": [
+        "nm_placebo_in_time"
       ]
     },
     {
@@ -2531,6 +2561,9 @@
         "normet_effect_bands_space",
         "normet_effect_bands_time",
         "normet_start_loo_stability"
+      ],
+      "r": [
+        "nm_uncertainty_bands"
       ]
     },
     {
@@ -2586,6 +2619,9 @@
       ],
       "mcp": [
         "normet_conformal_interval"
+      ],
+      "r": [
+        "nm_conformal_inference"
       ]
     },
     {
@@ -2678,6 +2714,9 @@
       ],
       "mcp": [
         "normet_start_scm_staggered"
+      ],
+      "r": [
+        "nm_run_scm_staggered"
       ]
     },
     {
@@ -2723,6 +2762,10 @@
       "mcp": [
         "normet_pre_trend_test",
         "normet_scm_diagnostics"
+      ],
+      "r": [
+        "nm_pre_trend_test",
+        "nm_scm_diagnostics"
       ]
     },
     {
@@ -2928,6 +2971,9 @@
       ],
       "mcp": [
         "normet_start_normalise_ox"
+      ],
+      "r": [
+        "nm_normalise_ox_invariant"
       ]
     },
     {
@@ -3102,6 +3148,9 @@
       ],
       "mcp": [
         "normet_start_normalise_regime"
+      ],
+      "r": [
+        "nm_normalise_regime_conditioned"
       ]
     },
     {
@@ -3256,6 +3305,9 @@
       ],
       "mcp": [
         "normet_start_normalise_path"
+      ],
+      "r": [
+        "nm_normalise_path_conditional"
       ]
     },
     {
@@ -3337,6 +3389,9 @@
       ],
       "mcp": [
         "normet_start_normalise_tracer"
+      ],
+      "r": [
+        "nm_normalise_tracer_ratio"
       ]
     },
     {
@@ -3481,6 +3536,9 @@
       ],
       "mcp": [
         "normet_start_simex_deweather"
+      ],
+      "r": [
+        "nm_simex_deweather"
       ]
     },
     {
@@ -3625,6 +3683,9 @@
       ],
       "mcp": [
         "normet_start_simex_deweather"
+      ],
+      "r": [
+        "nm_simex_deweather"
       ]
     },
     {
@@ -3702,6 +3763,9 @@
       ],
       "mcp": [
         "normet_make_met_features"
+      ],
+      "r": [
+        "nm_add_met_physics_features"
       ]
     },
     {
@@ -3835,6 +3899,9 @@
           "required": false,
           "default": "screen"
         }
+      ],
+      "r": [
+        "nm_screen_aq_data"
       ]
     },
     {
@@ -3949,6 +4016,9 @@
           "required": false,
           "default": "lag"
         }
+      ],
+      "r": [
+        "nm_analyze_lag"
       ]
     },
     {
@@ -4134,6 +4204,10 @@
       ],
       "mcp": [
         "normet_make_benchmark"
+      ],
+      "r": [
+        "nm_evaluate_benchmark",
+        "nm_make_synthetic_benchmark"
       ]
     },
     {
@@ -4208,6 +4282,9 @@
       ],
       "mcp": [
         "normet_audit_mediation"
+      ],
+      "r": [
+        "nm_audit_thermal_mediation"
       ]
     },
     {
@@ -4292,6 +4369,9 @@
       ],
       "mcp": [
         "normet_audit_eiv"
+      ],
+      "r": [
+        "nm_audit_diurnal_eiv"
       ]
     },
     {
@@ -4376,6 +4456,9 @@
       ],
       "mcp": [
         "normet_calibrate_met"
+      ],
+      "r": [
+        "nm_calibrate_met_errors"
       ]
     },
     {
@@ -4453,6 +4536,9 @@
       ],
       "mcp": [
         "normet_fuse_blh"
+      ],
+      "r": [
+        "nm_fuse_latent_blh"
       ]
     },
     {
@@ -4596,6 +4682,10 @@
           "required": false,
           "default": "clusters"
         }
+      ],
+      "r": [
+        "nm_cluster_trajectories",
+        "nm_read_trajectory_endpoints"
       ]
     },
     {
@@ -4714,6 +4804,9 @@
       ],
       "mcp": [
         "normet_invert_multisite"
+      ],
+      "r": [
+        "nm_invert_multisite_footprints"
       ]
     },
     {
@@ -4768,6 +4861,9 @@
       "mcp": [
         "normet_figure",
         "normet_write_report"
+      ],
+      "r": [
+        "nm_make_run"
       ]
     },
     {

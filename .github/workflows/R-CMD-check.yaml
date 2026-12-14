@@ -9,6 +9,12 @@ name: R-CMD-check
 permissions:
   contents: read
 
+# A quick succession of pushes supersedes the older run: only the latest tree
+# is checked, and the runner queue does not fill with stale matrices.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   R-CMD-check:
     runs-on: ${{ matrix.config.os }}

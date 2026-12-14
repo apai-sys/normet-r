@@ -1678,3 +1678,16 @@ as a single block.
 - Gates: new `Sync check` workflow (pinned normet-py sha, vendor, catalogue,
   ledger, native `swift test`); GUI suite baseline **346 passed / 1 skipped**
   (19 new tests; suite ~8-11 min with the warm bridge).
+
+## Portability fixes carried by this checkout (12-14)
+
+- **pandas 3** (Copy-on-Write) hands back read-only arrays from `to_numpy`, so
+  the vendored `polar_plot` masked a copy (`r_patches.py`); the same one-line
+  fix is pushed upstream as normet-py `fix/viz-pandas3-polar` (20027ff), and
+  the patch is dropped at the next sync to a commit containing it.
+- **Windows job lock**: `filelock` + rename of the locked `.part` fails on
+  Windows (an open handle blocks the rename), so `rpc.R`'s job runner locks
+  `running.lock` itself and the reader treats an unlocked file younger than
+  the start grace as still starting (PID/launch fallback). The upstream Python
+  runner is POSIX-only (`fcntl`) and needs no change.
+- CI: `R-CMD-check` and `Build GUI` cancel superseded runs (`concurrency`).
