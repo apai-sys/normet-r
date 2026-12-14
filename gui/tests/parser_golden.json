@@ -1,0 +1,7715 @@
+{
+  "commands": [
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "target",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--target"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "covariates",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--covariates"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "lightgbm",
+          "dest": "backend",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--backend"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "random",
+          "dest": "split_method",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--split-method"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 0.75,
+          "dest": "train_fraction",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--train-fraction"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7654321,
+          "dest": "seed",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seed"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "n_cores",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-cores"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "model_config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--model-config"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "model",
+          "dest": "run_path",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--run-path"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "model_statistics.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--config"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "train",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "run_path_in",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "resample_vars",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--resample-vars"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "auto",
+          "dest": "method",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--method"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 300,
+          "dest": "n_samples",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-samples"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 160,
+          "dest": "n_strata",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-strata"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7654321,
+          "dest": "seed",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seed"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "n_cores",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-cores"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "resample_data",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--resample-data"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "auto",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--auto"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "series",
+          "dest": "convergence_metric",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--convergence-metric"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "convergence_tol",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--convergence-tol"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "stability_streak",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--stability-streak"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 100,
+          "dest": "batch_size",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--batch-size"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 5000,
+          "dest": "max_samples",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--max-samples"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "history_out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--history-out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "normalised.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "run",
+          "dest": "run_path",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--run-path"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--config"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "normalise",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "target",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--target"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "covariates",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--covariates"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "lightgbm",
+          "dest": "backend",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--backend"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "random",
+          "dest": "split_method",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--split-method"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 0.75,
+          "dest": "train_fraction",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--train-fraction"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7654321,
+          "dest": "seed",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seed"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "n_cores",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-cores"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "model_config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--model-config"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "standard",
+          "dest": "normalise_method",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--normalise-method"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "control_variates",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--control-variates"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "independent",
+          "dest": "block_mode",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--block-mode"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "block_hours",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--block-hours"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 90.0,
+          "dest": "dml_cutoff_days",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--dml-cutoff-days"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 2,
+          "dest": "dml_n_harmonics",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--dml-n-harmonics"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "cross_fit",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--cross-fit"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 5,
+          "dest": "cv_folds",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--cv-folds"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "resample_vars",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--resample-vars"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "auto",
+          "dest": "method",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--method"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 300,
+          "dest": "n_samples",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-samples"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 160,
+          "dest": "n_strata",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-strata"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "resample_data",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--resample-data"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "normalised.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "run",
+          "dest": "run_path",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--run-path"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--config"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "do-all",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "target",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--target"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "covariates",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--covariates"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "lightgbm",
+          "dest": "backend",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--backend"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "random",
+          "dest": "split_method",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--split-method"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 0.75,
+          "dest": "train_fraction",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--train-fraction"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7654321,
+          "dest": "seed",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seed"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "n_cores",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-cores"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "model_config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--model-config"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "emission",
+          "dest": "method",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--method"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "groups",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--groups"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "auto",
+          "dest": "attribution",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--attribution"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "interactions",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--interactions"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "interactions.csv",
+          "dest": "interactions_out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--interactions-out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "n_permutations",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-permutations"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 300,
+          "dest": "n_samples",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-samples"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "decomposition.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--config"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "decompose",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "run_path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 14,
+          "dest": "window_days",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--window-days"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7,
+          "dest": "step_days",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--step-days"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 100,
+          "dest": "n_samples",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-samples"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7654321,
+          "dest": "seed",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seed"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "n_cores",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-cores"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "rolling.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "rolling",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "run_path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "vars",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--vars"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 50,
+          "dest": "grid_points",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--grid-points"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "pdp.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "pdp",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "run_path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "vars",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--vars"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 20,
+          "dest": "bins",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--bins"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "ale.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "ale",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "run_path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "value",
+          "dest": "target",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--target"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "covariates",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--covariates"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "lightgbm",
+          "dest": "backend",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--backend"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 5,
+          "dest": "n_models",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-models"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 100,
+          "dest": "n_samples",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-samples"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7654321,
+          "dest": "seed",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seed"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 1,
+          "dest": "n_cores",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-cores"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "uncertainty.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "uncertainty",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "target",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--target"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "covariates",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--covariates"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "lightgbm",
+          "dest": "backend",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--backend"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "model_config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--model-config"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7654321,
+          "dest": "seed",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seed"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "n_cores",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-cores"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 5,
+          "dest": "n_splits",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-splits"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 0,
+          "dest": "gap",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--gap"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "cv_scores.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--config"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "cv",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "normalised",
+          "dest": "column",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--column"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "seasonal_period",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seasonal-period"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "block_length",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--block-length"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 200,
+          "dest": "n_bootstrap",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-bootstrap"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "none",
+          "dest": "aggregate",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--aggregate"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "bootstrap_scheme",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--bootstrap-scheme"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "estimator",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--estimator"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7654321,
+          "dest": "seed",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seed"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "trend.json",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "trend",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "normalised",
+          "dest": "column",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--column"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 2,
+          "dest": "max_segments",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--max-segments"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 200,
+          "dest": "n_bootstrap",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-bootstrap"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 0.05,
+          "dest": "alpha",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--alpha"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7654321,
+          "dest": "seed",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seed"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "trend_breaks.json",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "trend-breaks",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "normalised",
+          "dest": "value_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--value-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "iqr",
+          "dest": "method",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--method"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "covariates",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--covariates"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 3.0,
+          "dest": "k",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--k"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "date",
+          "dest": "date_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--date-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 1,
+          "dest": "min_length",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--min-length"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "both",
+          "dest": "direction",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--direction"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7654321,
+          "dest": "seed",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seed"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 0.05,
+          "dest": "alpha",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--alpha"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "adaptive",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--adaptive"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "events.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--config"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "events",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "target",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--target"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "met",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--met"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "gam",
+          "dest": "met_head",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--met-head"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "separable",
+          "dest": "model_backend",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--model-backend"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 100,
+          "dest": "n_samples",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-samples"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "auto",
+          "dest": "method",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--method"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "met_interactions",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--met-interactions"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "none",
+          "dest": "background",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--background"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "unpaired",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--unpaired"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7654321,
+          "dest": "seed",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seed"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "model_out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--model-out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "world_model.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "world_model_summary.json",
+          "dest": "summary",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--summary"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--config"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "world-model",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "model",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "start",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--start"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "end",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--end"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "scenario",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--scenario"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "met_shifts",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--met-shifts"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 1.0,
+          "dest": "disturbance_scale",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--disturbance-scale"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "species_scale",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--species-scale"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "no_ar_carryover",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--no-ar-carryover"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 0,
+          "dest": "n_boot",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-boot"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 24,
+          "dest": "block_hours",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--block-hours"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "seed",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seed"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "world_rollout.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "world_rollout_summary.json",
+          "dest": "summary",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--summary"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "world-rollout",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "date",
+          "dest": "date_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--date-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "ID",
+          "dest": "unit_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--unit-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "value",
+          "dest": "value_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--value-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "met",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--met"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 1,
+          "dest": "factors",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--factors"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 60,
+          "dest": "n_samples",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-samples"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7654321,
+          "dest": "seed",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seed"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "multisite_regional.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "multisite-wm",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "treated",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--treated"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "cutoff",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--cutoff"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "scm",
+          "dest": "backend",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--backend"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "donors",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--donors"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "date",
+          "dest": "date_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--date-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "ID",
+          "dest": "unit_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--unit-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "value",
+          "dest": "outcome_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--outcome-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "covariates",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--covariates"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "resample_vars",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--resample-vars"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "dml",
+          "dest": "deweather_method",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--deweather-method"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "spillover_exposure",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--spillover-exposure"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 1000,
+          "dest": "draws",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--draws"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "lightgbm",
+          "dest": "ml_backend",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--ml-backend"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "model_config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--model-config"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "model_path",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--model-path"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "scm.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--config"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "scm",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "cutoff",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--cutoff"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "scm",
+          "dest": "backend",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--backend"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "donors",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--donors"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "date",
+          "dest": "date_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--date-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "ID",
+          "dest": "unit_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--unit-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "value",
+          "dest": "outcome_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--outcome-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "scm_all.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "scm-all",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "treated",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--treated"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "cutoff",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--cutoff"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "scm",
+          "dest": "backend",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--backend"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "donors",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--donors"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "date",
+          "dest": "date_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--date-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "ID",
+          "dest": "unit_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--unit-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "value",
+          "dest": "outcome_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--outcome-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 30,
+          "dest": "min_pre_period",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--min-pre-period"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7,
+          "dest": "placebo_every",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--placebo-every"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "scm_placebo_space.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "placebo-space",
+      "defaults": {
+        "kind": "space"
+      },
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "treated",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--treated"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "cutoff",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--cutoff"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "scm",
+          "dest": "backend",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--backend"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "donors",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--donors"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "date",
+          "dest": "date_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--date-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "ID",
+          "dest": "unit_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--unit-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "value",
+          "dest": "outcome_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--outcome-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 30,
+          "dest": "min_pre_period",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--min-pre-period"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7,
+          "dest": "placebo_every",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--placebo-every"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "scm_placebo_time.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "placebo-time",
+      "defaults": {
+        "kind": "time"
+      },
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "treated",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--treated"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "cutoff",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--cutoff"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "scm",
+          "dest": "backend",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--backend"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "donors",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--donors"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "date",
+          "dest": "date_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--date-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "ID",
+          "dest": "unit_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--unit-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "value",
+          "dest": "outcome_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--outcome-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "jackknife",
+          "dest": "method",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--method"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 200,
+          "dest": "B",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "-B",
+            "--B"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "scm_bands.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "scm-bands",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "cutoff",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--cutoff"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "date",
+          "dest": "date_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--date-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 1000,
+          "dest": "n_perm",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-perm"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "scm_conformal.json",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "scm-conformal",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "treated",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--treated"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "cutoffs",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--cutoffs"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "scm",
+          "dest": "backend",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--backend"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "donors",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--donors"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "date",
+          "dest": "date_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--date-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "ID",
+          "dest": "unit_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--unit-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "value",
+          "dest": "outcome_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--outcome-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "scm_staggered.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "scm-staggered",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "cutoff",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--cutoff"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "date",
+          "dest": "date_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--date-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "scm_diagnostics.json",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "scm-diagnostics",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "O3",
+          "dest": "o3_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--o3-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "NO2",
+          "dest": "no2_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--no2-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "none",
+          "dest": "no_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--no-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "ug_m3",
+          "dest": "unit",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--unit"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "covariates",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--covariates"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "resample_vars",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--resample-vars"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "dml",
+          "dest": "method",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--method"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "lightgbm",
+          "dest": "backend",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--backend"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "model_config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--model-config"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 30.0,
+          "dest": "cutoff_days",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--cutoff-days"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 5,
+          "dest": "n_splits",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-splits"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "log_transform",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--log-transform"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "unpaired",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--unpaired"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "ox_out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--ox-out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "nox_out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--nox-out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 300,
+          "dest": "n_samples",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-samples"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7654321,
+          "dest": "seed",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seed"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "normalised.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--config"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "normalise-ox",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "target",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--target"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "precursors",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--precursors"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "covariates",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--covariates"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "resample_vars",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--resample-vars"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "dml",
+          "dest": "method",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--method"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "lightgbm",
+          "dest": "backend",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--backend"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "model_config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--model-config"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 30.0,
+          "dest": "cutoff_days",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--cutoff-days"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 5,
+          "dest": "n_splits",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-splits"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "log_transform",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--log-transform"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "unpaired",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--unpaired"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "precursors_out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--precursors-out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 300,
+          "dest": "n_samples",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-samples"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7654321,
+          "dest": "seed",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seed"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "normalised.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--config"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "normalise-regime",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "target",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--target"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "dispersion_vars",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--dispersion-vars"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "thermal_vars",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--thermal-vars"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "lightgbm",
+          "dest": "backend",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--backend"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "model_config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--model-config"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 100,
+          "dest": "n_samples",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-samples"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7654321,
+          "dest": "seed",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seed"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "conditional_k",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--conditional-k"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "log_transform",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--log-transform"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "decouple_direct_thermal",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--decouple-direct-thermal"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "heating_base",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--heating-base"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "normalised.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "path_summary.txt",
+          "dest": "summary_out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--summary-out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--config"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "normalise-path",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "target",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--target"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "tracer",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--tracer"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "q05",
+          "dest": "target_bg",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--target-bg"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "q05",
+          "dest": "tracer_bg",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--tracer-bg"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "dispersion_vars",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--dispersion-vars"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "normalised.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--config"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "normalise-tracer",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "target",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--target"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "covariates",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--covariates"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "noise_sd",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--noise-sd"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "additive",
+          "dest": "noise_mode",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--noise-mode"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "quadratic",
+          "dest": "extrapolant",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--extrapolant"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 5,
+          "dest": "n_sim",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-sim"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "world_model",
+          "dest": "method",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--method"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 0.0,
+          "dest": "error_autocorr",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--error-autocorr"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7654321,
+          "dest": "seed",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seed"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "normalised.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "simex_curve.csv",
+          "dest": "curve_out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--curve-out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "simex_summary.json",
+          "dest": "summary_out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--summary-out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--config"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "simex-deweather",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "target",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--target"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "covariates",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--covariates"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "noise_sd",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--noise-sd"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "additive",
+          "dest": "noise_mode",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--noise-mode"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "quadratic",
+          "dest": "extrapolant",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--extrapolant"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 5,
+          "dest": "n_sim",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-sim"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "world_model",
+          "dest": "method",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--method"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 0.0,
+          "dest": "error_autocorr",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--error-autocorr"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7654321,
+          "dest": "seed",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seed"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "normalised.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "simex_curve.csv",
+          "dest": "curve_out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--curve-out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "simex_summary.json",
+          "dest": "summary_out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--summary-out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--config"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "simex",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "include_memory",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--include-memory"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "include_stability",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--include-stability"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 12.0,
+          "dest": "residence_tau_hours",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--residence-tau-hours"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "group_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--group-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "auto",
+          "dest": "temp_unit",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--temp-unit"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "met_features.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "met-features",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "target",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--target"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "date",
+          "dest": "date_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--date-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "nan",
+          "dest": "negative_action",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--negative-action"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 0.0,
+          "dest": "min_value",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--min-value"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "max_value",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--max-value"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "bounds",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--bounds"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 6,
+          "dest": "flatline_window",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--flatline-window"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "no_flatline",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--no-flatline"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "iqr_multiplier",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--iqr-multiplier"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "met_bounds",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--met-bounds"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "group_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--group-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "screen",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "screen-aq",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "target",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--target"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "date",
+          "dest": "date_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--date-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "driver",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--driver"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 48,
+          "dest": "max_lag",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--max-lag"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "prewhiten",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--prewhiten"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "no_prewhiten",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--no-prewhiten"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 24,
+          "dest": "max_ar",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--max-ar"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 0.05,
+          "dest": "alpha",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--alpha"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "freq",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--freq"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "lag",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "lag",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": "F1_additive",
+          "dest": "family",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--family"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 180,
+          "dest": "n_days",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-days"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 0.5,
+          "dest": "interaction_lambda",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--interaction-lambda"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 0.0,
+          "dest": "floor_clip_quantile",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--floor-clip-quantile"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "event_start_day",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--event-start-day"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "event_duration_days",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--event-duration-days"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": -30.0,
+          "dest": "event_reduction_pct",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--event-reduction-pct"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": -5.0,
+          "dest": "trend_pct_per_year",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--trend-pct-per-year"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 1.5,
+          "dest": "noise_sd",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--noise-sd"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 42,
+          "dest": "seed",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seed"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "2023-01-01",
+          "dest": "start_date",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--start-date"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "h",
+          "dest": "freq",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--freq"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "evaluate",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--evaluate"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "normalised",
+          "dest": "col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "shuffle_control",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--shuffle-control"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "benchmark",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "config",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--config"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "benchmark",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "target",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--target"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "t2m",
+          "dest": "temp_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--temp-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "dispersion_vars",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--dispersion-vars"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "heating_base_c",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--heating-base-c"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "log_transform",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--log-transform"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "audit_mediation.json",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "audit-mediation",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "result",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "met_path",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--met-path"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "normalised",
+          "dest": "normalised_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--normalised-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "observed",
+          "dest": "observed_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--observed-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "blh",
+          "dest": "blh_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--blh-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "ws",
+          "dest": "ws_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--ws-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "t2m",
+          "dest": "temp_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--temp-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "audit_eiv.json",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "audit-eiv",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "blh",
+          "dest": "met_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--met-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "reference_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--reference-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "reference_path",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--reference-path"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "conditioning_cols",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--conditioning-cols"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "no_log_positive",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--no-log-positive"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "replace",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--replace"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "calibrated.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "calibrate-met",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "blh",
+          "dest": "blh_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--blh-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "ws",
+          "dest": "ws_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--ws-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "t2m",
+          "dest": "temp_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--temp-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 4.0,
+          "dest": "kalman_tau_hours",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--kalman-tau-hours"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "replace",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--replace"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "fused_blh.csv",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "fuse-blh",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "tdumps",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--tdumps"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "euclidean",
+          "dest": "metric",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--metric"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "r",
+          "dest": "backend",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--backend"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "n_clusters",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-clusters"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 8,
+          "dest": "max_clusters",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--max-clusters"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "min_hours",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--min-hours"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "site",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--site"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "n_points",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-points"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 0.0,
+          "dest": "z_scale",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--z-scale"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "series",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--series"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "value_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--value-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "date",
+          "dest": "date_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--date-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "tolerance",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--tolerance"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "clusters",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "cluster-trajectories",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "append",
+          "choices": null,
+          "default": null,
+          "dest": "footprint",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--footprint"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "series",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--series"
+          ],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "date",
+          "dest": "date_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--date-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "unit_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--unit-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "value_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--value-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "region_cols",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--region-cols"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 0.0,
+          "dest": "spatial_alpha",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--spatial-alpha"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 100.0,
+          "dest": "spatial_scale_km",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--spatial-scale-km"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 200,
+          "dest": "n_bootstrap",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--n-bootstrap"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": 7654321,
+          "dest": "seed",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--seed"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "inversion",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "invert-footprints",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "run_path",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "title",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--title"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "en",
+          "dest": "lang",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--lang"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "append",
+          "choices": null,
+          "default": null,
+          "dest": "extra_image",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--extra-image"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "report.html",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "report",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "input",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [],
+          "required": true,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "series",
+          "dest": "kind",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--kind"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "elsevier",
+          "dest": "preset",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--preset"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "format",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--format"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "width_mm",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--width-mm"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "height_mm",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--height-mm"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "dpi",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--dpi"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "no_formulas",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--no-formulas"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "legend_loc",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--legend-loc"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "legend_columns",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--legend-columns"
+          ],
+          "required": false,
+          "type": "int"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "legend_size",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--legend-size"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "legend_frame",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--legend-frame"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "no_legend_frame",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--no-legend-frame"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "line_width",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--line-width"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "marker_size",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--marker-size"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "tick_size",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--tick-size"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "tick_rotation",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--tick-rotation"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "colorbar_loc",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--colorbar-loc"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "colorbar_width_mm",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--colorbar-width-mm"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "colorbar_height_mm",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--colorbar-height-mm"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "title",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--title"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "summary",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--summary"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "labels",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--labels"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "tsv",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--tsv"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "show_tsv",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--show-tsv"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "time",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--time"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "cutoff",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--cutoff"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "append",
+          "choices": null,
+          "default": null,
+          "dest": "region_file",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--region-file"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "model",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--model"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "stat",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--stat"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "panel_letters",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--panel-letters"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "a",
+          "dest": "panel_start",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--panel-start"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store_true",
+          "choices": null,
+          "default": false,
+          "dest": "panel_plain",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": 0,
+          "option_strings": [
+            "--panel-plain"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "band",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--band"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "score",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--score"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "events",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--events"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "value_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--value-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "wd_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--wd-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "ws_col",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--ws-col"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "statistic",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--statistic"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "method",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--method"
+          ],
+          "required": false,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "ci_level",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--ci-level"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "breakdown_m",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--breakdown-m"
+          ],
+          "required": false,
+          "type": "float"
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "default": "figure.pdf",
+          "dest": "out",
+          "help": null,
+          "kind": "optional",
+          "metavar": null,
+          "nargs": null,
+          "option_strings": [
+            "--out"
+          ],
+          "required": false,
+          "type": null
+        }
+      ],
+      "command": "figure",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "rest",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": "...",
+          "option_strings": [],
+          "required": true,
+          "type": null
+        }
+      ],
+      "command": "backtest",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "rest",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": "...",
+          "option_strings": [],
+          "required": true,
+          "type": null
+        }
+      ],
+      "command": "deweather",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "rest",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": "...",
+          "option_strings": [],
+          "required": true,
+          "type": null
+        }
+      ],
+      "command": "finetune",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "rest",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": "...",
+          "option_strings": [],
+          "required": true,
+          "type": null
+        }
+      ],
+      "command": "icn-decompose",
+      "defaults": {},
+      "help": null
+    },
+    {
+      "actions": [
+        {
+          "action": "store",
+          "choices": null,
+          "default": null,
+          "dest": "rest",
+          "help": null,
+          "kind": "positional",
+          "metavar": null,
+          "nargs": "...",
+          "option_strings": [],
+          "required": true,
+          "type": null
+        }
+      ],
+      "command": "impute",
+      "defaults": {},
+      "help": null
+    }
+  ],
+  "description": "R-backed CLI runner for normet-r native macOS app.",
+  "prog": "normet-r-cli"
+}

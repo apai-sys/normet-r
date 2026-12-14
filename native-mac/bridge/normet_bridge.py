@@ -2073,15 +2073,11 @@ def _print_figure(params: dict[str, Any]) -> dict[str, Any]:
 
 
 # ----------------------------------------------------------- info, job RPCs & dispatch
-_COMMANDS = [
-    "train", "normalise", "do-all", "decompose", "rolling", "pdp", "ale", "uncertainty", "cv",
-    "trend", "trend-breaks", "events", "world-model", "world-rollout", "multisite-wm",
-    "scm", "scm-all", "placebo-space", "placebo-time", "scm-bands", "scm-conformal",
-    "scm-staggered", "scm-diagnostics", "normalise-ox", "normalise-regime", "normalise-path",
-    "normalise-tracer", "simex-deweather", "met-features", "screen-aq", "lag", "benchmark",
-    "audit-mediation", "audit-eiv", "calibrate-met", "fuse-blh", "cluster-trajectories",
-    "invert-footprints", "report", "figure",
-]
+from _catalog_generated import COMMANDS as _CATALOG_COMMANDS
+
+#: The jobs the app may start: the catalogue's commands, without the Chronos-era
+#: names this engine does not serve (r_cli answers them with a clear error).
+_COMMANDS = [c["command"] for c in _CATALOG_COMMANDS if not c.get("unsupported")]
 
 
 def _info(_params: dict[str, Any]) -> dict[str, Any]:
