@@ -22,6 +22,13 @@ jobs:
         with:
           python-version: "3.11"
 
+      # The audit imports the window's package (through r_cli), so the GUI's
+      # dependencies are installed as the build workflow installs them.
+      - name: Install the GUI package and pytest
+        run: |
+          python -m pip install --quiet --upgrade pip
+          python -m pip install --quiet -e gui pytest
+
       # The pin in gui/tools/normet_py_sha.txt is the normet-py commit this
       # window was last synced to; --check must then change nothing. A clone
       # only carries commits reachable from a branch, and the pin may be an
@@ -43,9 +50,7 @@ jobs:
         run: python gui/tools/gen_catalog.py --check
 
       - name: The two books and their numbers
-        run: |
-          python -m pip install --quiet pytest pandas
-          python -m pytest -q gui/tests/test_manual.py gui/tests/test_ledger.py
+        run: python -m pytest -q gui/tests/test_manual.py gui/tests/test_ledger.py
 
       - uses: r-lib/actions/setup-r@v2
         with:
