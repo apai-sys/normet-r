@@ -23,11 +23,17 @@ jobs:
           python-version: "3.11"
 
       # The pin in gui/tools/normet_py_sha.txt is the normet-py commit this
-      # window was last synced to; --check must then change nothing.
-      - name: Clone normet-py at the pinned commit
+      # window was last synced to; --check must then change nothing. A clone
+      # only carries commits reachable from a branch, and the pin may be an
+      # unreachable one (a local review branch), which GitHub still serves by
+      # SHA -- so fetch the commit itself, depth 1.
+      - name: Fetch normet-py at the pinned commit
         run: |
           sha="$(cat gui/tools/normet_py_sha.txt)"
-          git clone --quiet https://github.com/apai-sys/normet-py.git "$RUNNER_TEMP/normet-py"
+          mkdir -p "$RUNNER_TEMP/normet-py"
+          git -C "$RUNNER_TEMP/normet-py" init --quiet
+          git -C "$RUNNER_TEMP/normet-py" remote add origin https://github.com/apai-sys/normet-py.git
+          git -C "$RUNNER_TEMP/normet-py" fetch --quiet --depth 1 origin "$sha"
           git -C "$RUNNER_TEMP/normet-py" checkout --quiet "$sha"
 
       - name: Vendor check

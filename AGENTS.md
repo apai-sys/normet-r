@@ -17,8 +17,9 @@ acting on a terse prompt such as "continue".
   into `gui/normet_r_gui/` and `gui/tests/`, then applies the R-specific patches in
   `gui/tools/r_patches.py`. Run `vendor_py_gui.py <normet-py> --check` to see what would
   change (the sync gate: `0 of 121 file(s) would change` against `normet-py` `fbb21d7`,
-  pinned in `gui/tools/normet_py_sha.txt`). Do not hand-edit vendored files — change them
-  in normet-py and re-vendor. The `Sync check` workflow enforces the pin and the gate.
+  pinned in `gui/tools/normet_py_sha.txt`; `Sync check` fetches that commit by SHA, so
+  it need not sit on a pushed branch). Do not hand-edit vendored files — change them in
+  normet-py and re-vendor. The `Sync check` workflow enforces the pin and the gate.
 
 ## The two kinds of change
 
