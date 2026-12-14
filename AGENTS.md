@@ -48,10 +48,13 @@ acting on a terse prompt such as "continue".
   command, option, default and choice, and `native-mac/bridge/_catalog_generated.py` is
   generated from it (the only parser `r_cli.py` builds). Change the catalogue, run
   `gui/tools/gen_catalog.py --write`, and use `--audit` to check the R functions, MCP
-  tools and window methods the pilot entries name; `--check` is in the gate. The bridge's
+  tools and window methods the entries name; `--check` is in the gate. The catalogue
+  accounts for every one of the package's MCP tools — each beside its command, or under
+  `infrastructure` for the job/tool plumbing — and `--audit` fails on a tool it does not
+  know, so a tool added upstream surfaces before it goes unwired. The bridge's
   `info.commands` comes from the same catalogue, minus the `unsupported` Chronos-era
   commands. `gui/tests/parser_golden.json` pins the parser as it stood before the
-  catalogue took over.
+  catalogue took over. `Sync check` runs `--audit` with R's Imports installed.
 
 ## The package and CRAN
 

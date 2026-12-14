@@ -14,7 +14,7 @@ jobs:
   vendor:
     name: Vendored GUI and manual
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -40,6 +40,22 @@ jobs:
         run: |
           python -m pip install --quiet pytest pandas
           python -m pytest -q gui/tests/test_manual.py gui/tests/test_ledger.py
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: "release"
+          use-public-rspm: true
+
+      # Imports only: the audit reads the exported names and the MCP tool list,
+      # so LightGBM and H2O need not build here.
+      - name: Install normet (Imports)
+        run: |
+          install.packages("remotes", repos = "https://cloud.r-project.org")
+          remotes::install_local(".", dependencies = c("Depends", "Imports"), upgrade = "never")
+        shell: Rscript {0}
+
+      - name: Catalogue audit (parser, R exports, MCP tools, window methods)
+        run: python gui/tools/gen_catalog.py --audit
 
   native:
     name: Native app (Swift tests)

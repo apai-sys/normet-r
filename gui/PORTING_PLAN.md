@@ -1660,9 +1660,11 @@ as a single block.
 
 - The native runner's CLI is now generated from `gui/catalog/analyses.json`
   (`gui/tools/gen_catalog.py --write`), with `parser_golden.json` pinning the
-  pre-catalogue parser and `--audit` checking the pilot entries' R functions,
-  MCP tools and window methods. The bridge's `info.commands` comes from the
-  same catalogue (Chronos-era names marked `unsupported`).
+  pre-catalogue parser and `--audit` checking the entries' R functions, MCP
+  tools and window methods. The catalogue accounts for all 44 MCP tools and
+  `--audit` fails on one it does not know; `Sync check` runs it with R's
+  Imports installed. The bridge's `info.commands` comes from the same
+  catalogue (Chronos-era names marked `unsupported`).
 - The manual's numbers are one record: `gui/docs/manual/ledger.json`, written
   by `walk_gui.py` and read by `manual_patches.py` (`@key@` fill). The
   bootstrapped ledger keeps the current books' numbers; the next walk updates

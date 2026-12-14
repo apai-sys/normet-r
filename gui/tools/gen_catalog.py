@@ -81,6 +81,11 @@ def action_spec(action: argparse.Action) -> dict[str, Any] | None:
     return spec
 
 
+def compact(action: dict[str, Any]) -> dict[str, Any]:
+    """The action without its empty keys: the catalogue stores only what is set."""
+    return {k: v for k, v in action.items() if v not in (None, [], {})}
+
+
 def parser_spec(parser: argparse.ArgumentParser) -> dict[str, Any]:
     sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
     commands = []
@@ -107,8 +112,9 @@ def live_spec() -> dict[str, Any]:
 def _metadata(catalog: dict[str, Any]) -> dict[str, dict[str, Any]]:
     keys = ("r", "mcp", "qt", "isolated", "unsupported", "notes")
     return {
-        cmd["command"]: {k: cmd[k] for k in keys if k in cmd}
+        cmd["command"]: {k: cmd[k] for k in keys if cmd.get(k)}
         for cmd in catalog.get("commands", [])
+        if any(cmd.get(k) for k in keys)
     }
 
 
@@ -117,11 +123,15 @@ def bootstrap() -> None:
     old = json.loads(CATALOG.read_text(encoding="utf-8")) if CATALOG.exists() else {}
     meta = _metadata(old)
     for command in spec["commands"]:
-        command.update(meta.get(command["command"], {}))
-        command.setdefault("r", [])
-        command.setdefault("mcp", [])
-        command.setdefault("qt", [])
+        command["actions"] = [compact(a) for a in command["actions"]]
+        if not command["defaults"]:
+            del command["defaults"]
+        command.update(meta.pop(command["command"], {}))
     data = {"schema": 1, **spec}
+    # What the commands do not carry: the job and tool plumbing the package's MCP
+    # server also serves, listed so the audit can account for every tool.
+    if "infrastructure" in old:
+        data["infrastructure"] = old["infrastructure"]
     CATALOG.parent.mkdir(parents=True, exist_ok=True)
     CATALOG.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"wrote {CATALOG} ({len(spec['commands'])} commands)")
@@ -286,20 +296,25 @@ def _qt_missing(symbols: set[str]) -> set[str] | None:
     return missing
 
 
+def _cli_view(help_: str | None, defaults: dict[str, Any] | None, actions: list[dict]) -> dict:
+    """One command's comparable shape: empties left out on both sides."""
+    view: dict[str, Any] = {"actions": [compact(a) for a in actions]}
+    if help_:
+        view["help"] = help_
+    if defaults:
+        view["defaults"] = defaults
+    return view
+
+
 def audit(catalog: dict[str, Any]) -> bool:
     ok = True
     spec = live_spec()
     declared = {
-        c["command"]: {
-            "help": c.get("help"),
-            "defaults": c.get("defaults") or {},
-            "actions": c["actions"],
-        }
+        c["command"]: _cli_view(c.get("help"), c.get("defaults"), c["actions"])
         for c in catalog["commands"]
     }
     live = {
-        c["command"]: {"help": c["help"], "defaults": c["defaults"], "actions": c["actions"]}
-        for c in spec["commands"]
+        c["command"]: _cli_view(c["help"], c["defaults"], c["actions"]) for c in spec["commands"]
     }
     if declared != live:
         ok = False
@@ -312,15 +327,24 @@ def audit(catalog: dict[str, Any]) -> bool:
     else:
         print(f"CLI: {len(declared)} commands match the parser")
 
+    infra = catalog.get("infrastructure") or {}
     mcp_listed = {name for c in catalog["commands"] for name in c.get("mcp", [])}
+    mcp_listed |= set(infra.get("mcp", []))
     mcp = _mcp_names()
     if mcp is not None:
         missing = mcp_listed - mcp
         unmapped = mcp - mcp_listed
         if missing:
             ok = False
-            print(f"MCP: catalogue names {sorted(missing)} that the package does not serve")
-        print(f"MCP: {len(mcp_listed)} catalogued of {len(mcp)} tools" + (f"; not catalogued: {sorted(unmapped)}" if unmapped else ""))
+            print(f"MCP: the catalogue names {sorted(missing)} that the package does not serve")
+        if unmapped:
+            ok = False
+            print(
+                f"MCP: {len(unmapped)} tool(s) the catalogue does not account for: "
+                f"{sorted(unmapped)} — add each to its command or to 'infrastructure'"
+            )
+        if not missing and not unmapped:
+            print(f"MCP: all {len(mcp)} tools catalogued")
 
     funcs = {name for c in catalog["commands"] for name in c.get("r", [])}
     missing = _r_exports(funcs)
