@@ -23,9 +23,13 @@ jobs:
           python-version: "3.11"
 
       # The audit imports the window's package (through r_cli), so the GUI's
-      # dependencies are installed as the build workflow installs them.
+      # dependencies are installed as the build workflow installs them, with the
+      # Qt libraries the import links against.
       - name: Install the GUI package and pytest
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libxkbcommon0 libdbus-1-3 libxcb-cursor0
           python -m pip install --quiet --upgrade pip
           python -m pip install --quiet -e gui pytest
 
