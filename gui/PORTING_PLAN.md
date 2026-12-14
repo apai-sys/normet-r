@@ -1655,3 +1655,24 @@ as a single block.
   built from GitHub source (`Rscript build_r.R` in microsoft/LightGBM).
 - `pip install -e gui pytest`, plus normet-py (`pip install -e ../normet-py[gui]`) only
   to compare outputs.
+
+## Tooling (no normet-py sync): catalogue, ledger, warm bridge
+
+- The native runner's CLI is now generated from `gui/catalog/analyses.json`
+  (`gui/tools/gen_catalog.py --write`), with `parser_golden.json` pinning the
+  pre-catalogue parser and `--audit` checking the pilot entries' R functions,
+  MCP tools and window methods. The bridge's `info.commands` comes from the
+  same catalogue (Chronos-era names marked `unsupported`).
+- The manual's numbers are one record: `gui/docs/manual/ledger.json`, written
+  by `walk_gui.py` and read by `manual_patches.py` (`@key@` fill). The
+  bootstrapped ledger keeps the current books' numbers; the next walk updates
+  it, after which `vendor_py_gui.py` re-fills the TeX before the books rebuild.
+- `gui/normet_r_gui/_rpc.py` keeps a warm R (`rpc.R --worker`) for small
+  calls; training, normalising, bootstraps, SCM and trajectory runs stay
+  one-process (`_ISOLATED`), and `NORMET_RPC_MODE=isolated` restores the old
+  path. Tables cross as feather when R's `arrow` and Python's `pyarrow` both
+  load, else CSV; models are cached by path and mtime. Measured: cold 2.9s vs
+  warm 19ms for `.gui_check`; 200k x 13 table 140ms feather vs 6.7s CSV.
+- Gates: new `Sync check` workflow (pinned normet-py sha, vendor, catalogue,
+  ledger, native `swift test`); GUI suite baseline **346 passed / 1 skipped**
+  (19 new tests; suite ~8-11 min with the warm bridge).

@@ -1,8 +1,11 @@
 ## R CMD check results
 
-0 errors | 0 warnings | 3 notes
+0 errors | 0 warnings | 4 notes
 
 - **New submission** — expected for a first release.
+- **checking installed package size ... NOTE** — the installed size is 5.3 Mb
+  (3.0 Mb of byte-compiled R code): the package carries the analysis, causal
+  and world-model code beside the data and vignettes.
 - **checking for future file timestamps ... NOTE** — the local check machine
   could not reach a time service ("unable to verify current time"); the package
   sets no file times of its own.

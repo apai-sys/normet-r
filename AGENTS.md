@@ -16,8 +16,9 @@ acting on a terse prompt such as "continue".
   `gui/tools/vendor_py_gui.py <normet-py>` copies normet-py's GUI modules and GUI tests
   into `gui/normet_r_gui/` and `gui/tests/`, then applies the R-specific patches in
   `gui/tools/r_patches.py`. Run `vendor_py_gui.py <normet-py> --check` to see what would
-  change (the sync gate: `0 of 121 file(s) would change` against `normet-py` `fbb21d7`). Do not hand-edit vendored files — change them in normet-py and
-  re-vendor.
+  change (the sync gate: `0 of 121 file(s) would change` against `normet-py` `fbb21d7`,
+  pinned in `gui/tools/normet_py_sha.txt`). Do not hand-edit vendored files — change them
+  in normet-py and re-vendor. The `Sync check` workflow enforces the pin and the gate.
 
 ## The two kinds of change
 
@@ -28,6 +29,29 @@ acting on a terse prompt such as "continue".
   the GUI tests, and the manual. These arrive via vendoring plus `r_patches.py` (what this
   window does differently because it runs R) and `manual_patches.py` (the manual's numbers
   are patched to this window's own run).
+
+## The warm R bridge
+
+- `gui/normet_r_gui/_rpc.py` keeps one warm R (`Rscript rpc.R --worker`) for the small
+  calls (model predictions, importance, trends, checks). Training, normalising,
+  decomposing, bootstraps, SCM and trajectory runs keep a process of their own
+  (`_ISOLATED`): a crash cannot take the warm R down and a stop kills the run whole.
+  `NORMET_RPC_MODE=isolated` restores one `Rscript` per call; `worker` forces the warm
+  process. Tables cross as feather when R's `arrow` and Python's `pyarrow` both load
+  (R is told through `NORMET_PYARROW`), CSV otherwise; models are cached in the warm R
+  by path and mtime. `gui/tools/bench_rpc.py` measures cold/warm calls and both table
+  transports.
+
+## The analysis catalogue
+
+- The native runner's CLI is generated: `gui/catalog/analyses.json` declares every
+  command, option, default and choice, and `native-mac/bridge/_catalog_generated.py` is
+  generated from it (the only parser `r_cli.py` builds). Change the catalogue, run
+  `gui/tools/gen_catalog.py --write`, and use `--audit` to check the R functions, MCP
+  tools and window methods the pilot entries name; `--check` is in the gate. The bridge's
+  `info.commands` comes from the same catalogue, minus the `unsupported` Chronos-era
+  commands. `gui/tests/parser_golden.json` pins the parser as it stood before the
+  catalogue took over.
 
 ## The package and CRAN
 
@@ -44,8 +68,9 @@ acting on a terse prompt such as "continue".
   ```
 
   Expect 0 ERROR and 0 WARNING on both. The NOTEs are the ones explained in
-  `cran-comments.md` (a new submission; on this Mac, future file timestamps and local
-  HTML Tidy); read win-builder's log from the email it sends.
+  `cran-comments.md` (a new submission; the installed size, 5.3 Mb after the
+  world-model and causal-physics code; on this Mac, future file timestamps and
+  local HTML Tidy); read win-builder's log from the email it sends.
 - `cran-comments.md` is the submission's comment file — keep it in step with the check
   results. It, `AGENTS.md` and the built tarballs are kept out of the package by
   `.Rbuildignore`.
@@ -62,12 +87,14 @@ Run before saying a change is done, and report the actual output:
 
 ```bash
 PY=/Users/user/miniforge3/envs/normet/bin/python
-cd gui && $PY tools/vendor_py_gui.py ../../normet-py --check   # 0 of 121 would change
+cd gui && $PY tools/vendor_py_gui.py ../../normet-py --check   # 0 of 121, at the pinned SHA
+cd gui && $PY tools/gen_catalog.py --check                     # the generated parser is current
 cd gui && OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 $PY -m pytest -q -p no:cacheprovider tests/
 ```
 
-The GUI suite baseline is **327 passed / 1 skipped** (after the `fbb21d7` sync, which added
-`network_window.py`, `test_gui_causal_physics.py`, and the 8 pure-Python `LIBRARY` modules).
+The GUI suite baseline is **346 passed / 1 skipped** (327 before the catalogue, the
+ledger and the warm-RPC transport; the 19 new tests pin those three). The warm R and
+feather transport cut the suite to ~8-11 minutes on this Mac.
 The SCM test
 `test_gui_scm_inference.py::test_the_fit_checks_run_on_the_example`, which used to hit a
 QThread `numpy.linalg.inv` bus error on this Mac, now passes: the vendored pre-trend
@@ -83,18 +110,26 @@ test to confirm it is transient before treating it as a regression.
 - **Known walk flake:** under heavy concurrent load (e.g. a DMG build) the multi-scale step
   can get a 0-byte result CSV from an R child (`EmptyDataError` in `_rpc._read_df`). Re-run
   the walk on a quiet machine; a replay of the same call succeeds.
+- The walk also writes `gui/docs/manual/ledger.json` (and `ledger_zh.json`): the one
+  record of the numbers the books quote. `manual_patches.py` fills the books' `@key@`
+  numbers from it; don't hard-code a number in the patches — add a key and record it in
+  the walk. After a walk, run `vendor_py_gui.py <normet-py>` (not `--check`) to re-fill
+  the committed TeX with the new numbers, then rebuild; `--check` must be `0 of 121`
+  before committing.
 - Rebuild the books with `cd gui && bash docs/manual/build.sh en|zh`. The R numbers
-  legitimately differ from normet-py's (the analyses run on R); the manual captions are
-  number-patched to this window's own printout, which must stay unchanged across a sync.
+  legitimately differ from normet-py's (the analyses run on R), and the ledger keeps the
+  captions on this window's own run across a sync.
 
 ## CI
 
-- `R-CMD-check` and `Build GUI` run a 3-OS matrix. On ubuntu, R-CMD-check's *Test
-  coverage* step uploads to Codecov, which can stall or fail with `Can't request an
-  upload from Codecov.` after the R package's own tests pass (`FAIL 0 | PASS 1120`).
-  The step is `continue-on-error` with a 20-minute timeout: leave the ubuntu job to
-  finish; it no longer needs cancelling. For `Build GUI`, cancel it early — its ubuntu
-  smoke test gates the whole matrix.
+- `R-CMD-check`, `Build GUI` and `Sync check` run on every push/PR. `Sync check` holds
+  the normet-py pin (`gui/tools/normet_py_sha.txt`), the vendor gate, the generated
+  parser, the ledger tests and the native `swift test`. Keep it green.
+- On ubuntu, R-CMD-check's *Test coverage* step uploads to Codecov, which can stall or
+  fail with `Can't request an upload from Codecov.` after the R package's own tests pass
+  (`FAIL 0 | PASS 1120`). The step is `continue-on-error` with a 20-minute timeout: leave
+  the ubuntu job to finish; it no longer needs cancelling. For `Build GUI`, cancel it
+  early — its ubuntu smoke test gates the whole matrix.
 
 ## Conventions
 
@@ -110,3 +145,7 @@ test to confirm it is transient before treating it as a regression.
   `_shell.py` (`_build_tabs`, `STEP_LIGHTS`) and `_session.py` (`_TAB_KEYS`); keep the
   manual's step-light sentences in step with it.
 - Code and comments are in English; the manual is published in English and Chinese.
+- Two generated sources: the CLI parser from `gui/catalog/analyses.json`
+  (`gen_catalog.py --write`) and the manual's numbers from
+  `gui/docs/manual/ledger.json` (written by `walk_gui.py`). Edit the sources, re-generate,
+  and let the `--check`/ledger tests catch a stale output.
